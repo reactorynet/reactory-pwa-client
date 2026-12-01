@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import ProviderConfigDialog, { ProviderConfigDialogProps } from '../ProviderConfigDialog';
 import { mockMaterial } from '../../__tests__/mockMaterial';
+import { createMockReactorySDK, MockReactorySDK } from '@reactory/client-core/components/reactory/form-engine/testing/mockReactorySDK';
 import type {
   Provider,
   ProviderAuthStatus,
@@ -115,12 +116,16 @@ const il8n = {
     String(options.defaultValue ?? '').replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(options[name] ?? '')),
 };
 
-const makeReactory = (isAdmin: boolean) =>
-  ({
-    hasRole: jest.fn((roles: string[]) => isAdmin && roles.includes('ADMIN')),
-    error: jest.fn(),
-    log: jest.fn(),
-  }) as unknown as Reactory.Client.ReactorySDK;
+type MockSDKWithRoles = MockReactorySDK & { hasRole: jest.Mock<boolean, [string[]]> };
+
+const makeSdk = (isAdmin: boolean): MockSDKWithRoles => ({
+  ...createMockReactorySDK(),
+  hasRole: jest.fn((roles: string[]) => isAdmin && roles.includes('ADMIN')),
+});
+
+const asSdk = (sdk: MockSDKWithRoles) => sdk as unknown as Reactory.Client.ReactorySDK;
+
+const makeReactory = (isAdmin: boolean) => asSdk(makeSdk(isAdmin));
 
 const apiKeyProvider: Provider = {
   id: 'openai',
@@ -173,8 +178,10 @@ const storedStatus: ProviderAuthStatus = {
   configured: true,
   isDefault: true,
   isAppDefault: false,
-  endpoint: 'https://gateway.example.com/custom',
+  endpoint: 'https://gateway.example.com/legacy',
   maskedKeyHint: 'sk-…1234',
+  storedSecretFields: ['apiKey'],
+  fieldValues: { endpoint: 'https://gateway.example.com/custom' },
 };
 
 const challenge: ProviderSignInChallenge = {
@@ -259,13 +266,79 @@ describe('ProviderConfigDialog', () => {
 
     it('shows a save error inline and stays open', async () => {
       const onSave = jest.fn().mockRejectedValue(new Error('Invalid key'));
-      const { props } = renderDialog({ onSave, authStatus: storedStatus });
+      const sdk = makeSdk(false);
+      const { props } = renderDialog({ onSave, authStatus: storedStatus, reactory: asSdk(sdk) });
       fireEvent.change(screen.getByLabelText('Deployment Name'), { target: { value: 'dep' } });
       await act(async () => {
         fireEvent.click(saveButton());
       });
       expect(screen.getByRole('alert')).toHaveTextContent('Invalid key');
       expect(props.onClose).not.toHaveBeenCalled();
+      expect(sdk.logCalls).toEqual([
+        expect.objectContaining({ level: 'error', params: { message: 'Invalid key' } }),
+      ]);
+    });
+
+    it('prefills non-secret fields from fieldValues so Save is enabled straight away', () => {
+      renderDialog({
+        authStatus: { ...storedStatus, fieldValues: { endpoint: 'https://gateway.example.com/custom', deploymentName: 'dep-stored' } },
+      });
+      expect(screen.getByLabelText('Deployment Name')).toHaveValue('dep-stored');
+      expect(saveButton()).toBeEnabled();
+    });
+
+    it('falls back to the endpoint on the auth status when fieldValues is missing', () => {
+      renderDialog({ authStatus: { ...storedStatus, fieldValues: null } });
+      expect(screen.getByLabelText('Endpoint URL')).toHaveValue('https://gateway.example.com/legacy');
+    });
+
+    describe('stored secrets other than the API key', () => {
+      const providerWithSecret: Provider = {
+        ...apiKeyProvider,
+        credentialFields: [
+          { name: 'apiKey', label: 'API Key', secret: true, required: true },
+          { name: 'clientSecret', label: 'Client Secret', secret: true, required: true },
+        ],
+      };
+
+      it('requires the secret when it is not in storedSecretFields, even if the provider is configured', () => {
+        renderDialog({ provider: providerWithSecret, authStatus: storedStatus });
+        expect(saveButton()).toBeDisabled();
+        expect(screen.queryByText('A value is stored. Leave blank to keep it.')).not.toBeInTheDocument();
+      });
+
+      it('keeps the secret when it is in storedSecretFields', () => {
+        renderDialog({
+          provider: providerWithSecret,
+          authStatus: { ...storedStatus, storedSecretFields: ['apiKey', 'clientSecret'] },
+        });
+        expect(screen.getByText('A value is stored. Leave blank to keep it.')).toBeInTheDocument();
+        expect(saveButton()).toBeEnabled();
+      });
+    });
+
+    describe('Test connection', () => {
+      it('tests the saved credentials while the form is unchanged', async () => {
+        const onTest = jest.fn().mockResolvedValue({ success: true, latencyMs: 80, message: 'ok' });
+        renderDialog({ authStatus: storedStatus, onTest });
+        expect(screen.getByText('Tests the saved credentials.')).toBeInTheDocument();
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+        });
+        expect(onTest).toHaveBeenCalledWith('openai', 'model-a');
+        expect(screen.getByRole('alert')).toHaveTextContent('Connected (80 ms)');
+      });
+
+      it('is disabled while there are unsaved changes', () => {
+        renderDialog({ authStatus: storedStatus });
+        const endpoint = screen.getByLabelText('Endpoint URL');
+        fireEvent.change(endpoint, { target: { value: 'https://gateway.example.com/other' } });
+        expect(screen.getByRole('button', { name: 'Test connection' })).toBeDisabled();
+        expect(screen.getByText('Tests the saved credentials. Save your changes first.')).toBeInTheDocument();
+
+        fireEvent.change(endpoint, { target: { value: 'https://gateway.example.com/custom' } });
+        expect(screen.getByRole('button', { name: 'Test connection' })).toBeEnabled();
+      });
     });
   });
 

@@ -193,8 +193,18 @@ describe('useProviders', () => {
       renderHook(() => useProviders());
       const documents = jest.mocked(useQuery).mock.calls.map(([doc]) => String(doc));
       const authDoc = documents.find((d) => d.includes('query ReactorUserProviderAuth'));
-      for (const field of ['authMethod', 'signedIn', 'signedInAs', 'sessionExpiresAt']) {
+      for (const field of ['authMethod', 'storedSecretFields', 'fieldValues', 'signedIn', 'signedInAs', 'sessionExpiresAt']) {
         expect(authDoc).toContain(field);
+      }
+    });
+
+    it('selects stored secret names and field values in the save and sign-in results', () => {
+      renderHook(() => useProviders());
+      const documents = jest.mocked(useMutation).mock.calls.map(([doc]) => String(doc));
+      for (const name of ['mutation ReactorSaveProviderAuth', 'mutation ReactorPollProviderSignIn']) {
+        const doc = documents.find((d) => d.includes(name));
+        expect(doc).toContain('storedSecretFields');
+        expect(doc).toContain('fieldValues');
       }
     });
 

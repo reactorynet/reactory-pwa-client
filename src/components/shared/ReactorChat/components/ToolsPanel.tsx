@@ -540,17 +540,24 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
                       <Material.MaterialIcons.Settings fontSize="small" />
                     </IconButton>
                   </Tooltip>
-                  {authStatus?.configured && onProviderAuthRemove && (
-                    <Tooltip title={il8n?.t('reactor.client.providers.auth.remove', { defaultValue: 'Remove' })}>
-                      <IconButton
-                        size="small"
-                        color="error"
-                        onClick={() => onProviderAuthRemove(provider.id)}
-                      >
-                        <Material.MaterialIcons.Delete fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                  )}
+                  {authStatus?.configured && onProviderAuthRemove && (() => {
+                    // For device sign-in providers the server treats remove as sign-out.
+                    const removeLabel = provider.authMethod === 'OAUTH_DEVICE'
+                      ? il8n?.t('reactor.client.providers.auth.signOut', { defaultValue: 'Sign out' })
+                      : il8n?.t('reactor.client.providers.auth.remove', { defaultValue: 'Remove' });
+                    return (
+                      <Tooltip title={removeLabel}>
+                        <IconButton
+                          size="small"
+                          color="error"
+                          aria-label={removeLabel}
+                          onClick={() => onProviderAuthRemove(provider.id)}
+                        >
+                          <Material.MaterialIcons.Delete fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    );
+                  })()}
                 </Box>
               </Box>
             );

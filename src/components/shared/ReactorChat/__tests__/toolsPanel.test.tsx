@@ -225,5 +225,24 @@ describe('ToolsPanel Toolbelt & Collection Selection', () => {
       expect(screen.getAllByText('Configured')).toHaveLength(1);
       expect(screen.getAllByText('Server')).toHaveLength(1);
     });
+
+    it('labels the remove button Sign out for OAuth device providers and keeps calling remove', () => {
+      const onProviderAuthRemove = jest.fn().mockResolvedValue(undefined);
+      renderToolsPanel({
+        onProviderAuthRemove,
+        providers: [
+          { ...baseProvider, id: 'gateway', name: 'Gateway', authMethod: 'OAUTH_DEVICE' },
+          { ...baseProvider, id: 'openai', name: 'OpenAI', authMethod: 'API_KEY' },
+        ],
+        providerAuthStatuses: [
+          { provider: 'gateway', configured: true, isDefault: true, isAppDefault: false, signedIn: true },
+          { provider: 'openai', configured: true, isDefault: true, isAppDefault: false },
+        ],
+      });
+
+      expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+      expect(onProviderAuthRemove).toHaveBeenCalledWith('gateway');
+    });
   });
 });

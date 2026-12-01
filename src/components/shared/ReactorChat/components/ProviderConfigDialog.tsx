@@ -52,17 +52,18 @@ const fallbackCredentialFields = (provider: Provider): ProviderCredentialField[]
 ];
 
 const storedNonSecretValue = (name: string, status?: ProviderAuthStatus): string => {
+  const stored = status?.fieldValues?.[name];
+  if (typeof stored === 'string') return stored;
+  if (typeof stored === 'number' || typeof stored === 'boolean') return String(stored);
   if (name === 'endpoint') return status?.endpoint || '';
   if (name === 'organization') return status?.organization || '';
   return '';
 };
 
-/**
- * The server only reports a masked hint for `apiKey`; for any other secret a
- * stored user config is the best signal that a value exists to keep.
- */
-const hasStoredSecret = (field: ProviderCredentialField, status?: ProviderAuthStatus): boolean =>
-  field.name === 'apiKey' ? Boolean(status?.maskedKeyHint) : Boolean(status?.configured);
+const hasStoredSecret = (field: ProviderCredentialField, status?: ProviderAuthStatus): boolean => {
+  if (status?.storedSecretFields) return status.storedSecretFields.includes(field.name);
+  return field.name === 'apiKey' && Boolean(status?.maskedKeyHint);
+};
 
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -117,6 +118,7 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
   }, [provider, authMethod]);
 
   const [values, setValues] = useState<Record<string, string>>({});
+  const [initialValues, setInitialValues] = useState<Record<string, string>>({});
   const [scope, setScope] = useState<ProviderAuthScope>('account');
   const [saving, setSaving] = useState(false);
   const [reverting, setReverting] = useState(false);
@@ -140,6 +142,7 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
       initial[field.name] = field.secret ? '' : storedNonSecretValue(field.name, authStatus);
     });
     setValues(initial);
+    setInitialValues(initial);
     setScope('account');
     setTestResult(null);
     setActionError(null);
@@ -156,6 +159,10 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
   const signedIn = authMethod === 'OAUTH_DEVICE' && (signIn.phase === 'complete' || authStatus?.signedIn === true);
   const signedInAs = signIn.auth?.signedInAs ?? authStatus?.signedInAs ?? null;
   const sessionExpiresAt = signIn.auth?.sessionExpiresAt ?? authStatus?.sessionExpiresAt ?? null;
+
+  const hasUnsavedChanges = credentialFields.some(
+    (field) => (values[field.name] ?? '') !== (initialValues[field.name] ?? '')
+  );
 
   const canSave =
     !saving &&
@@ -253,8 +260,8 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
     }
   };
 
-  const testButton = onTest ? (
-    <Button variant="outlined" size="small" onClick={handleTest} disabled={testing}>
+  const renderTestButton = (disabled = false) => onTest ? (
+    <Button variant="outlined" size="small" onClick={handleTest} disabled={testing || disabled}>
       {testing
         ? t('reactor.client.providers.auth.testing', 'Testing...')
         : t('reactor.client.providers.auth.test', 'Test connection')}
@@ -323,6 +330,16 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
           )}
         </RadioGroup>
       </FormControl>
+      {onTest && (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, alignItems: 'flex-start' }}>
+          {renderTestButton(hasUnsavedChanges)}
+          <Typography variant="caption" color="text.secondary">
+            {hasUnsavedChanges
+              ? t('reactor.client.providers.auth.testUnsaved', 'Tests the saved credentials. Save your changes first.')
+              : t('reactor.client.providers.auth.testSaved', 'Tests the saved credentials.')}
+          </Typography>
+        </Box>
+      )}
     </>
   );
 
@@ -348,7 +365,7 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
                 {t('reactor.client.providers.auth.signOut', 'Sign out')}
               </Button>
             )}
-            {testButton}
+            {renderTestButton()}
           </Box>
         </Box>
       );
@@ -428,7 +445,7 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
       <Typography variant="body2">
         {t('reactor.client.providers.auth.noCredentials', 'This provider does not need credentials.')}
       </Typography>
-      {testButton}
+      {renderTestButton()}
     </Box>
   );
 

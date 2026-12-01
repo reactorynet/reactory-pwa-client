@@ -85,6 +85,8 @@ const GET_USER_PROVIDER_AUTH = gql`
       organization
       maskedKeyHint
       authMethod
+      storedSecretFields
+      fieldValues
       signedIn
       signedInAs
       sessionExpiresAt
@@ -104,6 +106,8 @@ const SAVE_PROVIDER_AUTH = gql`
       organization
       maskedKeyHint
       authMethod
+      storedSecretFields
+      fieldValues
       signedIn
       signedInAs
       sessionExpiresAt
@@ -145,6 +149,8 @@ const POLL_PROVIDER_SIGN_IN = gql`
         organization
         maskedKeyHint
         authMethod
+        storedSecretFields
+        fieldValues
         signedIn
         signedInAs
         sessionExpiresAt
@@ -264,6 +270,10 @@ export interface ProviderAuthStatus {
   organization?: string;
   maskedKeyHint?: string;
   authMethod?: ProviderAuthMethod;
+  /** Names of secret credential fields that have a stored value. */
+  storedSecretFields?: string[];
+  /** Stored non-secret credential values by field name; never secrets. */
+  fieldValues?: Record<string, unknown> | null;
   signedIn?: boolean;
   signedInAs?: string | null;
   sessionExpiresAt?: string | null;
