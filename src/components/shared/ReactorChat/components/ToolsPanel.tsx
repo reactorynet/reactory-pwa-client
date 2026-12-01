@@ -1,7 +1,16 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { ChatState, MacroToolDefinition, ToolApprovalMode, IToolProfile } from '../types';
 import ModelSelector, { ModelOverride } from './ModelSelector';
-import { Provider, ProviderAuthStatus } from '../hooks/useProviders';
+import {
+  Provider,
+  ProviderAuthOverride,
+  ProviderAuthStatus,
+  ProviderSignInChallenge,
+  ProviderSignInResult,
+  ProviderTestResult,
+  SaveProviderAuthInput,
+} from '../hooks/useProviders';
+import ProviderConfigDialog from './ProviderConfigDialog';
 import { useContentRender } from '@reactory/client-core/components/shared/hooks/useContentRender';
 import { arePanelPropsEqual, glassPanelSx } from '../utils';
 
@@ -202,20 +211,23 @@ interface ToolsPanelProps {
   /** Auth status per provider */
   providerAuthStatuses?: ProviderAuthStatus[];
   /** Save provider auth credentials */
-  onProviderAuthSave?: (input: {
-    providerId: string;
-    credentials: Record<string, any>;
-    setAsAccountDefault?: boolean;
-    setAsAppDefault?: boolean;
-  }) => Promise<void>;
+  onProviderAuthSave?: (input: SaveProviderAuthInput) => Promise<void>;
   /** Remove provider auth credentials */
   onProviderAuthRemove?: (providerId: string) => Promise<void>;
   /** Revert to defaults: clears local echo and removes server-stored user auth */
   onProviderAuthRevert?: (providerId: string) => Promise<void>;
   /** Save credentials that apply only to the current chat session (localStorage only) */
-  onProviderAuthSaveSession?: (chatSessionId: string, credentials: Record<string, any>) => void;
+  onProviderAuthSaveSession?: (chatSessionId: string, credentials: ProviderAuthOverride) => void;
   /** Clear the per-chat-session credential override (localStorage only) */
   onProviderAuthClearSession?: (chatSessionId: string) => void;
+  /** Start an OAuth device sign-in for the current user */
+  onProviderSignInStart?: (providerId: string) => Promise<ProviderSignInChallenge>;
+  /** Poll a pending OAuth device sign-in once */
+  onProviderSignInPoll?: (providerId: string) => Promise<ProviderSignInResult>;
+  /** Remove the current user's OAuth sign-in */
+  onProviderSignOut?: (providerId: string) => Promise<unknown>;
+  /** Test the provider with the caller's resolved credentials */
+  onProviderTest?: (providerId: string, testModelId?: string) => Promise<ProviderTestResult>;
   /** Active chat session id — used for per-session auth overrides */
   chatSessionId?: string;
   /** Callback when user changes max tool iterations */
@@ -250,6 +262,10 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
   onProviderAuthRevert,
   onProviderAuthSaveSession,
   onProviderAuthClearSession,
+  onProviderSignInStart,
+  onProviderSignInPoll,
+  onProviderSignOut,
+  onProviderTest,
   chatSessionId,
   onMaxToolIterationsChange,
   Material,
@@ -260,10 +276,6 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
 }) => {
   const [configDialogOpen, setConfigDialogOpen] = useState(false);
   const [configProviderId, setConfigProviderId] = useState<string | null>(null);
-  const [configForm, setConfigForm] = useState<Record<string, any>>({});
-  const [configSaving, setConfigSaving] = useState(false);
-  const [configReverting, setConfigReverting] = useState(false);
-  const [applyToSessionOnly, setApplyToSessionOnly] = useState(false);
   const [selectedToolbelt, setSelectedToolbelt] = useState<string>('All Tools');
   const [expandedProfile, setExpandedProfile] = useState<string | null>('All Tools');
   const [localMaxIterations, setLocalMaxIterations] = useState<number | string>(chatState?.maxToolIterations ?? 100);
@@ -404,13 +416,8 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
     Icon,
     Chip,
     Tooltip,
-    Dialog,
-    DialogTitle,
-    DialogContent,
-    DialogActions,
     Button,
     TextField,
-    FormControlLabel,
     Select,
     MenuItem,
     ListItemIcon,
@@ -503,7 +510,15 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
                   <Typography variant="body2" noWrap>
                     {provider.name}
                   </Typography>
-                  {authStatus?.configured ? (
+                  {provider.authMethod === 'OAUTH_DEVICE' && authStatus?.signedIn ? (
+                    <Chip
+                      label={il8n?.t('reactor.client.providers.auth.status.signedIn', { defaultValue: 'Signed in' })}
+                      size="small"
+                      color="success"
+                      variant="outlined"
+                      sx={{ fontSize: '0.65rem', height: 20 }}
+                    />
+                  ) : authStatus?.configured ? (
                     <Chip label="Configured" size="small" color="success" variant="outlined" sx={{ fontSize: '0.65rem', height: 20 }} />
                   ) : authStatus?.isAppDefault ? (
                     <Chip label="App Default" size="small" color="info" variant="outlined" sx={{ fontSize: '0.65rem', height: 20 }} />
@@ -519,16 +534,6 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
                       size="small"
                       onClick={() => {
                         setConfigProviderId(provider.id);
-                        const existing = authStatus;
-                        setConfigForm({
-                          providerId: provider.id,
-                          apiKey: '',
-                          endpoint: existing?.endpoint || '',
-                          organization: existing?.organization || '',
-                          setAsAccountDefault: existing?.isDefault !== false,
-                          setAsAppDefault: existing?.isAppDefault === true,
-                        });
-                        setApplyToSessionOnly(false);
                         setConfigDialogOpen(true);
                       }}
                     >
@@ -553,181 +558,23 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
         </Box>
       )}
 
-      {/* Provider Config Dialog */}
-      <Dialog
+      <ProviderConfigDialog
         open={configDialogOpen}
+        provider={providers.find((p) => p.id === configProviderId) ?? null}
+        authStatus={providerAuthStatuses.find((s) => s.provider === configProviderId)}
+        chatSessionId={chatSessionId}
         onClose={() => setConfigDialogOpen(false)}
-        maxWidth="sm"
-        fullWidth
-      >
-        <DialogTitle>
-          {il8n?.t('reactor.client.providers.auth.dialog.title', {
-            defaultValue: `Configure ${providers.find((p) => p.id === configProviderId)?.name || 'Provider'}`,
-          })}
-        </DialogTitle>
-        <DialogContent>
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 1 }}>
-            <TextField
-              label="API Key"
-              type="password"
-              size="small"
-              fullWidth
-              value={configForm.apiKey || ''}
-              onChange={(e) => setConfigForm((prev) => ({ ...prev, apiKey: e.target.value }))}
-              placeholder={(() => {
-                const hint = providerAuthStatuses.find((s) => s.provider === configProviderId)?.maskedKeyHint;
-                return hint ? `Stored key: ${hint} — leave blank to keep` : 'Enter your API key or token';
-              })()}
-              helperText={(() => {
-                const status = providerAuthStatuses.find((s) => s.provider === configProviderId);
-                if (!status?.maskedKeyHint) return undefined;
-                return `Currently stored: ${status.maskedKeyHint}`;
-              })()}
-            />
-            <TextField
-              label="Endpoint URL"
-              size="small"
-              fullWidth
-              value={configForm.endpoint || ''}
-              onChange={(e) => setConfigForm((prev) => ({ ...prev, endpoint: e.target.value }))}
-              placeholder="https://api.example.com"
-            />
-            <TextField
-              label="Organization"
-              size="small"
-              fullWidth
-              value={configForm.organization || ''}
-              onChange={(e) => setConfigForm((prev) => ({ ...prev, organization: e.target.value }))}
-              placeholder="org-xxx (optional)"
-            />
-            {(configProviderId === 'azure-openai') && (
-              <>
-                <TextField
-                  label="Deployment Name"
-                  size="small"
-                  fullWidth
-                  value={configForm.deploymentName || ''}
-                  onChange={(e) => setConfigForm((prev) => ({ ...prev, deploymentName: e.target.value }))}
-                  placeholder="my-gpt4-deployment"
-                />
-                <TextField
-                  label="API Version"
-                  size="small"
-                  fullWidth
-                  value={configForm.apiVersion || ''}
-                  onChange={(e) => setConfigForm((prev) => ({ ...prev, apiVersion: e.target.value }))}
-                  placeholder="2024-02-15-preview"
-                />
-              </>
-            )}
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={applyToSessionOnly}
-                  onChange={(e) => setApplyToSessionOnly(e.target.checked)}
-                  size="small"
-                  disabled={!chatSessionId}
-                />
-              }
-              label={il8n?.t('reactor.client.providers.auth.sessionOnly', {
-                defaultValue: 'Apply only to this chat session (stored in this browser)',
-              })}
-            />
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={configForm.setAsAccountDefault !== false}
-                  onChange={(e) =>
-                    setConfigForm((prev) => ({
-                      ...prev,
-                      setAsAccountDefault: e.target.checked,
-                    }))
-                  }
-                  size="small"
-                  disabled={applyToSessionOnly}
-                />
-              }
-              label={il8n?.t('reactor.client.providers.auth.accountDefault', {
-                defaultValue: 'Set as my default for this provider',
-              })}
-            />
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={configForm.setAsAppDefault === true}
-                  onChange={(e) =>
-                    setConfigForm((prev) => ({
-                      ...prev,
-                      setAsAppDefault: e.target.checked,
-                    }))
-                  }
-                  size="small"
-                  disabled={applyToSessionOnly}
-                />
-              }
-              label="Set as application default (ADMIN)"
-            />
-          </Box>
-        </DialogContent>
-        <DialogActions>
-          <Button
-            color="warning"
-            disabled={
-              configReverting ||
-              !onProviderAuthRevert ||
-              !providerAuthStatuses.find((s) => s.provider === configProviderId)?.configured
-            }
-            onClick={async () => {
-              if (!onProviderAuthRevert || !configProviderId) return;
-              setConfigReverting(true);
-              try {
-                await onProviderAuthRevert(configProviderId);
-                setConfigDialogOpen(false);
-                setConfigForm({});
-              } finally {
-                setConfigReverting(false);
-              }
-            }}
-          >
-            {il8n?.t('reactor.client.providers.auth.revert', { defaultValue: 'Revert to defaults' })}
-          </Button>
-          <Box sx={{ flex: '1 1 auto' }} />
-          <Button onClick={() => setConfigDialogOpen(false)}>
-            {il8n?.t('common.cancel', { defaultValue: 'Cancel' })}
-          </Button>
-          <Button
-            variant="contained"
-            disabled={configSaving || !configForm.apiKey}
-            onClick={async () => {
-              if (!configProviderId) return;
-              const { providerId: _pid, setAsAccountDefault, setAsAppDefault, ...credentials } = configForm;
-              if (applyToSessionOnly) {
-                if (!onProviderAuthSaveSession || !chatSessionId) return;
-                onProviderAuthSaveSession(chatSessionId, credentials);
-                setConfigDialogOpen(false);
-                setConfigForm({});
-                return;
-              }
-              if (!onProviderAuthSave) return;
-              setConfigSaving(true);
-              try {
-                await onProviderAuthSave({
-                  providerId: configProviderId,
-                  credentials,
-                  setAsAccountDefault,
-                  setAsAppDefault,
-                });
-                setConfigDialogOpen(false);
-                setConfigForm({});
-              } finally {
-                setConfigSaving(false);
-              }
-            }}
-          >
-            {il8n?.t('common.save', { defaultValue: 'Save' })}
-          </Button>
-        </DialogActions>
-      </Dialog>
+        onSave={onProviderAuthSave}
+        onSaveSession={onProviderAuthSaveSession}
+        onRevert={onProviderAuthRevert}
+        onSignInStart={onProviderSignInStart}
+        onSignInPoll={onProviderSignInPoll}
+        onSignOut={onProviderSignOut}
+        onTest={onProviderTest}
+        Material={Material}
+        il8n={il8n}
+        reactory={reactory}
+      />
 
       {/* Tool Approval Mode */}
       <Box sx={{ mb: 3, p: 2, bgcolor: 'background.paper', borderRadius: 1, border: 1, borderColor: 'divider' }}>

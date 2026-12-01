@@ -1,0 +1,514 @@
+import React from 'react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+import ProviderConfigDialog, { ProviderConfigDialogProps } from '../ProviderConfigDialog';
+import { mockMaterial } from '../../__tests__/mockMaterial';
+import type {
+  Provider,
+  ProviderAuthStatus,
+  ProviderSignInChallenge,
+  ProviderSignInResult,
+  ProviderTestResult,
+  SaveProviderAuthInput,
+} from '../../hooks/useProviders';
+
+type ChildrenProps = { children?: React.ReactNode };
+
+const RadioContext = React.createContext<{ value: string; onChange: (e: React.ChangeEvent<HTMLInputElement>) => void } | null>(null);
+
+const MockDialog = ({ open, children }: ChildrenProps & { open: boolean }) =>
+  open ? <div role="dialog">{children}</div> : null;
+
+const MockTextField = ({
+  label,
+  value,
+  onChange,
+  placeholder,
+  helperText,
+  type,
+  required,
+}: {
+  label: string;
+  value: string;
+  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  placeholder?: string;
+  helperText?: string;
+  type?: string;
+  required?: boolean;
+}) => (
+  <div>
+    <input aria-label={label} value={value} onChange={onChange} placeholder={placeholder} type={type} required={required} />
+    {helperText && <p>{helperText}</p>}
+  </div>
+);
+
+const MockButton = ({
+  children,
+  onClick,
+  disabled,
+  href,
+  target,
+  rel,
+}: ChildrenProps & { onClick?: () => void; disabled?: boolean; href?: string; target?: string; rel?: string }) =>
+  href ? (
+    <a href={href} target={target} rel={rel}>{children}</a>
+  ) : (
+    <button type="button" onClick={onClick} disabled={disabled}>{children}</button>
+  );
+
+const MockRadioGroup = ({
+  value,
+  onChange,
+  children,
+}: ChildrenProps & { value: string; onChange: (e: React.ChangeEvent<HTMLInputElement>) => void }) => (
+  <div role="radiogroup">
+    <RadioContext.Provider value={{ value, onChange }}>{children}</RadioContext.Provider>
+  </div>
+);
+
+const MockRadio = ({ value, disabled }: { value?: string; disabled?: boolean }) => {
+  const group = React.useContext(RadioContext);
+  return (
+    <input
+      type="radio"
+      value={value}
+      disabled={disabled}
+      checked={group?.value === value}
+      onChange={(e) => group?.onChange(e)}
+    />
+  );
+};
+
+const MockFormControlLabel = ({
+  control,
+  label,
+  value,
+  disabled,
+}: {
+  control: React.ReactElement<{ value?: string; disabled?: boolean }>;
+  label: string;
+  value?: string;
+  disabled?: boolean;
+}) => (
+  <label>
+    {React.cloneElement(control, { value, disabled })}
+    {label}
+  </label>
+);
+
+const Material = {
+  ...mockMaterial,
+  MaterialCore: {
+    ...mockMaterial.MaterialCore,
+    Dialog: MockDialog,
+    TextField: MockTextField,
+    Button: MockButton,
+    RadioGroup: MockRadioGroup,
+    Radio: MockRadio,
+    FormControlLabel: MockFormControlLabel,
+    FormControl: ({ children }: ChildrenProps) => <fieldset>{children}</fieldset>,
+    FormLabel: ({ children, id }: ChildrenProps & { id?: string }) => <legend id={id}>{children}</legend>,
+  },
+} as unknown as Reactory.Client.Web.IMaterialModule;
+
+const il8n = {
+  t: (_key: string, options: Record<string, unknown> = {}) =>
+    String(options.defaultValue ?? '').replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(options[name] ?? '')),
+};
+
+const makeReactory = (isAdmin: boolean) =>
+  ({
+    hasRole: jest.fn((roles: string[]) => isAdmin && roles.includes('ADMIN')),
+    error: jest.fn(),
+    log: jest.fn(),
+  }) as unknown as Reactory.Client.ReactorySDK;
+
+const apiKeyProvider: Provider = {
+  id: 'openai',
+  name: 'OpenAI',
+  endpointUrl: 'https://gateway.example.com/v1',
+  models: [],
+  defaultModel: 'model-a',
+  status: { available: true },
+  capabilities: [],
+  authMethod: 'API_KEY',
+  credentialFields: [
+    { name: 'apiKey', label: 'API Key', secret: true, required: true, placeholder: null, description: null },
+    {
+      name: 'endpoint',
+      label: 'Endpoint URL',
+      secret: false,
+      required: false,
+      placeholder: 'https://gateway.example.com/v1',
+      description: 'Override the provider endpoint',
+    },
+    { name: 'deploymentName', label: 'Deployment Name', secret: false, required: true, placeholder: 'my-deployment' },
+  ],
+};
+
+const oauthProvider: Provider = {
+  id: 'gateway',
+  name: 'Gateway',
+  models: [],
+  defaultModel: 'model-b',
+  status: { available: true },
+  capabilities: [],
+  authMethod: 'OAUTH_DEVICE',
+  oauth: { issuer: 'https://gateway.example.com', clientId: 'client', scopes: ['openid', 'offline_access'] },
+  credentialFields: [],
+};
+
+const noneProvider: Provider = {
+  id: 'local',
+  name: 'Local',
+  models: [],
+  defaultModel: 'model-c',
+  status: { available: true },
+  capabilities: [],
+  authMethod: 'NONE',
+  credentialFields: [],
+};
+
+const storedStatus: ProviderAuthStatus = {
+  provider: 'openai',
+  configured: true,
+  isDefault: true,
+  isAppDefault: false,
+  endpoint: 'https://gateway.example.com/custom',
+  maskedKeyHint: 'sk-…1234',
+};
+
+const challenge: ProviderSignInChallenge = {
+  providerId: 'gateway',
+  userCode: 'WDJB-MJHT',
+  verificationUri: 'https://gateway.example.com/device',
+  verificationUriComplete: 'https://gateway.example.com/device?user_code=WDJB-MJHT',
+  expiresAt: '2030-01-01T00:10:00.000Z',
+  intervalSeconds: 5,
+};
+
+const renderDialog = (overrides: Partial<ProviderConfigDialogProps> = {}) => {
+  const props: ProviderConfigDialogProps = {
+    open: true,
+    provider: apiKeyProvider,
+    authStatus: undefined,
+    chatSessionId: 'chat-1',
+    onClose: jest.fn(),
+    onSave: jest.fn<Promise<void>, [SaveProviderAuthInput]>().mockResolvedValue(undefined),
+    onSaveSession: jest.fn(),
+    onRevert: jest.fn().mockResolvedValue(undefined),
+    onSignInStart: jest.fn<Promise<ProviderSignInChallenge>, [string]>().mockResolvedValue(challenge),
+    onSignInPoll: jest.fn<Promise<ProviderSignInResult>, [string]>().mockResolvedValue({ state: 'PENDING' }),
+    onSignOut: jest.fn().mockResolvedValue(true),
+    onTest: jest.fn<Promise<ProviderTestResult>, [string, string | undefined]>(),
+    Material,
+    il8n,
+    reactory: makeReactory(false),
+    ...overrides,
+  };
+  const utils = render(<ProviderConfigDialog {...props} />);
+  return { ...utils, props };
+};
+
+const saveButton = () => screen.getByRole('button', { name: 'Save' });
+
+describe('ProviderConfigDialog', () => {
+  describe('API_KEY providers', () => {
+    it('renders inputs from credentialFields with their placeholders and descriptions', () => {
+      renderDialog();
+      expect(screen.getByLabelText('API Key')).toHaveAttribute('type', 'password');
+      expect(screen.getByLabelText('Endpoint URL')).toHaveAttribute('placeholder', 'https://gateway.example.com/v1');
+      expect(screen.getByText('Override the provider endpoint')).toBeInTheDocument();
+      expect(screen.getByLabelText('Deployment Name')).toHaveAttribute('placeholder', 'my-deployment');
+      expect(screen.queryByLabelText('Organization')).not.toBeInTheDocument();
+    });
+
+    it('requires a key when none is stored', () => {
+      renderDialog();
+      fireEvent.change(screen.getByLabelText('Deployment Name'), { target: { value: 'dep' } });
+      expect(saveButton()).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-new-key-123456' } });
+      expect(saveButton()).toBeEnabled();
+    });
+
+    it('enables Save with a blank key when one is stored, and omits the key from the save', async () => {
+      const { props } = renderDialog({ authStatus: storedStatus });
+      expect(screen.getByText('Stored: sk-…1234. Leave blank to keep it.')).toBeInTheDocument();
+      expect(screen.getByLabelText('Endpoint URL')).toHaveValue('https://gateway.example.com/custom');
+
+      expect(saveButton()).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('Deployment Name'), { target: { value: 'dep' } });
+      expect(saveButton()).toBeEnabled();
+
+      await act(async () => {
+        fireEvent.click(saveButton());
+      });
+      expect(props.onSave).toHaveBeenCalledWith({
+        providerId: 'openai',
+        credentials: { endpoint: 'https://gateway.example.com/custom', deploymentName: 'dep' },
+        setAsAccountDefault: true,
+        setAsAppDefault: false,
+      });
+      expect(props.onClose).toHaveBeenCalled();
+    });
+
+    it('falls back to a key and endpoint when the server sends no credential fields', () => {
+      renderDialog({ provider: { ...apiKeyProvider, credentialFields: [] } });
+      expect(screen.getByLabelText('API Key')).toBeInTheDocument();
+      expect(screen.getByLabelText('Endpoint URL')).toHaveAttribute('placeholder', 'https://gateway.example.com/v1');
+    });
+
+    it('shows a save error inline and stays open', async () => {
+      const onSave = jest.fn().mockRejectedValue(new Error('Invalid key'));
+      const { props } = renderDialog({ onSave, authStatus: storedStatus });
+      fireEvent.change(screen.getByLabelText('Deployment Name'), { target: { value: 'dep' } });
+      await act(async () => {
+        fireEvent.click(saveButton());
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent('Invalid key');
+      expect(props.onClose).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Applies to', () => {
+    it('offers this chat and my account, defaulting to my account, for non-admins', () => {
+      renderDialog();
+      expect(screen.getByText('Applies to')).toBeInTheDocument();
+      expect(screen.getByLabelText('This chat only (stored in this browser)')).not.toBeChecked();
+      expect(screen.getByLabelText('My account')).toBeChecked();
+      expect(screen.queryByLabelText('Everyone in this app')).not.toBeInTheDocument();
+    });
+
+    it('offers everyone in this app to admins and saves it as the app default', async () => {
+      const { props } = renderDialog({ reactory: makeReactory(true) });
+      fireEvent.click(screen.getByLabelText('Everyone in this app'));
+      fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-new-key-123456' } });
+      fireEvent.change(screen.getByLabelText('Deployment Name'), { target: { value: 'dep' } });
+      await act(async () => {
+        fireEvent.click(saveButton());
+      });
+      expect(props.onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ setAsAccountDefault: true, setAsAppDefault: true })
+      );
+    });
+
+    it('disables this chat only without a chat session', () => {
+      renderDialog({ chatSessionId: undefined });
+      expect(screen.getByLabelText('This chat only (stored in this browser)')).toBeDisabled();
+    });
+
+    it('saves this chat only to the browser, requires a typed key, and keeps only override keys', () => {
+      const { props } = renderDialog({
+        authStatus: storedStatus,
+        provider: {
+          ...apiKeyProvider,
+          credentialFields: [
+            ...(apiKeyProvider.credentialFields ?? []),
+            { name: 'region', label: 'Region', secret: false, required: false },
+          ],
+        },
+      });
+      fireEvent.click(screen.getByLabelText('This chat only (stored in this browser)'));
+      fireEvent.change(screen.getByLabelText('Deployment Name'), { target: { value: 'dep' } });
+      fireEvent.change(screen.getByLabelText('Region'), { target: { value: 'eu' } });
+      expect(saveButton()).toBeDisabled();
+
+      fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-session-key' } });
+      fireEvent.click(saveButton());
+      expect(props.onSave).not.toHaveBeenCalled();
+      expect(props.onSaveSession).toHaveBeenCalledWith('chat-1', {
+        apiKey: 'sk-session-key',
+        endpoint: 'https://gateway.example.com/custom',
+        deploymentName: 'dep',
+      });
+    });
+
+    it('is hidden for OAuth device and no-credential providers, even for admins', () => {
+      const { unmount } = renderDialog({ provider: oauthProvider, reactory: makeReactory(true) });
+      expect(screen.queryByText('Applies to')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Everyone in this app')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('This chat only (stored in this browser)')).not.toBeInTheDocument();
+      expect(screen.getByText(/applies to your account only/)).toBeInTheDocument();
+      unmount();
+
+      renderDialog({ provider: noneProvider, reactory: makeReactory(true) });
+      expect(screen.queryByText('Applies to')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('OAUTH_DEVICE providers', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2030-01-01T00:00:00.000Z'));
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    const advance = async (ms: number) => {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(ms);
+      });
+    };
+
+    it('starts sign-in and shows the user code and a new-tab sign-in link', async () => {
+      const { props } = renderDialog({ provider: oauthProvider });
+      expect(screen.queryByLabelText('API Key')).not.toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      });
+      expect(props.onSignInStart).toHaveBeenCalledWith('gateway');
+      expect(screen.getByText('WDJB-MJHT')).toBeInTheDocument();
+      const link = screen.getByRole('link', { name: 'Open sign-in page' });
+      expect(link).toHaveAttribute('href', challenge.verificationUriComplete);
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link.getAttribute('rel')).toContain('noopener');
+    });
+
+    it('links to verificationUri when no complete URI is given', async () => {
+      renderDialog({
+        provider: oauthProvider,
+        onSignInStart: jest.fn().mockResolvedValue({ ...challenge, verificationUriComplete: null }),
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      });
+      expect(screen.getByRole('link', { name: 'Open sign-in page' })).toHaveAttribute('href', challenge.verificationUri);
+    });
+
+    it('polls through PENDING and SLOW_DOWN, then shows the account at COMPLETE and stops', async () => {
+      const onSignInPoll = jest
+        .fn<Promise<ProviderSignInResult>, [string]>()
+        .mockResolvedValueOnce({ state: 'PENDING' })
+        .mockResolvedValueOnce({ state: 'SLOW_DOWN' })
+        .mockResolvedValueOnce({
+          state: 'COMPLETE',
+          auth: {
+            provider: 'gateway',
+            configured: true,
+            isDefault: true,
+            isAppDefault: false,
+            signedIn: true,
+            signedInAs: 'user@example.com',
+          },
+        });
+      renderDialog({ provider: oauthProvider, onSignInPoll });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      });
+      await advance(5000);
+      await advance(5000);
+      expect(onSignInPoll).toHaveBeenCalledTimes(2);
+      await advance(5000);
+      expect(onSignInPoll).toHaveBeenCalledTimes(2);
+      await advance(5000);
+      expect(onSignInPoll).toHaveBeenCalledTimes(3);
+
+      expect(screen.getByText('Signed in as user@example.com')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Test connection' })).toBeInTheDocument();
+
+      await advance(60000);
+      expect(onSignInPoll).toHaveBeenCalledTimes(3);
+    });
+
+    it('shows the failure message when the sign-in is denied', async () => {
+      renderDialog({
+        provider: oauthProvider,
+        onSignInPoll: jest.fn().mockResolvedValue({ state: 'DENIED', message: 'Access was denied' }),
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      });
+      await advance(5000);
+      expect(screen.getByRole('alert')).toHaveTextContent('Access was denied');
+      expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+    });
+
+    it('stops polling when the dialog closes', async () => {
+      const { props, rerender } = renderDialog({ provider: oauthProvider });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      });
+      await advance(5000);
+      expect(props.onSignInPoll).toHaveBeenCalledTimes(1);
+
+      rerender(<ProviderConfigDialog {...props} open={false} />);
+      await advance(60000);
+      expect(props.onSignInPoll).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops polling on unmount', async () => {
+      const { props, unmount } = renderDialog({ provider: oauthProvider });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      });
+      unmount();
+      await advance(60000);
+      expect(props.onSignInPoll).not.toHaveBeenCalled();
+    });
+
+    it('shows a signed-in account and signs out', async () => {
+      const signedInStatus: ProviderAuthStatus = {
+        provider: 'gateway',
+        configured: true,
+        isDefault: true,
+        isAppDefault: false,
+        authMethod: 'OAUTH_DEVICE',
+        signedIn: true,
+        signedInAs: 'user@example.com',
+      };
+      const { props, rerender } = renderDialog({ provider: oauthProvider, authStatus: signedInStatus });
+      expect(screen.getByText('Signed in as user@example.com')).toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+      });
+      expect(props.onSignOut).toHaveBeenCalledWith('gateway');
+
+      rerender(<ProviderConfigDialog {...props} authStatus={{ ...signedInStatus, signedIn: false, signedInAs: null }} />);
+      expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+      expect(screen.queryByText(/Signed in as/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe('NONE providers', () => {
+    it('explains that no credentials are needed and offers only Test connection and Close', () => {
+      renderDialog({ provider: noneProvider });
+      expect(screen.getByText('This provider does not need credentials.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Test connection' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Test connection', () => {
+    it('shows success with latency and passes the default model', async () => {
+      const onTest = jest.fn().mockResolvedValue({ success: true, latencyMs: 241.6, message: 'ok' });
+      renderDialog({ provider: noneProvider, onTest });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+      });
+      expect(onTest).toHaveBeenCalledWith('local', 'model-c');
+      expect(screen.getByRole('alert')).toHaveTextContent('Connected (242 ms)');
+    });
+
+    it('shows the server message when the test fails', async () => {
+      const onTest = jest.fn().mockResolvedValue({ success: false, latencyMs: 12, message: 'Connection refused' });
+      renderDialog({ provider: noneProvider, onTest });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent('Connection refused');
+    });
+
+    it('shows the error when the test request throws', async () => {
+      const onTest = jest.fn().mockRejectedValue(new Error('Network error'));
+      renderDialog({ provider: noneProvider, onTest });
+      fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Network error'));
+    });
+  });
+});

@@ -199,4 +199,31 @@ describe('ToolsPanel Toolbelt & Collection Selection', () => {
     fireEvent.click(disableAllButtons[0]);
     expect(onToolsChange).toHaveBeenCalled();
   });
+
+  describe('provider status chips', () => {
+    const baseProvider = {
+      models: [],
+      status: { available: true },
+      capabilities: [],
+    };
+
+    it('shows Signed in for a signed-in OAuth device provider and Configured for an API key provider', () => {
+      renderToolsPanel({
+        providers: [
+          { ...baseProvider, id: 'gateway', name: 'Gateway', authMethod: 'OAUTH_DEVICE' },
+          { ...baseProvider, id: 'openai', name: 'OpenAI', authMethod: 'API_KEY' },
+          { ...baseProvider, id: 'other', name: 'Other', authMethod: 'OAUTH_DEVICE' },
+        ],
+        providerAuthStatuses: [
+          { provider: 'gateway', configured: true, isDefault: true, isAppDefault: false, signedIn: true },
+          { provider: 'openai', configured: true, isDefault: true, isAppDefault: false },
+          { provider: 'other', configured: false, isDefault: false, isAppDefault: false, signedIn: false },
+        ],
+      });
+
+      expect(screen.getAllByText('Signed in')).toHaveLength(1);
+      expect(screen.getAllByText('Configured')).toHaveLength(1);
+      expect(screen.getAllByText('Server')).toHaveLength(1);
+    });
+  });
 });
