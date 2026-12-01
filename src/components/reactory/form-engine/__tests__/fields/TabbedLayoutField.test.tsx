@@ -137,6 +137,31 @@ describe('ReactoryTabbedLayoutField', () => {
     expect(child).toBeInTheDocument();
   });
 
+  it('passes onFocus and onBlur through to every tab field', () => {
+    const seen: Array<{ onFocus: unknown; onBlur: unknown }> = [];
+    const RecordingField = (props: { onFocus: unknown; onBlur: unknown; name: string }) => {
+      seen.push({ onFocus: props.onFocus, onBlur: props.onBlur });
+      return <div data-testid={`field-${props.name}`} />;
+    };
+    const onFocus = jest.fn();
+    const onBlur = jest.fn();
+    render(
+      <ReactoryTabbedLayoutField
+        {...baseProps({
+          onFocus,
+          onBlur,
+          registry: { fields: { SchemaField: RecordingField } } as never,
+        } as never)}
+      />,
+    );
+
+    expect(seen.length).toBeGreaterThan(0);
+    seen.forEach((props) => {
+      expect(props.onFocus).toBe(onFocus);
+      expect(props.onBlur).toBe(onBlur);
+    });
+  });
+
   it('renders nothing when the layout references no real properties', () => {
     const { container } = render(
       <ReactoryTabbedLayoutField
