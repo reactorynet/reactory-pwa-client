@@ -54,6 +54,21 @@ const GET_PROVIDERS = gql`
       }
       credentialRequirements
       authComponentFqn
+      authMethod
+      oauth {
+        issuer
+        clientId
+        scopes
+        audience
+      }
+      credentialFields {
+        name
+        label
+        secret
+        required
+        placeholder
+        description
+      }
     }
   }
 `;
@@ -69,6 +84,10 @@ const GET_USER_PROVIDER_AUTH = gql`
       endpoint
       organization
       maskedKeyHint
+      authMethod
+      signedIn
+      signedInAs
+      sessionExpiresAt
     }
   }
 `;
@@ -84,6 +103,10 @@ const SAVE_PROVIDER_AUTH = gql`
       endpoint
       organization
       maskedKeyHint
+      authMethod
+      signedIn
+      signedInAs
+      sessionExpiresAt
     }
   }
 `;
@@ -91,6 +114,58 @@ const SAVE_PROVIDER_AUTH = gql`
 const REMOVE_PROVIDER_AUTH = gql`
   mutation ReactorRemoveProviderAuth($input: ReactorRemoveProviderAuthInput!) {
     ReactorRemoveProviderAuth(input: $input)
+  }
+`;
+
+const START_PROVIDER_SIGN_IN = gql`
+  mutation ReactorStartProviderSignIn($providerId: String!) {
+    ReactorStartProviderSignIn(providerId: $providerId) {
+      providerId
+      userCode
+      verificationUri
+      verificationUriComplete
+      expiresAt
+      intervalSeconds
+    }
+  }
+`;
+
+const POLL_PROVIDER_SIGN_IN = gql`
+  mutation ReactorPollProviderSignIn($providerId: String!) {
+    ReactorPollProviderSignIn(providerId: $providerId) {
+      state
+      message
+      auth {
+        provider
+        configured
+        isDefault
+        isAppDefault
+        source
+        endpoint
+        organization
+        maskedKeyHint
+        authMethod
+        signedIn
+        signedInAs
+        sessionExpiresAt
+      }
+    }
+  }
+`;
+
+const PROVIDER_SIGN_OUT = gql`
+  mutation ReactorProviderSignOut($providerId: String!) {
+    ReactorProviderSignOut(providerId: $providerId)
+  }
+`;
+
+const TEST_AI_PROVIDER = gql`
+  mutation ReactorTestAiProvider($id: String!, $testModelId: String) {
+    ReactorTestAiProvider(id: $id, testModelId: $testModelId) {
+      success
+      latencyMs
+      message
+    }
   }
 `;
 
@@ -144,6 +219,24 @@ export interface ProviderRateLimits {
   concurrentRequests?: number;
 }
 
+export type ProviderAuthMethod = 'API_KEY' | 'OAUTH_DEVICE' | 'NONE';
+
+export interface ProviderOAuthConfig {
+  issuer: string;
+  clientId: string;
+  scopes: string[];
+  audience?: string | null;
+}
+
+export interface ProviderCredentialField {
+  name: string;
+  label: string;
+  secret: boolean;
+  required: boolean;
+  placeholder?: string | null;
+  description?: string | null;
+}
+
 export interface Provider {
   id: string;
   name: string;
@@ -156,6 +249,9 @@ export interface Provider {
   rateLimits?: ProviderRateLimits;
   credentialRequirements?: string[];
   authComponentFqn?: string;
+  authMethod?: ProviderAuthMethod;
+  oauth?: ProviderOAuthConfig | null;
+  credentialFields?: ProviderCredentialField[];
 }
 
 export interface ProviderAuthStatus {
@@ -167,6 +263,46 @@ export interface ProviderAuthStatus {
   endpoint?: string;
   organization?: string;
   maskedKeyHint?: string;
+  authMethod?: ProviderAuthMethod;
+  signedIn?: boolean;
+  signedInAs?: string | null;
+  sessionExpiresAt?: string | null;
+}
+
+export interface ProviderSignInChallenge {
+  providerId: string;
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete?: string | null;
+  expiresAt: string;
+  intervalSeconds: number;
+}
+
+export type ProviderSignInState =
+  | 'PENDING'
+  | 'SLOW_DOWN'
+  | 'COMPLETE'
+  | 'EXPIRED'
+  | 'DENIED'
+  | 'ERROR';
+
+export interface ProviderSignInResult {
+  state: ProviderSignInState;
+  message?: string | null;
+  auth?: ProviderAuthStatus | null;
+}
+
+export interface ProviderTestResult {
+  success: boolean;
+  latencyMs: number;
+  message: string;
+}
+
+export interface SaveProviderAuthInput {
+  providerId: string;
+  credentials: Record<string, string>;
+  setAsAccountDefault?: boolean;
+  setAsAppDefault?: boolean;
 }
 
 /**
@@ -252,6 +388,10 @@ export const useProviders = () => {
 
   const [saveProviderAuthMutation] = useMutation(SAVE_PROVIDER_AUTH);
   const [removeProviderAuthMutation] = useMutation(REMOVE_PROVIDER_AUTH);
+  const [startProviderSignInMutation] = useMutation(START_PROVIDER_SIGN_IN);
+  const [pollProviderSignInMutation] = useMutation(POLL_PROVIDER_SIGN_IN);
+  const [providerSignOutMutation] = useMutation(PROVIDER_SIGN_OUT);
+  const [testAiProviderMutation] = useMutation(TEST_AI_PROVIDER);
 
   const providers: Provider[] = data?.ReactorProviders || [];
   const providerAuthStatuses: ProviderAuthStatus[] =
@@ -285,12 +425,7 @@ export const useProviders = () => {
   const getAuthStatus = (providerId: string): ProviderAuthStatus | undefined =>
     providerAuthStatuses.find((s) => s.provider === providerId);
 
-  const saveProviderAuth = async (input: {
-    providerId: string;
-    credentials: Record<string, any>;
-    setAsAccountDefault?: boolean;
-    setAsAppDefault?: boolean;
-  }) => {
+  const saveProviderAuth = async (input: SaveProviderAuthInput) => {
     await saveProviderAuthMutation({ variables: { input } });
     await refetchAuth();
     // Persist non-secret echo so the dialog can pre-fill on reopen.
@@ -298,7 +433,10 @@ export const useProviders = () => {
       providerId: input.providerId,
       endpoint: input.credentials.endpoint,
       organization: input.credentials.organization,
-      maskedKeyHint: input.credentials.apiKey ? maskKey(input.credentials.apiKey) : undefined,
+      // A blank key keeps the stored one on the server, so keep its hint too.
+      maskedKeyHint: input.credentials.apiKey
+        ? maskKey(input.credentials.apiKey)
+        : readEcho(input.providerId)?.maskedKeyHint,
       isDefault: input.setAsAccountDefault,
       setAsAppDefault: input.setAsAppDefault,
       savedAt: new Date().toISOString(),
@@ -323,6 +461,40 @@ export const useProviders = () => {
       variables: { input: { providerId } },
     });
     await refetchAuth();
+  };
+
+  const startProviderSignIn = async (providerId: string): Promise<ProviderSignInChallenge> => {
+    const result = await startProviderSignInMutation({ variables: { providerId } });
+    const challenge: ProviderSignInChallenge | undefined = result?.data?.ReactorStartProviderSignIn;
+    if (!challenge) throw new Error('The server did not return a sign-in challenge.');
+    return challenge;
+  };
+
+  const pollProviderSignIn = async (providerId: string): Promise<ProviderSignInResult> => {
+    const result = await pollProviderSignInMutation({ variables: { providerId } });
+    const outcome: ProviderSignInResult | undefined = result?.data?.ReactorPollProviderSignIn;
+    if (!outcome) throw new Error('The server did not return a sign-in result.');
+    if (outcome.state === 'COMPLETE') await refetchAuth();
+    return outcome;
+  };
+
+  const signOutProvider = async (providerId: string): Promise<boolean> => {
+    const result = await providerSignOutMutation({ variables: { providerId } });
+    await refetchAuth();
+    clearEcho(providerId);
+    return result?.data?.ReactorProviderSignOut === true;
+  };
+
+  const testProvider = async (
+    providerId: string,
+    testModelId?: string
+  ): Promise<ProviderTestResult> => {
+    const result = await testAiProviderMutation({
+      variables: { id: providerId, testModelId: testModelId || null },
+    });
+    const outcome: ProviderTestResult | undefined = result?.data?.ReactorTestAiProvider;
+    if (!outcome) throw new Error('The server did not return a test result.');
+    return outcome;
   };
 
   /**
@@ -388,6 +560,10 @@ export const useProviders = () => {
     saveSessionProviderAuth,
     clearSessionProviderAuth,
     getProviderAuthOverride,
+    startProviderSignIn,
+    pollProviderSignIn,
+    signOutProvider,
+    testProvider,
   };
 };
 

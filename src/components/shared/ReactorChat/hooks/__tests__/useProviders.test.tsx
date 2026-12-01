@@ -1,19 +1,29 @@
 import { renderHook, act } from '@testing-library/react';
+import { useMutation, useQuery } from '@apollo/client';
+
+type MutationOptions = { variables?: Record<string, unknown> };
+
+// Routed by document text so each test can answer per operation.
+const mockMutate = jest.fn<Promise<{ data: Record<string, unknown> }>, [string, MutationOptions]>();
+const mockRefetch = jest.fn().mockResolvedValue({});
 
 // Mock @apollo/client before importing the hook.
-jest.mock('@apollo/client', () => {
-  const mockMutate = jest.fn().mockResolvedValue({ data: { ReactorSaveProviderAuth: {}, ReactorRemoveProviderAuth: true } });
-  const mockRefetch = jest.fn().mockResolvedValue({});
-  return {
-    gql: (strings: TemplateStringsArray) => strings.join(''),
-    useQuery: jest.fn().mockReturnValue({
-      loading: false,
-      error: undefined,
-      data: { ReactorProviders: [], ReactorUserProviderAuth: [] },
-      refetch: mockRefetch,
-    }),
-    useMutation: jest.fn().mockReturnValue([mockMutate, { loading: false }]),
-  };
+jest.mock('@apollo/client', () => ({
+  gql: (strings: TemplateStringsArray) => strings.join(''),
+  useQuery: jest.fn(() => ({
+    loading: false,
+    error: undefined,
+    data: { ReactorProviders: [], ReactorUserProviderAuth: [] },
+    refetch: mockRefetch,
+  })),
+  useMutation: jest.fn((doc: string) => [
+    (options: MutationOptions) => mockMutate(doc, options),
+    { loading: false },
+  ]),
+}));
+
+const defaultMutate = async (): Promise<{ data: Record<string, unknown> }> => ({
+  data: { ReactorSaveProviderAuth: {}, ReactorRemoveProviderAuth: true },
 });
 
 import { useProviders } from '../useProviders';
@@ -29,6 +39,9 @@ describe('useProviders', () => {
   });
 
   beforeEach(() => {
+    mockMutate.mockReset();
+    mockMutate.mockImplementation(defaultMutate);
+    mockRefetch.mockClear();
     store = {};
     const lsMock: Storage = {
       get length() { return Object.keys(store).length; },
@@ -162,6 +175,138 @@ describe('useProviders', () => {
         await result.current.removeProviderAuth('openai');
       });
       expect(window.localStorage.getItem(echoKey('openai'))).toBeNull();
+    });
+  });
+
+  describe('provider auth contract documents', () => {
+    it('requests the auth method, OAuth config and credential fields on ReactorProviders', () => {
+      renderHook(() => useProviders());
+      const documents = jest.mocked(useQuery).mock.calls.map(([doc]) => String(doc));
+      const providersDoc = documents.find((d) => d.includes('query ReactorProviders'));
+      expect(providersDoc).toBeDefined();
+      for (const field of ['authMethod', 'oauth', 'issuer', 'clientId', 'scopes', 'audience', 'credentialFields', 'secret', 'required', 'placeholder', 'description']) {
+        expect(providersDoc).toContain(field);
+      }
+    });
+
+    it('requests sign-in fields on ReactorUserProviderAuth', () => {
+      renderHook(() => useProviders());
+      const documents = jest.mocked(useQuery).mock.calls.map(([doc]) => String(doc));
+      const authDoc = documents.find((d) => d.includes('query ReactorUserProviderAuth'));
+      for (const field of ['authMethod', 'signedIn', 'signedInAs', 'sessionExpiresAt']) {
+        expect(authDoc).toContain(field);
+      }
+    });
+
+    it('declares the sign-in, sign-out and test mutations', () => {
+      renderHook(() => useProviders());
+      const documents = jest.mocked(useMutation).mock.calls.map(([doc]) => String(doc));
+      expect(documents.some((d) => d.includes('ReactorStartProviderSignIn(providerId: $providerId)'))).toBe(true);
+      expect(documents.some((d) => d.includes('ReactorPollProviderSignIn(providerId: $providerId)'))).toBe(true);
+      expect(documents.some((d) => d.includes('ReactorProviderSignOut(providerId: $providerId)'))).toBe(true);
+      expect(documents.some((d) => d.includes('ReactorTestAiProvider(id: $id, testModelId: $testModelId)'))).toBe(true);
+    });
+  });
+
+  describe('device sign-in', () => {
+    const challenge = {
+      providerId: 'gateway',
+      userCode: 'ABCD-EFGH',
+      verificationUri: 'https://gateway.example.com/device',
+      verificationUriComplete: null,
+      expiresAt: '2030-01-01T00:00:00.000Z',
+      intervalSeconds: 5,
+    };
+
+    it('startProviderSignIn sends the provider id and returns the challenge', async () => {
+      mockMutate.mockImplementation(async (doc) =>
+        doc.includes('ReactorStartProviderSignIn') ? { data: { ReactorStartProviderSignIn: challenge } } : defaultMutate()
+      );
+      const { result } = renderHook(() => useProviders());
+      let returned: unknown;
+      await act(async () => {
+        returned = await result.current.startProviderSignIn('gateway');
+      });
+      expect(returned).toEqual(challenge);
+      const [, options] = mockMutate.mock.calls.find(([doc]) => doc.includes('ReactorStartProviderSignIn'))!;
+      expect(options.variables).toEqual({ providerId: 'gateway' });
+    });
+
+    it('pollProviderSignIn refetches auth status only once the sign-in completes', async () => {
+      let state = 'PENDING';
+      mockMutate.mockImplementation(async (doc) =>
+        doc.includes('ReactorPollProviderSignIn')
+          ? { data: { ReactorPollProviderSignIn: { state, message: null, auth: null } } }
+          : defaultMutate()
+      );
+      const { result } = renderHook(() => useProviders());
+
+      await act(async () => {
+        await result.current.pollProviderSignIn('gateway');
+      });
+      expect(mockRefetch).not.toHaveBeenCalled();
+
+      state = 'COMPLETE';
+      await act(async () => {
+        await result.current.pollProviderSignIn('gateway');
+      });
+      expect(mockRefetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('signOutProvider calls the sign-out mutation and refetches auth status', async () => {
+      mockMutate.mockImplementation(async (doc) =>
+        doc.includes('ReactorProviderSignOut') ? { data: { ReactorProviderSignOut: true } } : defaultMutate()
+      );
+      const { result } = renderHook(() => useProviders());
+      let returned: unknown;
+      await act(async () => {
+        returned = await result.current.signOutProvider('gateway');
+      });
+      expect(returned).toBe(true);
+      const [, options] = mockMutate.mock.calls.find(([doc]) => doc.includes('ReactorProviderSignOut'))!;
+      expect(options.variables).toEqual({ providerId: 'gateway' });
+      expect(mockRefetch).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('testProvider', () => {
+    it('sends the provider id and test model and returns the outcome', async () => {
+      const outcome = { success: true, latencyMs: 123.4, message: 'ok' };
+      mockMutate.mockImplementation(async (doc) =>
+        doc.includes('ReactorTestAiProvider') ? { data: { ReactorTestAiProvider: outcome } } : defaultMutate()
+      );
+      const { result } = renderHook(() => useProviders());
+      let returned: unknown;
+      await act(async () => {
+        returned = await result.current.testProvider('gateway', 'model-a');
+      });
+      expect(returned).toEqual(outcome);
+      const [, options] = mockMutate.mock.calls.find(([doc]) => doc.includes('ReactorTestAiProvider'))!;
+      expect(options.variables).toEqual({ id: 'gateway', testModelId: 'model-a' });
+    });
+  });
+
+  describe('saveProviderAuth with a blank key', () => {
+    it('refetches auth status and keeps the previously stored masked hint', async () => {
+      const { result } = renderHook(() => useProviders());
+      await act(async () => {
+        await result.current.saveProviderAuth({
+          providerId: 'openai',
+          credentials: { apiKey: 'sk-secret-1234567890' },
+        });
+      });
+      const firstHint = JSON.parse(window.localStorage.getItem(echoKey('openai')) as string).maskedKeyHint;
+
+      await act(async () => {
+        await result.current.saveProviderAuth({
+          providerId: 'openai',
+          credentials: { endpoint: 'https://gateway.example.com' },
+        });
+      });
+      const echo = JSON.parse(window.localStorage.getItem(echoKey('openai')) as string);
+      expect(echo.maskedKeyHint).toBe(firstHint);
+      expect(echo.endpoint).toBe('https://gateway.example.com');
+      expect(mockRefetch).toHaveBeenCalledTimes(2);
     });
   });
 });
