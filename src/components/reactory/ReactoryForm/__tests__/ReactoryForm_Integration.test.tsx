@@ -286,6 +286,55 @@ describe('ReactoryForm Integration', () => {
     expect(screen.getByLabelText('Form loading')).toBeInTheDocument();
   });
 
+  it('keeps a rendered form mounted while its data reloads', () => {
+    const loaded = {
+      instanceId: 'test-form',
+      form: { id: 'test.Form@1.0.0', name: 'TestForm', nameSpace: 'test', version: '1.0.0', __complete__: true, title: 'Test Form Title' },
+      formData: {},
+      isDataLoading: false,
+      loadingState: { isLoading: false, stages: [], progress: 100, activeStageLabel: '', hasError: false },
+      formContext: { reactory: mockReactory },
+      schema: { type: 'object', properties: {} },
+      uiSchema: {},
+      uiOptions: { componentType: 'form' },
+      errorSchema: {},
+      errors: [],
+      isValidating: false,
+    };
+    (useFormDefinition as jest.Mock).mockReturnValue(loaded);
+    const { rerender } = render(<ReactoryForm formId="test.form" />);
+    const formBefore = screen.getByTestId('engine-dispatched-form');
+
+    // A refetch marks the data stage active again.
+    (useFormDefinition as jest.Mock).mockReturnValue({
+      ...loaded,
+      isDataLoading: true,
+      loadingState: { isLoading: true, stages: [], progress: 80, activeStageLabel: 'Fetching data', hasError: false },
+    });
+    rerender(<ReactoryForm formId="test.form" />);
+
+    // Same element: the form (and anything open inside it) was not unmounted.
+    expect(screen.getByTestId('engine-dispatched-form')).toBe(formBefore);
+    expect(screen.getByLabelText('Form loading')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('still shows the loading view while a form loads for the first time', () => {
+    (useFormDefinition as jest.Mock).mockReturnValue({
+      instanceId: 'test-form',
+      form: { id: 'test.Form@1.0.0', name: 'TestForm', __complete__: true },
+      loadingState: { isLoading: true, stages: [], progress: 50, activeStageLabel: 'Fetching data', hasError: false },
+      isDataLoading: true,
+      schema: { type: 'object', properties: {} },
+      uiOptions: { componentType: 'form' },
+      formContext: {},
+    });
+
+    render(<ReactoryForm formId="test.form" />);
+    expect(screen.queryByTestId('engine-dispatched-form')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('status').length).toBeGreaterThan(0);
+  });
+
   it('catches and displays errors in rendering', () => {
     // We need to prevent the error from failing the test suite
     const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});

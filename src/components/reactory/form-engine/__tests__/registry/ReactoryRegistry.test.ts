@@ -280,4 +280,56 @@ describe('createReactoryRegistry', () => {
       expect(listener).not.toHaveBeenCalled();
     });
   });
+
+  describe('identity across registrations', () => {
+    // ReactoryApi.getComponent wraps useReactory components in a new HOC on
+    // every call; re-resolving a name would remount whatever it renders.
+    const wrappingSdk = () => {
+      const reactory = createMockReactorySDK();
+      const original = reactory.getComponent.bind(reactory);
+      reactory.getComponent = ((fqn: string) => {
+        const found = original(fqn);
+        return found ? () => null : found;
+      }) as typeof reactory.getComponent;
+      return reactory;
+    };
+
+    it('keeps a resolved widget when an unrelated component registers', () => {
+      const reactory = wrappingSdk();
+      reactory.registerComponent('reactory.ApplicationUsersPanel@1.0.0', PluginWidget);
+      const reg = createReactoryRegistry({ reactory });
+      const before = reg.widgets['reactory.ApplicationUsersPanel@1.0.0'];
+      const listener = jest.fn();
+      reg.subscribe(listener);
+
+      reactory.registerComponent('core.ReactoryCreateUserMembership@1.0.0', PluginField);
+      reactory.emit('onComponentRegistered', { fqn: 'core.ReactoryCreateUserMembership@1.0.0' });
+
+      expect(reg.widgets['reactory.ApplicationUsersPanel@1.0.0']).toBe(before);
+      // Subscribers still hear about it, so late-bound names elsewhere can re-render.
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+
+    it('re-resolves the name that was registered again', () => {
+      const reactory = wrappingSdk();
+      reactory.registerComponent('plugin.Widget@1.0.0', PluginWidget);
+      const reg = createReactoryRegistry({ reactory });
+      const before = reg.widgets['plugin.Widget@1.0.0'];
+
+      reactory.emit('onComponentRegistered', { fqn: 'plugin.Widget@1.0.0' });
+
+      expect(reg.widgets['plugin.Widget@1.0.0']).not.toBe(before);
+    });
+
+    it('matches a registration to a cached name regardless of version or $GLOBAL$ prefix', () => {
+      const reactory = wrappingSdk();
+      reactory.registerComponent('plugin.Widget', PluginWidget);
+      const reg = createReactoryRegistry({ reactory });
+      const before = reg.fields['$GLOBAL$plugin.Widget'];
+
+      reactory.emit('onComponentRegistered', { componentFqn: 'plugin.Widget@2.0.0' });
+
+      expect(reg.fields['$GLOBAL$plugin.Widget']).not.toBe(before);
+    });
+  });
 });

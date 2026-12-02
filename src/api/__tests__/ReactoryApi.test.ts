@@ -154,6 +154,7 @@ jest.mock('../objectMapper/parseObjectMapper', () => ({
 // ── Imports ──────────────────────────────────────────────────────────────
 
 import ReactoryApi from '../ReactoryApi';
+import { withReactory } from '../ApiProvider';
 import { anonUser, storageKeys } from '../local';
 import { ReactoryApiEventNames } from '../ApiEventNames';
 import * as RestApi from '../RestApi';
@@ -770,6 +771,44 @@ describe('Component Registry', () => {
     } finally {
       process.env.REACT_APP_FQN_VERSION_MODE = previous;
     }
+  });
+
+  // withReactory is mocked as a pass-through in this file; like the real HOC,
+  // these cases need a new wrapper per call.
+  const wrapPerCall = () => {
+    jest.mocked(withReactory).mockImplementation((C: any) => {
+      const Wrapped = (props: any) => C(props);
+      return Wrapped;
+    });
+  };
+  const passThrough = () => jest.mocked(withReactory).mockImplementation((C: any) => C);
+
+  it('getComponent returns the same wrapper on every call for a useReactory component', async () => {
+    wrapPerCall();
+    const api = await createApi();
+    api.registerComponent('test', 'Panel', '1.0.0', DummyComponent, [], ['*'], true);
+
+    const first = api.getComponent('test.Panel@1.0.0');
+    const second = api.getComponent('test.Panel@1.0.0');
+
+    // A new wrapper per call is a new component type to React and remounts the subtree.
+    expect(first).not.toBe(DummyComponent);
+    expect(second).toBe(first);
+    expect((api.getComponents(['test.Panel@1.0.0']) as Record<string, unknown>).Panel).toBe(first);
+    passThrough();
+  });
+
+  it('getComponent gives a re-registered useReactory component a new wrapper', async () => {
+    wrapPerCall();
+    const api = await createApi();
+    api.registerComponent('test', 'Panel', '1.0.0', DummyComponent, [], ['*'], true);
+    const first = api.getComponent('test.Panel@1.0.0');
+
+    const Replacement = () => null;
+    api.registerComponent('test', 'Panel', '1.0.0', Replacement, [], ['*'], true);
+
+    expect(api.getComponent('test.Panel@1.0.0')).not.toBe(first);
+    passThrough();
   });
 
   it('getComponent should return null for unregistered component', async () => {

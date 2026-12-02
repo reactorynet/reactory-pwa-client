@@ -86,4 +86,69 @@ describe('useRouteComponent', () => {
     expect(screen.getByTestId('status').textContent).toBe('resolving');
     jest.useRealTimers();
   });
+
+  describe('after a late resolution', () => {
+    // ReactoryApi.getComponent wraps components registered with useReactory in a
+    // new HOC on every call, so each lookup returns a different component type.
+    const wrapEachLookup = (reactory: ReturnType<typeof createMockReactory>) => {
+      const lookup = reactory.getComponent.getMockImplementation() as (fqn: string) => React.ComponentType | null;
+      reactory.getComponent.mockImplementation((fqn: string) => {
+        const Found = lookup(fqn);
+        return Found ? (props: Record<string, unknown>) => <Found {...props} /> : null;
+      });
+    };
+
+    let mounts = 0;
+    const Page = () => {
+      React.useEffect(() => {
+        mounts += 1;
+      }, []);
+      return <div>page</div>;
+    };
+    const Host: React.FC<{ reactory: ReturnType<typeof createMockReactory> }> = ({ reactory }) => {
+      const { component: Component } = useRouteComponent(reactory as any, 'core.Page@1.0.0', 2000);
+      return Component ? <Component /> : <div>waiting</div>;
+    };
+
+    beforeEach(() => {
+      mounts = 0;
+      jest.useFakeTimers();
+    });
+    afterEach(() => jest.useRealTimers());
+
+    const resolveLate = (reactory: ReturnType<typeof createMockReactory>) => {
+      render(<Host reactory={reactory} />);
+      expect(screen.getByText('waiting')).toBeInTheDocument();
+      act(() => {
+        reactory.registerComponent('core.Page@1.0.0', Page);
+      });
+      expect(screen.getByText('page')).toBeInTheDocument();
+      expect(mounts).toBe(1);
+    };
+
+    it('does not remount the page when an unrelated component registers', () => {
+      const reactory = createMockReactory({ components: {} });
+      wrapEachLookup(reactory);
+      resolveLate(reactory);
+
+      // e.g. the profile Memberships tab registering ReactoryCreateUserMembership
+      act(() => {
+        reactory.registerComponent('core.ReactoryCreateUserMembership@1.0.0', () => null);
+        jest.advanceTimersByTime(1000);
+      });
+      expect(mounts).toBe(1);
+    });
+
+    it('picks up a re-registration of the route component itself', () => {
+      const reactory = createMockReactory({ components: {} });
+      wrapEachLookup(reactory);
+      resolveLate(reactory);
+
+      const Replacement = () => <div>replacement</div>;
+      act(() => {
+        reactory.registerComponent('core.Page@1.0.0', Replacement);
+      });
+      expect(screen.getByText('replacement')).toBeInTheDocument();
+    });
+  });
 });

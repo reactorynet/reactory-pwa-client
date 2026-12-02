@@ -83,14 +83,25 @@ export const useRouteComponent = (
     setComponent(() => null);
     setStatus('resolving');
 
-    const tick = () => {
+    // Once resolved, only a re-registration of this route's own component may
+    // replace it. getComponent can return a new wrapper on every call, so
+    // resolving again on any other registration would hand React a new
+    // component type and remount the whole page (closing open dialogs).
+    let resolved = false;
+
+    const tick = (force = false) => {
       if (cancelled) {
         return;
+      }
+      // The poll and the events race; whichever resolves first wins.
+      if (resolved && !force) {
+        return true;
       }
       const next = resolveComponent(reactory, fqn);
       const elapsed = Date.now() - startedAtRef.current;
       setElapsedMs(elapsed);
       if (next) {
+        resolved = true;
         setComponent(() => next);
         setStatus('ready');
         return true;
@@ -104,7 +115,9 @@ export const useRouteComponent = (
 
     const handleRegistered = (payload: { fqn?: string } | string) => {
       const registered = typeof payload === 'string' ? payload : payload?.fqn;
-      if (fqnMatches(registered, fqn) || resolveComponent(reactory, fqn)) {
+      if (fqnMatches(registered, fqn)) {
+        tick(true);
+      } else if (!resolved && resolveComponent(reactory, fqn)) {
         tick();
       }
     };
