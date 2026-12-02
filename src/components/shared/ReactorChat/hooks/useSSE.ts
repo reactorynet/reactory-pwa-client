@@ -307,6 +307,8 @@ export interface UseSSEOptions {
    * each cycle. That is the same untruthful status this ticket exists to remove.
    */
   turnActive?: boolean;
+  /** When supplied, fences callbacks as soon as the host changes conversation. */
+  conversationId?: string | null;
   /** Optional session logger for client-to-server debug logging */
   sessionLogger?: SessionLogger;
 }
@@ -592,6 +594,7 @@ const useSSE = ({
   onResync,
   livenessTimeoutMs,
   turnActive,
+  conversationId,
   sessionLogger,
 }: UseSSEOptions): UseSSEResult => {
   /** Whether a turn is in flight, readable from timers that were bound once. */
@@ -613,6 +616,11 @@ const useSSE = ({
     return url.toString();
   }, []);
   const sessionRef = React.useRef<string | null>(null);
+  const generationRef = React.useRef(0);
+  const conversationIdRef = React.useRef(conversationId);
+  conversationIdRef.current = conversationId;
+  const ownsConversation = () => conversationIdRef.current === undefined
+    || (sessionRef.current !== null && conversationIdRef.current === sessionRef.current);
 
   // Callback refs — always point to the latest callback so SSE event
   // listeners (which are bound once on connect) never go stale.
@@ -701,7 +709,9 @@ const useSSE = ({
   const flushQueue = React.useCallback(() => {
     if (dripTimerRef.current !== null) return; // already running
 
+    const generation = generationRef.current;
     const tick = () => {
+      if (generation !== generationRef.current || !ownsConversation()) return;
       const queue = tokenQueueRef.current;
       if (queue.length === 0) {
         dripTimerRef.current = null;
@@ -793,10 +803,14 @@ const useSSE = ({
     if (typeof event?.data !== 'string') return;
 
     // Any frame proves the socket is alive: content, keepalive, or completion.
-    noteFrameRef.current();
-
     try {
       const data = JSON.parse(event.data);
+      const owner = data.conversationId || data.sessionId;
+      // Keepalive/resync signals may be bare; content must have an owner.
+      if (owner ? owner !== sessionRef.current
+        : !['heartbeat', 'keepalive', 'resync'].includes(data.type)) return;
+      if (!ownsConversation()) return;
+      noteFrameRef.current();
 
       if (data.type !== 'token') {
         reactory.debug('useSSE: event', data);
@@ -1066,7 +1080,7 @@ const useSSE = ({
     );
     livenessTimerRef.current = window.setTimeout(() => {
       livenessTimerRef.current = null;
-      if (hasCompletedRef.current || !turnActiveRef.current) return;
+      if (hasCompletedRef.current || !turnActiveRef.current || !ownsConversation()) return;
       sessionLogger?.warn?.('SSE stream silent; recycling connection', {
         silenceMs: timeoutMs,
         heartbeatIntervalMs: heartbeatIntervalRef.current,
@@ -1105,6 +1119,7 @@ const useSSE = ({
    * costs one connect attempt every ≤30 s.
    */
   const attemptReconnect = () => {
+    if (!ownsConversation()) return;
     if (hasCompletedRef.current) return; // Natural server close — not an error
     if (!lastConnectOptsRef.current) return;
 
@@ -1154,7 +1169,9 @@ const useSSE = ({
     setReconnectAttempt(nextAttempt);
     if (onReconnectingRef.current) onReconnectingRef.current(nextAttempt, RECONNECT_MAX_ATTEMPTS, delay);
 
+    const generation = generationRef.current;
     reconnectTimerRef.current = window.setTimeout(() => {
+      if (generation !== generationRef.current || !ownsConversation()) return;
       reconnectTimerRef.current = null;
       if (!hasCompletedRef.current && lastConnectOptsRef.current) {
         reactory.log(`useSSE: reconnecting (attempt ${nextAttempt})`, 'info');
@@ -1172,28 +1189,33 @@ const useSSE = ({
    * dead-stream backstop.
    */
   const addStreamListeners = (es: EventSource) => {
-    es.addEventListener('token', (event) => handleMessage(event as MessageEvent));
-    es.addEventListener('reasoning', (event) => handleMessage(event as MessageEvent));
-    es.addEventListener('complete', (event) => handleMessage(event as MessageEvent));
-    es.addEventListener('error', (event) => handleMessage(event as MessageEvent));
-    es.addEventListener('tool_call', (event) => handleMessage(event as MessageEvent));
-    es.addEventListener('start', (event) => handleMessage(event as MessageEvent));
-    es.addEventListener('tool_iteration_limit', (event) => handleMessage(event as MessageEvent));
-    es.addEventListener('compaction', (event) => handleMessage(event as MessageEvent));
-    es.addEventListener('shell', (event) => handleMessage(event as MessageEvent));
+    const dispatch = (event: MessageEvent) => {
+      if (eventSourceRef.current !== es || !ownsConversation()) return;
+      handleMessage(event);
+    };
+    es.addEventListener('token', (event) => dispatch(event as MessageEvent));
+    es.addEventListener('reasoning', (event) => dispatch(event as MessageEvent));
+    es.addEventListener('complete', (event) => dispatch(event as MessageEvent));
+    es.addEventListener('error', (event) => dispatch(event as MessageEvent));
+    es.addEventListener('tool_call', (event) => dispatch(event as MessageEvent));
+    es.addEventListener('start', (event) => dispatch(event as MessageEvent));
+    es.addEventListener('tool_iteration_limit', (event) => dispatch(event as MessageEvent));
+    es.addEventListener('compaction', (event) => dispatch(event as MessageEvent));
+    es.addEventListener('shell', (event) => dispatch(event as MessageEvent));
     // These three are dispatched by `handleMessage` below. Registering them is
     // what makes an `event: <name>` frame reach that switch at all: the server
     // sends named SSE events, so a `case` with no listener here is dead code.
     // `awaiting_client_tool` in particular used to be missing on BOTH sides of
     // this seam — no listener, no case — which is why a paused turn delivered
     // no terminal event at all.
-    es.addEventListener('awaiting_client_tool', (event) => handleMessage(event as MessageEvent));
-    es.addEventListener('retry', (event) => handleMessage(event as MessageEvent));
-    es.addEventListener('interrupted', (event) => handleMessage(event as MessageEvent));
+    es.addEventListener('awaiting_client_tool', (event) => dispatch(event as MessageEvent));
+    es.addEventListener('retry', (event) => dispatch(event as MessageEvent));
+    es.addEventListener('interrupted', (event) => dispatch(event as MessageEvent));
     // Keepalives are handled directly rather than through `handleMessage`: they
     // may carry a bare token (`ping`, `:keepalive` is invisible to EventSource)
     // and must never be parsed as a streaming event.
     const onKeepalive = () => {
+      if (eventSourceRef.current !== es || !ownsConversation()) return;
       // A named keepalive is the only liveness proof `EventSource` surfaces — an
       // SSE comment (`: heartbeat`) never reaches this handler at all. Measuring
       // the gap here is what makes the dead-stream window a measurement rather
@@ -1210,6 +1232,12 @@ const useSSE = ({
     // directly, like keepalives, because it may carry a bare token rather than a
     // JSON envelope.
     const onResyncFrame = (event: MessageEvent) => {
+      if (eventSourceRef.current !== es || !ownsConversation()) return;
+      try {
+        const envelope = JSON.parse(event.data);
+        const owner = envelope?.conversationId || envelope?.sessionId;
+        if (owner && owner !== sessionRef.current) return;
+      } catch { /* Bare resync signals are supported by the transport contract. */ }
       noteFrame();
       const signal = parseResyncSignal(event);
       sessionLogger?.warn('SSE resync signalled; conversation state must be re-fetched', {
@@ -1221,7 +1249,7 @@ const useSSE = ({
       if (onResyncRef.current) onResyncRef.current(signal);
     };
     es.addEventListener('resync', onResyncFrame);
-    es.onmessage = (event) => handleMessage(event);
+    es.onmessage = dispatch;
   };
 
   /**
@@ -1230,7 +1258,7 @@ const useSSE = ({
    */
   const reconnectNow = () => {
     const opts = lastConnectOptsRef.current;
-    if (!opts) return;
+    if (!opts || !ownsConversation()) return;
 
     if (eventSourceRef.current) {
       eventSourceRef.current.close();
@@ -1241,6 +1269,7 @@ const useSSE = ({
       const es = new EventSource(streamUrl(opts.endpoint));
 
       es.onopen = () => {
+        if (eventSourceRef.current !== es || !ownsConversation()) return;
         reactory.log(`useSSE: reconnected (attempt ${reconnectAttemptsRef.current})`, 'info');
         sessionLogger?.info('SSE reconnected successfully', { previousAttempts: reconnectAttemptsRef.current }, 'useSSE');
         reconnectAttemptsRef.current = 0;
@@ -1256,6 +1285,7 @@ const useSSE = ({
       addStreamListeners(es);
 
       es.onerror = () => {
+        if (eventSourceRef.current !== es || !ownsConversation()) return;
         setIsStreaming(false);
         setConnected(false);
         clearLivenessTimer();
@@ -1314,6 +1344,14 @@ const useSSE = ({
     expiry?: Date;
     onConnectionOpened?: () => void;
   }) => {
+    generationRef.current += 1;
+    tokenQueueRef.current = [];
+    pendingCompleteRef.current = null;
+    if (dripTimerRef.current !== null) {
+      clearTimeout(dripTimerRef.current);
+      dripTimerRef.current = null;
+    }
+    setIsStreaming(false);
     // Save opts for auto-reconnect and reset all reconnect state
     lastConnectOptsRef.current = { endpoint, sessionId, token, headers, expiry, onConnectionOpened };
     hasCompletedRef.current = false;
@@ -1353,6 +1391,7 @@ const useSSE = ({
       const es = new EventSource(target);
 
       es.onopen = () => {
+        if (eventSourceRef.current !== es || !ownsConversation()) return;
         sessionLogger?.info('SSE connection opened', { sessionId }, 'useSSE');
         reactory.log('useSSE: connected', 'info');
         noteFrame();
@@ -1363,6 +1402,7 @@ const useSSE = ({
       addStreamListeners(es);
 
       es.onerror = (err) => {
+        if (eventSourceRef.current !== es || !ownsConversation()) return;
         sessionLogger?.error('SSE connection error', { sessionId }, 'useSSE');
         reactory.error('useSSE: EventSource error', err);
         setIsStreaming(false);
@@ -1386,6 +1426,7 @@ const useSSE = ({
   }, [handleMessage, reactory]);
 
   const disconnect = React.useCallback(() => {
+    generationRef.current += 1;
     sessionLogger?.info('SSE disconnect requested', { sessionId: sessionRef.current }, 'useSSE');
     // Signal intentional disconnect — suppresses auto-reconnection
     hasCompletedRef.current = true;
@@ -1439,7 +1480,7 @@ const useSSE = ({
    */
   const rearm = React.useCallback((): boolean => {
     const opts = lastConnectOptsRef.current;
-    if (!opts || hasCompletedRef.current) return false;
+    if (!opts || hasCompletedRef.current || !ownsConversation()) return false;
 
     const openAndHealthy = eventSourceRef.current !== null
       && eventSourceRef.current.readyState !== 2; // EventSource.CLOSED

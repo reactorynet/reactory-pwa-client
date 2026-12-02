@@ -194,7 +194,9 @@ describe('SSE reconnect policy', () => {
     act(() => {
       latest().fail();
     });
+    // Exercise the retry source, not a second error from the closed source.
     jest.setSystemTime(new Date(Date.now() + RECONNECT_MAX_ELAPSED_MS + 1_000));
+    act(() => { jest.advanceTimersByTime(31_000); });
     act(() => {
       latest().fail();
     });
@@ -420,7 +422,9 @@ describe('SSE give-up → conversation resync', () => {
     act(() => {
       latest().fail();
     });
+    // Exercise the retry source, not a second error from the closed source.
     jest.setSystemTime(new Date(Date.now() + RECONNECT_MAX_ELAPSED_MS + 1_000));
+    act(() => { jest.advanceTimersByTime(31_000); });
     act(() => {
       latest().fail();
     });
