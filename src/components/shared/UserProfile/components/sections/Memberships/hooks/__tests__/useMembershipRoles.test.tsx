@@ -48,4 +48,22 @@ describe('useMembershipRoles', () => {
     const { result } = renderHook(() => useMembershipRoles('user-1', membership, reactory as never));
     expect(result.current.getAvailableRoles()).toEqual(['USER', 'ADMIN', 'DEVELOPER']);
   });
+
+  it("offers the membership application's roles and every role it already holds", () => {
+    const reactory = reactoryWith({});
+    const reports = {
+      id: 'membership-2',
+      roles: ['USER', 'REPORTS_ADMIN', 'LEGACY_ROLE'],
+      client: { id: 'reports', name: 'Reports Portal', applicationRoles: ['USER', 'ADMIN', 'REPORTS_ADMIN', 'REPORTS_VIEWER', 'ANON'] },
+    } as never;
+    const { result } = renderHook(() => useMembershipRoles('user-1', reports, reactory as never));
+    expect(result.current.getAvailableRoles()).toEqual(['USER', 'ADMIN', 'REPORTS_ADMIN', 'REPORTS_VIEWER', 'LEGACY_ROLE']);
+  });
+
+  it("keeps held roles when the membership application's roles are unknown", () => {
+    const reactory = reactoryWith({});
+    const held = { id: 'membership-3', roles: ['USER', 'STUDENT'], client: { id: 'x', name: 'X' } } as never;
+    const { result } = renderHook(() => useMembershipRoles('user-1', held, reactory as never));
+    expect(result.current.getAvailableRoles()).toEqual(['USER', 'ADMIN', 'DEVELOPER', 'STUDENT']);
+  });
 });

@@ -26,6 +26,7 @@ export const MembershipsSection: React.FC<MembershipSectionProps> = ({
   loading,
   selectedMembership,
   onMembershipSelect,
+  onMembershipChange,
   onRefetch,
   reactory
 }) => {
@@ -74,11 +75,16 @@ export const MembershipsSection: React.FC<MembershipSectionProps> = ({
   }, [removeMembership, onRefetch]);
 
   // Handle roles changed
+  // The server accepted the new roles: show them at once (the switches and the
+  // roles line read the membership), then reload to pick up the stored state.
   const handleRolesChanged = useCallback((membership: Reactory.Models.IMembership, roles: string[]) => {
+    if (onMembershipChange) {
+      onMembershipChange({ ...membership, roles });
+    }
     if (onRefetch) {
       onRefetch();
     }
-  }, [onRefetch]);
+  }, [onMembershipChange, onRefetch]);
 
   // Handle membership created successfully
   const handleMembershipCreated = useCallback(() => {

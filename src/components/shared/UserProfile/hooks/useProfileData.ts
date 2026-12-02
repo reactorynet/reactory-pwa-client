@@ -82,7 +82,7 @@ export const useProfileData = (
   `;
 
   // Fetch profile data
-  const fetchProfile = useCallback(async (id?: string) => {
+  const fetchProfile = useCallback(async (id?: string, fromServer = false) => {
     if (isNewMode) return; // Don't fetch in new mode
     
     if (!id && !targetUserId) {
@@ -100,7 +100,12 @@ export const useProfileData = (
       const result = await reactory.graphqlQuery<
         { userWithId: ProfileUser },
         { userId: string }
-      >(PROFILE_QUERY, { userId: profileId });
+      >(
+        PROFILE_QUERY,
+        { userId: profileId },
+        // A refetch follows a change on the server; the cache would hand back the old profile.
+        fromServer ? { fetchPolicy: 'network-only' } : undefined,
+      );
 
       if (result.data?.userWithId) {
         setProfile(result.data.userWithId);
@@ -119,7 +124,7 @@ export const useProfileData = (
   // Refetch profile data
   const refetch = useCallback(async (): Promise<void> => {
     if (profile?.id) {
-      await fetchProfile(profile.id);
+      await fetchProfile(profile.id, true);
     }
   }, [profile?.id, fetchProfile]);
 

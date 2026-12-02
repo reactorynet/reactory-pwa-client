@@ -4,7 +4,6 @@ import {
   Typography,
   FormControlLabel,
   Switch,
-  Grid,
   Alert
 } from '@mui/material';
 import { useMembershipRoles } from '../hooks';
@@ -73,35 +72,30 @@ export const MembershipRoles: React.FC<MembershipRolesProps> = ({
         </Alert>
       )}
 
-      <Grid container spacing={1}>
+      {/* Wraps within the card: grid breakpoints follow the window, not the
+          card, and squeezed long role names out of view. */}
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 2, rowGap: 0.5 }}>
         {availableRoles.map((role) => (
-          <Grid size={{ xs: 12, sm: 6, md: 4 }} key={role}>
-            <FormControlLabel
-              control={
-                <Switch
-                  size="small"
-                  checked={hasRole(role)}
-                  onChange={(e) => handleRoleToggle(role, e.target.checked)}
-                  disabled={loading}
-                  color="primary"
-                />
-              }
-              label={
-                <Typography variant="body2" sx={{ fontWeight: hasRole(role) ? 'bold' : 'normal' }}>
-                  {role}
-                </Typography>
-              }
-              sx={{
-                width: '100%',
-                margin: 0,
-                '& .MuiFormControlLabel-label': {
-                  width: '100%'
-                }
-              }}
-            />
-          </Grid>
+          <FormControlLabel
+            key={role}
+            control={
+              <Switch
+                size="small"
+                checked={hasRole(role)}
+                onChange={(e) => handleRoleToggle(role, e.target.checked)}
+                disabled={loading}
+                color="primary"
+              />
+            }
+            label={
+              <Typography variant="body2" sx={{ fontWeight: hasRole(role) ? 'bold' : 'normal', whiteSpace: 'nowrap' }}>
+                {role}
+              </Typography>
+            }
+            sx={{ margin: 0 }}
+          />
         ))}
-      </Grid>
+      </Box>
 
       {loading && (
         <Typography
