@@ -8,6 +8,8 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import MaterialTableWidget from '../MaterialTableWidget';
+import LinkFieldWidget from '../../LinkFieldWidget';
+import { MemoryRouter } from 'react-router-dom';
 
 // Mock navigate
 const mockNavigate = jest.fn();
@@ -237,6 +239,53 @@ describe('MaterialTableWidget', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockReactoryInstance = createMockReactory();
+  });
+
+  describe('link column identity', () => {
+    const renderLinkTable = (tableId: string, renderer: React.ComponentType<any> = LinkFieldWidget) => (
+      <MaterialTableWidget
+        {...defaultProps}
+        idSchema={{ $id: tableId }}
+        uiSchema={{ 'ui:options': {
+          columns: ['name', 'status'].map(field => ({
+            field, title: field, component: 'LinkFieldWidget',
+            props: { uiSchema: { 'ui:options': {
+              component: 'link', showLabel: false, format: '/support/${rowData.id}',
+            } } },
+          })),
+          options: { toolbar: false, selection: false },
+        } }}
+        registry={{ fields: {}, widgets: { LinkFieldWidget: renderer } }}
+      />
+    );
+
+    it('supplies unique cell idSchemas to real link widgets across rows, columns and tables', () => {
+      const CellLink = jest.fn((props: any) => {
+        // Assert the table contract, not just the link widget's defensive fallback.
+        expect(props.idSchema.$id).toBe(props.id);
+        return <LinkFieldWidget {...props} />;
+      });
+      const { container } = render(<MemoryRouter>
+        {renderLinkTable('tickets', CellLink)}
+        {renderLinkTable('other-tickets', CellLink)}
+      </MemoryRouter>);
+      const links = within(container).getAllByRole('link');
+      expect(links).toHaveLength(12);
+      const ids = links.map(link => link.id);
+      expect(ids.every(Boolean)).toBe(true);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(links[0]).toHaveAttribute('href', '/support/1');
+      expect(links[0]).toHaveTextContent('Item 1');
+    });
+
+    it('updates cell identity when the parent table id changes', () => {
+      const { container, rerender } = render(<MemoryRouter>{renderLinkTable('before')}</MemoryRouter>);
+      const before = within(container).getAllByRole('link').map(link => link.id);
+      rerender(<MemoryRouter>{renderLinkTable('after')}</MemoryRouter>);
+      const after = within(container).getAllByRole('link').map(link => link.id);
+      expect(after).toHaveLength(before.length);
+      expect(after.every(id => id.startsWith('after_'))).toBe(true);
+    });
   });
 
   describe('rendering', () => {
