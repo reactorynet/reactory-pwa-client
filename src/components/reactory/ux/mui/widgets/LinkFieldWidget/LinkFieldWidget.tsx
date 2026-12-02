@@ -20,11 +20,15 @@ interface ExtendedTheme extends Theme {
 const LinkFieldWidget: React.FunctionComponent = (props: any) => {
   const theme = useTheme() as ExtendedTheme;
   
-  const { idSchema, formData, schema, uiSchema } = props;
+  const { idSchema, formData, schema, uiSchema = {} } = props;
+  // Table cells and other non-SchemaField callers may only provide `id`, or
+  // neither identity prop. Keep legacy idSchema precedence and a stable fallback.
+  const generatedId = React.useId();
+  const id = idSchema?.$id ?? props.id ?? generatedId;
 
   let linkText = encodeURI(template('/${formData}')({ ...props }));
   let linkTitle = formData;
-  let labelTitle = schema?.title || idSchema?.$id;
+  let labelTitle = schema?.title || id;
   let linkIcon = null;
   let _iconPosition = 'right';
   let _variant: any = "text";
@@ -92,7 +96,7 @@ const LinkFieldWidget: React.FunctionComponent = (props: any) => {
   if (uioptions === null) {
     uioptions = {
       name: props.name,
-      id: props.idSchema.$id,
+      id,
       sx: {}
     }
   }
@@ -179,13 +183,13 @@ const LinkFieldWidget: React.FunctionComponent = (props: any) => {
     }
     case 'link': {
       $component = useRouterLink ? (
-        <MuiLink id={idSchema.$id} component={RouterLink} to={linkText} sx={uioptions.sx} underline="hover">
+        <MuiLink id={id} component={RouterLink} to={linkText} sx={uioptions.sx} underline="hover">
           {_iconPosition === 'left' ? linkIcon : null}
           {linkTitle}
           {_iconPosition === 'right' ? linkIcon : null}
         </MuiLink>
       ) : (
-        <MuiLink id={idSchema.$id} href={linkText} sx={uioptions.sx} underline="hover" target={uioptions.openInNewWindow ? '_blank' : undefined}>
+        <MuiLink id={id} href={linkText} sx={uioptions.sx} underline="hover" target={uioptions.openInNewWindow ? '_blank' : undefined}>
           {_iconPosition === 'left' ? linkIcon : null}
           {linkTitle}
           {_iconPosition === 'right' ? linkIcon : null}
@@ -218,8 +222,8 @@ const LinkFieldWidget: React.FunctionComponent = (props: any) => {
   React.useEffect(() => {
     // Find the parent schema field element that contains the InputLabel
     try {
-      if (idSchema && idSchema.$id) {
-        const parentEl = document?.getElementById(idSchema.$id)?.closest('.MuiFormControl-root');
+      if (id) {
+        const parentEl = document?.getElementById(id)?.closest('.MuiFormControl-root');
         if (parentEl) {
           // Add a class that we can target with CSS to force label shrinking
           parentEl.classList.add('reactory-label-widget');
@@ -234,7 +238,7 @@ const LinkFieldWidget: React.FunctionComponent = (props: any) => {
     } catch (err) {
       // Ignore errors, just a DOM manipulation
     }
-  }, [idSchema?.$id]);
+  }, [id]);
 
   if (showLabel !== true) return $component;
   else {

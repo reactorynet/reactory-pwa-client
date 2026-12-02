@@ -988,7 +988,16 @@ const ReactoryMaterialTable = (props: ReactoryMaterialTableProps) => {
         const ColRenderer = resolveRenderer();
         // @ts-ignore
         def.renderCell = (cellData, cellIndex, rowData, rowIndex) => {
-          let props = { formData: cellData, rowData, api: reactory, reactory, formContext, cellData, cellIndex, rowIndex };
+          // Column widgets also render outside SchemaField, so supply the field
+          // identity expected by legacy widgets such as LinkFieldWidget. Scope
+          // it to this table and cell, not the shared array field id.
+          const cellId = `${idSchema.$id}_row_${rowIndex}_col_${cellIndex}`;
+          let props = {
+            id: cellId,
+            idSchema: { $id: cellId },
+            formData: cellData, rowData, api: reactory, reactory,
+            formContext, cellData, cellIndex, rowIndex,
+          };
           let mappedProps = {};
 
           if (def.props) {
@@ -1081,6 +1090,7 @@ const ReactoryMaterialTable = (props: ReactoryMaterialTableProps) => {
     formContext.$formData,
     reactory,
     registry,
+    idSchema.$id,
     breakpointMatches
   ]);
 
