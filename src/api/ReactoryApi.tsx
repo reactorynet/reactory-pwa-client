@@ -56,6 +56,29 @@ import * as queryString from '@reactory/client-core/components/utility/query-str
 import humanNumber from 'human-number';
 import humanDate from 'human-date';
 import { withReactory, ReactoryProvider } from './ApiProvider';
+
+/**
+ * One withReactory wrapper per registered component. Wrapping on every
+ * getComponent call handed React a new component type each time, so any
+ * caller that looked a component up during render (route resolution, form
+ * registries, panels, table cells) remounted that subtree whenever it
+ * re-rendered, losing its state; e.g. the admin profile dialog closed when its
+ * Memberships tab registered a helper component. A re-registered component is
+ * a new object, so it still gets a new wrapper.
+ */
+const withReactoryWrappers = new WeakMap<object, unknown>();
+const withReactoryOnce = <T,>(component: T): T => {
+  if (!component || (typeof component !== 'function' && typeof component !== 'object')) {
+    return compose(withReactory)(component) as T;
+  }
+  const key = component as unknown as object;
+  let wrapped = withReactoryWrappers.get(key) as T | undefined;
+  if (!wrapped) {
+    wrapped = compose(withReactory)(component) as T;
+    withReactoryWrappers.set(key, wrapped);
+  }
+  return wrapped;
+};
 import {
   ReactoryLoggedInUser,
   anonUser,
@@ -2054,7 +2077,7 @@ class ReactoryApi extends EventEmitter implements Reactory.Client.IReactoryApi {
       if (found && found.component) {
         let ComponentToReturn = found.component as T;
         if (found.useReactory === true) {
-          ComponentToReturn = compose(withReactory)(ComponentToReturn) as T;
+          ComponentToReturn = withReactoryOnce(ComponentToReturn);
         }
         return ComponentToReturn as T;
       }
@@ -2090,7 +2113,7 @@ class ReactoryApi extends EventEmitter implements Reactory.Client.IReactoryApi {
             $name = component.name;
             componentMap[component.name] = canUserCreateComponent === true ? component.component : this.getNotAllowedComponent(component.name);
             if (component.useReactory === true) {
-              componentMap[$name] = compose(withReactory)(componentMap[$name]);
+              componentMap[$name] = withReactoryOnce(componentMap[$name]);
             }
           } else {
             $name = componentPartsFromFqn(fqn).name;
@@ -2109,7 +2132,7 @@ class ReactoryApi extends EventEmitter implements Reactory.Client.IReactoryApi {
             $name = component.name;
             componentMap[$name] = canUserCreateComponent === true ? component.component : getNotAllowedComponent(component.name);
             if (component.useReactory === true) {
-              componentMap[$name] = compose(withReactory)(componentMap[$name]);
+              componentMap[$name] = withReactoryOnce(componentMap[$name]);
             }
           } else {
             $name = componentPartsFromFqn(lookupFqn).name;
