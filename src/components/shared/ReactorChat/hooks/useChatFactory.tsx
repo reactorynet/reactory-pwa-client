@@ -580,6 +580,21 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
   } = props;
 
   const activeSessionIdRef = React.useRef<string | null>(existingSession?.chatState?.id || null);
+  const navigationGenerationRef = React.useRef(0);
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      navigationGenerationRef.current += 1;
+    };
+  }, []);
+  const captureSession = () => {
+    const generation = navigationGenerationRef.current;
+    const owner = activeSessionIdRef.current;
+    return () => mountedRef.current && generation === navigationGenerationRef.current
+      && owner === activeSessionIdRef.current;
+  };
 
   // Resolved once per render: the signed-in user does not change without a reload,
   // and every cache call needs the same value.
@@ -590,7 +605,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
    * See `sessionRouting.ts` — the rule fails closed on an unlabelled event.
    */
   const isForActiveSession = (eventSessionId?: string): boolean =>
-    isEventForSession(eventSessionId, activeSessionIdRef.current);
+    !!activeSessionIdRef.current && isEventForSession(eventSessionId, activeSessionIdRef.current);
 
   /**
    * Replay surface for client-side tool completions, exposed via a ref.
@@ -748,6 +763,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
   const onSSEMessageReceived = async (message: CompletionStreamingEvent) => {
     const eventSessionId = message.conversationId || message.sessionId;
     if (!isForActiveSession(eventSessionId)) return;
+    const isCurrent = captureSession();
     if (message.type === StreamingEventType.COMPLETE) {
       sessionLogger?.info('SSE stream complete', { contentLength: message.data?.content?.length || 0, finishReason: message.data?.finishReason }, 'useSSE');
       console.log('📩 [useChatFactory] onSSEMessageReceived COMPLETE', {
@@ -789,6 +805,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
       // Update the last assistant message with the final content from the complete event.
       setChatState((prevState) => {
+        if (!isForActiveSession(eventSessionId) || prevState.id !== eventSessionId) return prevState;
         const history = [...prevState.history];
         const lastIndex = history.length - 1;
         const lastMsg = lastIndex >= 0 ? history[lastIndex] : null;
@@ -937,6 +954,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         // streaming flags). Without this, onToolCallPrompt cannot find the
         // assistant message with tool_calls that onToolCallReceived added.
         await new Promise(resolve => setTimeout(resolve, 50));
+        if (!isCurrent()) return;
 
         // Read the latest history from state via the updater function so we
         // get the flushed state (the closure `chatState` may be stale).
@@ -956,6 +974,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         // Another yield so the no-op setChatState callback runs and
         // populates existingToolMessage before we use it.
         await new Promise(resolve => setTimeout(resolve, 0));
+        if (!isCurrent()) return;
 
         const toolMessage = existingToolMessage || {
           id: reactory.utils.uuid(),
@@ -1034,6 +1053,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     //    produced; the placeholder is cleared so the UI does not sit on
     //    "Processing..." for the rest of the pull request.
     setChatState((prevState) => {
+      if (!isForActiveSession(eventSessionId) || prevState.id !== eventSessionId) return prevState;
       const history = [...prevState.history];
       const lastIndex = history.length - 1;
       if (lastIndex < 0) return prevState;
@@ -1137,6 +1157,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
 
   const sendMessage = async (message: string, chatSessionId: string, images?: string[]) => {
+    const generation = navigationGenerationRef.current;
+    const isCurrent = () => mountedRef.current && generation === navigationGenerationRef.current;
     setAgentBusy(true);
     // Sending is itself a retry: the terminal transport state is over and the
     // send path re-establishes the stream, so an error from this attempt must be
@@ -1166,6 +1188,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         reactory.info(`ChatFactory: Initializing chat session on first message with persona ${persona.id}`);
         try {
           const newSessionId = await initializeChat(persona, props.contextFromSessionId);
+          if (!isCurrent()) return;
           setIsInitialized(true);
           sessionId = newSessionId; // Use the session ID from initialization
         } catch (error) {
@@ -1246,6 +1269,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           ...(resolveAuthOverride(sessionId) ? { providerAuthOverride: resolveAuthOverride(sessionId) } : {}),
         } as ReactorSendMessageInput);
 
+        if (!isCurrent()) return;
         if (!resp) throw new Error('No response from server');
 
         if (resp.__typename === 'ReactorErrorResponse') {
@@ -1273,6 +1297,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
             endpoint: resp.endpoint, 
             sessionId: resp.sessionId,
             onConnectionOpened: async () => {
+              if (!isCurrent()) return;
               const sseResp = await graph.sendMessage({
                 personaId: persona.id,
                 chatSessionId: sessionId,
@@ -1283,6 +1308,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
                 ...(resolveAuthOverride(sessionId) ? { providerAuthOverride: resolveAuthOverride(sessionId) } : {}),
               });
 
+              if (!isCurrent()) return;
               // Handle error responses from the re-sent message
               if (sseResp?.__typename === 'ReactorErrorResponse') {
                 setChatState((prevState) => {
@@ -1398,6 +1424,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           }
         }
       } catch (error) {
+        if (!isCurrent()) return;
         // Clean up streaming state and replace placeholder on error
         reactory.error('[useChatFactory] Error sending message:', error);
         setChatState((prevState) => {
@@ -1417,7 +1444,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         onError(error as Error);
       }
     } finally {
-      setAgentBusy(false);
+      if (isCurrent()) setAgentBusy(false);
     }
   }
 
@@ -1587,6 +1614,12 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
   // Latest committed conversation history and id, for recovery code that must
   // merge the authoritative server record into what is on screen.
   const chatStateRef = React.useRef(chatState);
+  const committedSessionIdRef = React.useRef(chatState?.id);
+  if (committedSessionIdRef.current !== chatState?.id) {
+    committedSessionIdRef.current = chatState?.id;
+    // A pending navigation already owns the target; an outgoing render cannot reclaim it.
+    if (!loadInFlightRef.current) activeSessionIdRef.current = chatState?.id || null;
+  }
   chatStateRef.current = chatState;
 
   /**
@@ -1748,6 +1781,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     // instead of appending a duplicate.
     if (isComplete) {
       setChatState((prevState) => {
+        if (!isForActiveSession(eventSessionId) || prevState.id !== eventSessionId) return prevState;
         const history = [...prevState.history];
 
         // Search backwards through ALL assistant messages to find the one
@@ -1842,6 +1876,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     } as UXChatMessage;
 
     setChatState((prevState) => {
+      if (!isForActiveSession(eventSessionId) || prevState.id !== eventSessionId) return prevState;
       const history = [...prevState.history];
       const lastIndex = history.length - 1;
 
@@ -1990,8 +2025,9 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     tokenBufferRef.current += (token.data.delta || token.data.content || "");
 
     if (!tokenFlushTimerRef.current) {
+      const isCurrent = captureSession();
       tokenFlushTimerRef.current = setTimeout(() => {
-        if (streamingCompleteRef.current) return;
+        if (!isCurrent() || streamingCompleteRef.current) return;
 
         const flushChunk = tokenBufferRef.current;
         tokenBufferRef.current = "";
@@ -2000,7 +2036,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         if (!flushChunk) return;
 
         setChatState((prevState) => {
-          const validSessionId = prevState.id || token.sessionId;
+          if (!isCurrent() || prevState.id !== eventSessionId) return prevState;
+          const validSessionId = prevState.id;
           if (!validSessionId) {
             console.error('❌ [useChatFactory] Token received with no sessionId:', token);
             return prevState;
@@ -2066,6 +2103,29 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
   // text has been set.
   const streamingCompleteRef = React.useRef<boolean>(false);
 
+  const resetStreamBuffers = () => {
+    if (tokenFlushTimerRef.current) clearTimeout(tokenFlushTimerRef.current);
+    if (reasoningFlushTimerRef.current) clearTimeout(reasoningFlushTimerRef.current);
+    tokenFlushTimerRef.current = null;
+    reasoningFlushTimerRef.current = null;
+    tokenBufferRef.current = '';
+    reasoningBufferRef.current = '';
+    pendingToolCallsRef.current = [];
+    streamingCompleteRef.current = false;
+  };
+
+  React.useEffect(() => () => resetStreamBuffers(), []);
+
+  const beginNavigation = (sessionId: string | null) => {
+    navigationGenerationRef.current += 1;
+    activeSessionIdRef.current = sessionId;
+    loadInFlightRef.current = null;
+    resetStreamBuffers();
+    const generation = navigationGenerationRef.current;
+    return () => mountedRef.current && generation === navigationGenerationRef.current;
+  };
+
+
   const onReasoningReceived = React.useCallback((reasoning: ReasoningStreamingEvent) => {
     const eventSessionId = reasoning.conversationId || reasoning.sessionId;
     if (!isForActiveSession(eventSessionId)) return;
@@ -2076,7 +2136,9 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     reasoningBufferRef.current += reasoning.data.delta;
 
     if (!reasoningFlushTimerRef.current) {
+      const isCurrent = captureSession();
       reasoningFlushTimerRef.current = setTimeout(() => {
+        if (!isCurrent()) return;
         // Re-check guard inside the timer callback — the COMPLETE event
         // may have arrived and drained the buffer while we were waiting.
         if (streamingCompleteRef.current) return;
@@ -2086,6 +2148,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         reasoningFlushTimerRef.current = null;
 
         setChatState((prevState) => {
+          if (!isCurrent() || prevState.id !== eventSessionId) return prevState;
           const history = [...prevState.history];
           const lastIndex = history.length - 1;
 
@@ -2124,6 +2187,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       // Update the last assistant message with partial content if available
       if (event.data.partialContent) {
         setChatState((prevState) => {
+          if (!isForActiveSession(eventSessionId) || prevState.id !== eventSessionId) return prevState;
           const history = [...prevState.history];
           const lastIndex = history.length - 1;
           if (lastIndex >= 0 && history[lastIndex].role === 'assistant') {
@@ -2177,6 +2241,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
       // Update the streaming placeholder message to show retry status
       setChatState((prevState) => {
+        if (!isForActiveSession(eventSessionId) || prevState.id !== eventSessionId) return prevState;
         const history = [...prevState.history];
         const lastIndex = history.length - 1;
         if (lastIndex >= 0 && history[lastIndex].role === 'assistant') {
@@ -2289,6 +2354,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
     const sse = useSSE({
       reactory,
+      conversationId: activeSessionIdRef.current,
       // The dead-stream backstop is scoped to a turn: an idle open chat must not
       // reconnect (and re-query) just for being quiet. See `turnActive` in useSSE.
       turnActive: agentBusy,
@@ -2448,7 +2514,6 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     }, []);
 
   React.useEffect(() => {
-    activeSessionIdRef.current = chatState?.id || null;
     // Scope the shell console to this conversation. Without it the console kept
     // showing every agent's terminals for the lifetime of the page.
     chatShellBus.setActiveConversation(chatState?.id || null);
@@ -2478,12 +2543,14 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     if (
       sessionId &&
       existingSession?.isInitialized &&
+      sessionId === activeSessionIdRef.current &&
       protocol === 'sse' &&
       sseReestablishedSessionIdRef.current !== sessionId
     ) {
       sseReestablishedSessionIdRef.current = sessionId;
       reactory.log(`ChatFactory: Re-establishing SSE for existing session ${sessionId}`);
 
+      const isCurrent = captureSession();
       // Send a lightweight SSE-mode message to trigger the server to return
       // ReactorInitiateSSE (since the SSE transport no longer exists server-side).
       // NOTE: do NOT set continueAfterTools — this is only a transport probe.
@@ -2493,6 +2560,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         chatSessionId: sessionId,
         streamingMode: 'SSE',
       }).then((resp: any) => {
+        if (!isCurrent()) return;
         if (resp?.__typename === 'ReactorInitiateSSE') {
           sse.disconnect(); // clean up any stale state
           sse.connect({
@@ -2506,6 +2574,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           sseReestablishedSessionIdRef.current = null; // allow retry
         }
       }).catch((err: any) => {
+        if (!isCurrent()) return;
         reactory.log(`ChatFactory: Failed to re-establish SSE: ${err?.message}`, {}, 'warning');
         sseReestablishedSessionIdRef.current = null; // allow retry
       });
@@ -2522,7 +2591,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
   React.useEffect(() => {
     reinitSseRef.current = () => {
       const sessionId = chatStateRef.current?.id;
-      if (!sessionId || protocol !== 'sse') return;
+      if (!sessionId || sessionId !== activeSessionIdRef.current || protocol !== 'sse') return;
+      const isCurrent = captureSession();
 
       graph.sendMessage({
         message: '',
@@ -2530,6 +2600,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         chatSessionId: sessionId,
         streamingMode: 'SSE',
       }).then((resp: any) => {
+        if (!isCurrent()) return;
         if (resp?.__typename !== 'ReactorInitiateSSE') {
           reactory.log(`ChatFactory: SSE re-init after session expiry returned ${resp?.__typename}`, {}, 'warning');
           return;
@@ -2585,6 +2656,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
    * @param persona 
    */
   const initializeChat = async (persona, contextFromSessionId?: string) => {
+    const generation = navigationGenerationRef.current;
+    const isCurrent = () => mountedRef.current && generation === navigationGenerationRef.current;
     sessionLogger?.info(`Initializing chat session`, { personaId: persona?.id, contextFromSessionId }, 'useChatFactory');
 
     // get the client macros from the macro registry
@@ -2647,9 +2720,11 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
     try {
       const result = await graph.startChatSession(initSession);
+      if (!isCurrent()) return null;
       if (result?.__typename === 'ReactorChatState') {
         const chat = result as unknown as Partial<ChatState>;
         if (chat.id) {
+          activeSessionIdRef.current = chat.id;
           reactory.info(`ChatFactory: Initialized chat session with ID: ${chat.id}`);
           console.log('🔧 [useChatFactory] ReactorChatState response details:', {
             chatId: chat.id,
@@ -2685,7 +2760,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
             'create',
           );
 
-          return chat.id as string;
+          return isCurrent() ? chat.id as string : null;
         }
         throw new Error('No session ID in initialization response');
       }
@@ -2693,6 +2768,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       if (result?.__typename === 'ReactorInitiateSSE') {
         const sseResult = result as any;
         const sseSessionId = sseResult.sessionId as string;
+        activeSessionIdRef.current = sseSessionId;
 
         console.log('🔧 [useChatFactory] ReactorInitiateSSE response details:', {
           sessionId: sseSessionId,
@@ -2721,11 +2797,12 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         // Same re-advertisement as the non-SSE branch, through the shared helper.
         await syncClientCapabilitiesToSession(reactory, sseSessionId, clientMacros, clientTools, 'create-sse');
 
-        return sseSessionId;
+        return isCurrent() ? sseSessionId : null;
       }
 
       throw new Error('No response from server');
     } catch (error) {
+      if (!isCurrent()) return null;
       onError(error as Error);
       throw error;
     }
@@ -3524,6 +3601,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       'useChatFactory',
     );
 
+    const isCurrent = beginNavigation(null);
     setOpBusy(true);
     try {
       // Reset transient per-turn state so the receiving session doesn't inherit
@@ -3546,6 +3624,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       sse.disconnect();
 
       const newSessionId = await initializeChat(targetPersona, sourceSessionId);
+      if (!isCurrent()) return null;
       if (!newSessionId) {
         throw new Error('Failed to create the transferred session');
       }
@@ -3556,10 +3635,11 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       );
       return newSessionId;
     } catch (error) {
+      if (!isCurrent()) return null;
       onError(error as Error);
       throw error;
     } finally {
-      setOpBusy(false);
+      if (isCurrent()) setOpBusy(false);
     }
   };
 
@@ -3572,6 +3652,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
   );
 
   const newChat = async (): Promise<string | null> => {
+    const isCurrent = beginNavigation(null);
     sessionLogger?.info('Starting new chat', { personaId: persona?.id }, 'useChatFactory');
     setOpBusy(true);
     try {
@@ -3602,6 +3683,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       
       // Initialize a brand new session
       const newSessionId = await initializeChat(persona);
+      if (!isCurrent()) return null;
       if (newSessionId) {
         setIsInitialized(true);
         reactory.info(`ChatFactory: Started completely new chat session ${newSessionId}`);
@@ -3610,10 +3692,11 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         throw new Error('Failed to initialize new chat');
       }
     } catch (error) {
+      if (!isCurrent()) return null;
       onError(error as Error);
       throw error;
     } finally {
-      setOpBusy(false);
+      if (isCurrent()) setOpBusy(false);
     }
   }
 
@@ -4053,6 +4136,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
   };
 
   const continueToolExecution = async (newMaxIterations?: number) => {
+    const isCurrent = captureSession();
     setAgentBusy(true);
     setToolIterationLimitInfo(null);
     try {
@@ -4073,6 +4157,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         protocol === 'sse' ? 'SSE' : 'NONE',
       );
 
+      if (!isCurrent()) return;
       if (!resp) throw new Error('No response from server');
 
       if ((resp as any).__typename === 'ReactorErrorResponse') {
@@ -4113,11 +4198,12 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         }
       }
     } catch (error) {
+      if (!isCurrent()) return;
       setIsStreaming(false);
       setWaitingForResponse(false);
       onError(error as Error);
     } finally {
-      setAgentBusy(false);
+      if (isCurrent()) setAgentBusy(false);
     }
   };
 
@@ -4162,6 +4248,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       reactory.debug(`ChatFactory: load already in flight for ${chatSessionId}`);
       return;
     }
+    const isCurrent = beginNavigation(chatSessionId);
     loadInFlightRef.current = chatSessionId;
 
     sessionLogger?.info(`Loading chat session`, { chatSessionId }, 'useChatFactory');
@@ -4176,6 +4263,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
     try {
       const result = await graph.getConversation(chatSessionId);
+      if (!isCurrent()) return;
       if (result) {
         if ((result as any).__typename === 'ReactorErrorResponse') {
           onError(new Error((result as any).message));
@@ -4203,7 +4291,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
                 }
               : null;
 
-          setChatState((prevState) => ({
+          setChatState((prevState) => isCurrent() ? ({
             ...prevState,
             // Only update specific properties, don't spread the entire result
             id: (result as any).id,
@@ -4228,7 +4316,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
             // offer "show earlier" without a separate round trip.
             historyWindow: (result as any).historyWindow ?? null,
             updated: new Date(),
-          }));
+          }) : prevState);
 
           // Synthesize shell output history from past tool calls
           if (Array.isArray(serverHistory)) {
@@ -4323,6 +4411,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
                 if (toolApprovalMode === 'automatic') {
                   reactory.log('🔧 [useChatFactory] Auto-resuming pending tool calls since toolApprovalMode is automatic.');
                   setTimeout(() => {
+                    if (!isCurrent()) return;
                     continueToolExecution().catch((err) => {
                       reactory.error('🔧 [useChatFactory] Auto-resume of pending tool calls failed:', err);
                     });
@@ -4378,6 +4467,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
             );
           }
 
+          if (!isCurrent()) return;
+
           // Recover any client-tool completion that never reached the server.
           //
           // A reload is the other moment a completion is likely to have been
@@ -4408,6 +4499,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
               // NOTE: do NOT set continueAfterTools here — this is only a
               // transport reconnect probe that must not invoke the AI.
             }).then((resp: any) => {
+              if (!isCurrent()) return;
               if (resp?.__typename === 'ReactorInitiateSSE') {
                 sse.disconnect();
                 sse.connect({
@@ -4423,12 +4515,15 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         }
       }
     } catch (error) {
+      if (!isCurrent()) return;
       reactory.error(`ChatFactory: Error loading chat session ${chatSessionId}`, error);
       onError(error);
     } finally {
-      if (loadInFlightRef.current === chatSessionId) loadInFlightRef.current = null;
-      setOpBusy(false);
-      setChatLoading(false);
+      if (isCurrent()) {
+        loadInFlightRef.current = null;
+        setOpBusy(false);
+        setChatLoading(false);
+      }
     }
   };
 
@@ -4577,6 +4672,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     }>,
     continueProcessing: boolean = true,
   ): Promise<UXChatMessage | null> => {
+    const isCurrent = captureSession();
     if (!chatState?.id || !persona?.id) {
       reactory.error('completeClientToolCalls: missing chatSessionId or personaId');
       return null;
@@ -4631,6 +4727,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           results.map((result) => result.toolCallId),
         );
       }
+
+      if (!isCurrent()) return null;
 
       if (data.__typename === "ReactorInitiateSSE") {
         // SSE mode — the server created a new streaming session for the AI continuation.
@@ -6157,7 +6255,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     sseIsReconnecting: sse.isReconnecting,
     sseDisconnect: sse.disconnect,
     sseReconnect: () => {
-      if (!chatState?.id) return;
+      if (!chatState?.id || chatState.id !== activeSessionIdRef.current) return;
+      const isCurrent = captureSession();
       sse.disconnect();
       graph.sendMessage({
         message: '',
@@ -6166,6 +6265,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         streamingMode: 'SSE',
         // NOTE: do NOT set continueAfterTools — this is only a transport probe.
       }).then((resp: any) => {
+        if (!isCurrent()) return;
         if (resp?.__typename === 'ReactorInitiateSSE') {
           sse.connect({
             endpoint: resp.endpoint,
