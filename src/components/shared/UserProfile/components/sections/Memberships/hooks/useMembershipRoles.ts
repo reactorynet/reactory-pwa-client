@@ -95,10 +95,21 @@ export const useMembershipRoles = (
     return updateRoles(membership.id as string, newRoles);
   }, [membership, updateRoles]);
 
-  // Get available application roles
-  const getAvailableRoles = useCallback(() => {
-    return reactory.getApplicationRoles()?.filter(role => role !== 'ANON') || [];
-  }, [reactory]);
+  // Roles that can be toggled on this membership: the roles of the
+  // application the membership belongs to (falling back to the current
+  // application's when they are not known), plus every role the membership
+  // already holds, so a held role can always be switched off. Using only the
+  // current application's roles hid a membership's own roles (e.g. QUOTES_*
+  // on another application) and any held role outside that list.
+  const getAvailableRoles = useCallback((): string[] => {
+    const client = membership?.client as { applicationRoles?: string[] | null } | null | undefined;
+    const applicationRoles = Array.isArray(client?.applicationRoles) && client.applicationRoles.length > 0
+      ? client.applicationRoles
+      : reactory.getApplicationRoles?.() || [];
+    const roles = [...applicationRoles, ...(membership?.roles || [])]
+      .filter((role): role is string => typeof role === 'string' && role.length > 0 && role !== 'ANON');
+    return Array.from(new Set(roles));
+  }, [reactory, membership]);
 
   // Check if a role is enabled
   const hasRole = useCallback((role: string) => {

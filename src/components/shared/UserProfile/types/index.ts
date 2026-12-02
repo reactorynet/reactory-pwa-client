@@ -306,6 +306,7 @@ export const PROFILE_DATA_FRAGMENT = `
         id
         name
         avatar
+        applicationRoles
       }
     }
   }
