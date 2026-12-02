@@ -134,9 +134,37 @@ export function createReactoryRegistry(options: ReactoryRegistryOptions): Reacto
     });
   };
 
-  const onRegistered = () => {
-    fieldCache.clear();
-    widgetCache.clear();
+  /** "$GLOBAL$core.Thing@1.0.0" -> "core.Thing", for matching cache keys to a registration. */
+  const baseName = (name: string): string => name.replace(/^\$GLOBAL\$/, '').split('@')[0];
+
+  /**
+   * Evict what a registration can change: names that failed to resolve before
+   * (they may resolve now) and the name that was just registered. Keep every
+   * other resolved entry. The SDK's getComponent wraps useReactory components
+   * in a new HOC on each call, so re-resolving a name hands React a new
+   * component type and remounts that subtree, losing its state (e.g. an open
+   * dialog). Any registration, such as a section registering a helper
+   * component on mount, used to remount every SDK-resolved widget on the page.
+   */
+  const evictForRegistration = (
+    cache: Map<string, React.ComponentType<any> | null>,
+    registered: string | undefined,
+  ): void => {
+    const registeredBase = registered ? baseName(registered) : undefined;
+    Array.from(cache.entries()).forEach(([name, value]) => {
+      if (value === null || (registeredBase !== undefined && baseName(name) === registeredBase)) {
+        cache.delete(name);
+      }
+    });
+  };
+
+  const onRegistered = (payload?: unknown) => {
+    const registered = typeof payload === 'string'
+      ? payload
+      : (payload as { fqn?: string; componentFqn?: string } | undefined)?.fqn
+        ?? (payload as { componentFqn?: string } | undefined)?.componentFqn;
+    evictForRegistration(fieldCache, registered);
+    evictForRegistration(widgetCache, registered);
     // Clearing caches alone changes nothing visible: the form must re-render for
     // the now-registered component to be picked up.
     notifySubscribers();
