@@ -119,6 +119,77 @@ describe('ChatList Tool Call Expand and Delete', () => {
     expect(screen.getByText(/Tool Result: shell/)).toBeInTheDocument();
   });
 
+  const runningMessage = (args = '{"command":"sleep 30","timeoutInSeconds":60}'): UXChatMessage => ({
+    ...toolCallMessage,
+    tool_calls: [{ ...toolCallMessage.tool_calls![0], status: 'running',
+      function: { name: 'shell', arguments: args } }],
+    tool_results: [],
+  });
+
+  it.each(['pending', 'running', 'waiting_focus'] as const)('shows parameters before a result exists (%s)', status => {
+    const message = runningMessage();
+    message.tool_calls![0].status = status;
+    render(<ChatList reactory={mockReactory} messages={[message]} />);
+    const toggle = screen.getByRole('button', { name: 'Show tool details' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(screen.getByRole('button', { name: 'Hide tool details' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/"command": "sleep 30"/)).toHaveTextContent('Waiting for result…');
+    fireEvent.click(screen.getByRole('button', { name: 'Hide tool details' }));
+    expect(screen.queryByText(/"command": "sleep 30"/)).not.toBeInTheDocument();
+  });
+
+  it('maximizes running details and updates the open dialog when the result arrives', () => {
+    const message = runningMessage();
+    const { rerender } = render(<ChatList reactory={mockReactory} messages={[message]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show tool details' }));
+    fireEvent.click(screen.getByLabelText('Maximize to full view'));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Tool Details: shell');
+    expect(dialog).toHaveTextContent('sleep 30');
+    expect(dialog).toHaveTextContent('Waiting for result…');
+    rerender(<ChatList reactory={mockReactory} messages={[{
+      ...message,
+      tool_calls: [{ ...message.tool_calls![0], status: 'success' }],
+      tool_results: [{ id: 'call_shell_1', name: 'shell', content: 'done sleeping', timestamp: new Date() }],
+    }]} />);
+    expect(dialog).toHaveTextContent('Tool Result: shell');
+    expect(dialog).toHaveTextContent('sleep 30');
+    expect(dialog).toHaveTextContent('done sleeping');
+    expect(dialog).not.toHaveTextContent('Waiting for result…');
+  });
+
+  it('keeps parameters and error output inspectable without collapsing the panel', () => {
+    const message = runningMessage();
+    const { rerender } = render(<ChatList reactory={mockReactory} messages={[message]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show tool details' }));
+    rerender(<ChatList reactory={mockReactory} messages={[{
+      ...message,
+      tool_calls: [{ ...message.tool_calls![0], status: 'error' }],
+      tool_errors: [{ id: 'call_shell_1', error: 'Timed out' } as any],
+    }]} />);
+    expect(screen.getByText(/"command": "sleep 30"/)).toHaveTextContent('Timed out');
+    expect(screen.getByRole('button', { name: 'Hide result' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('shows partial streamed parameters and updates them in the expanded panel', () => {
+    const { rerender } = render(<ChatList reactory={mockReactory} messages={[runningMessage('{"command":')]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show tool details' }));
+    expect(screen.getByText(/Parameters:/)).toHaveTextContent('{"command":');
+    rerender(<ChatList reactory={mockReactory} messages={[runningMessage('{"command":"ls"}')]} />);
+    expect(screen.getByText(/Parameters:/)).toHaveTextContent('"command": "ls"');
+  });
+
+  it('expands parallel calls independently', () => {
+    const message = runningMessage();
+    message.tool_calls!.push({ ...message.tool_calls![0], id: 'call_shell_2',
+      function: { name: 'shell', arguments: '{"command":"pwd"}' } });
+    render(<ChatList reactory={mockReactory} messages={[message]} />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show tool details' })[1]);
+    expect(screen.getByText(/Parameters:/)).toHaveTextContent('pwd');
+    expect(screen.queryByText(/"command": "sleep 30"/)).not.toBeInTheDocument();
+  });
+
   it('calls onDeleteToolCall when delete is confirmed', () => {
     const onDeleteToolCall = jest.fn();
 
