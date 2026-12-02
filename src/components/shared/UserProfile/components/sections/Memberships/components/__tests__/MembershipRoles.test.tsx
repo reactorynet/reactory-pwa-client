@@ -12,19 +12,19 @@ describe('MembershipRoles', () => {
   it("shows a toggle for each of the membership application's roles and each held role", () => {
     const membership = {
       id: 'm1',
-      roles: ['USER', 'QUOTES_ADMIN', 'STUDENT'],
-      client: { id: 'quotes', name: 'Zepz Quotes Domain', applicationRoles: ['USER', 'ADMIN', 'QUOTES_ADMIN', 'QUOTES_VIEWER'] },
+      roles: ['USER', 'REPORTS_ADMIN', 'STUDENT'],
+      client: { id: 'reports', name: 'Reports Portal', applicationRoles: ['USER', 'ADMIN', 'REPORTS_ADMIN', 'REPORTS_VIEWER'] },
     } as unknown as Reactory.Models.IMembership;
 
     render(<MembershipRoles membership={membership} user={{ id: 'u1' } as Reactory.Models.IUser} reactory={reactory} />);
 
     const toggles = screen.getAllByRole('switch');
     expect(toggles).toHaveLength(5);
-    for (const role of ['USER', 'ADMIN', 'QUOTES_ADMIN', 'QUOTES_VIEWER', 'STUDENT']) {
+    for (const role of ['USER', 'ADMIN', 'REPORTS_ADMIN', 'REPORTS_VIEWER', 'STUDENT']) {
       expect(screen.getByText(role)).toBeInTheDocument();
     }
-    expect(screen.getByRole('switch', { name: 'QUOTES_ADMIN' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'REPORTS_ADMIN' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'STUDENT' })).toBeChecked();
-    expect(screen.getByRole('switch', { name: 'QUOTES_VIEWER' })).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: 'REPORTS_VIEWER' })).not.toBeChecked();
   });
 });

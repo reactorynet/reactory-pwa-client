@@ -51,13 +51,13 @@ describe('useMembershipRoles', () => {
 
   it("offers the membership application's roles and every role it already holds", () => {
     const reactory = reactoryWith({});
-    const quotes = {
+    const reports = {
       id: 'membership-2',
-      roles: ['USER', 'QUOTES_ADMIN', 'LEGACY_ROLE'],
-      client: { id: 'quotes', name: 'Zepz Quotes Domain', applicationRoles: ['USER', 'ADMIN', 'QUOTES_ADMIN', 'QUOTES_VIEWER', 'ANON'] },
+      roles: ['USER', 'REPORTS_ADMIN', 'LEGACY_ROLE'],
+      client: { id: 'reports', name: 'Reports Portal', applicationRoles: ['USER', 'ADMIN', 'REPORTS_ADMIN', 'REPORTS_VIEWER', 'ANON'] },
     } as never;
-    const { result } = renderHook(() => useMembershipRoles('user-1', quotes, reactory as never));
-    expect(result.current.getAvailableRoles()).toEqual(['USER', 'ADMIN', 'QUOTES_ADMIN', 'QUOTES_VIEWER', 'LEGACY_ROLE']);
+    const { result } = renderHook(() => useMembershipRoles('user-1', reports, reactory as never));
+    expect(result.current.getAvailableRoles()).toEqual(['USER', 'ADMIN', 'REPORTS_ADMIN', 'REPORTS_VIEWER', 'LEGACY_ROLE']);
   });
 
   it("keeps held roles when the membership application's roles are unknown", () => {

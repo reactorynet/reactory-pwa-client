@@ -99,8 +99,8 @@ export const useMembershipRoles = (
   // application the membership belongs to (falling back to the current
   // application's when they are not known), plus every role the membership
   // already holds, so a held role can always be switched off. Using only the
-  // current application's roles hid a membership's own roles (e.g. QUOTES_*
-  // on another application) and any held role outside that list.
+  // current application's roles hid the roles of a membership on another
+  // application, and any held role outside that list.
   const getAvailableRoles = useCallback((): string[] => {
     const client = membership?.client as { applicationRoles?: string[] | null } | null | undefined;
     const applicationRoles = Array.isArray(client?.applicationRoles) && client.applicationRoles.length > 0
