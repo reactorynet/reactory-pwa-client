@@ -199,4 +199,75 @@ describe('ToolsPanel Toolbelt & Collection Selection', () => {
     fireEvent.click(disableAllButtons[0]);
     expect(onToolsChange).toHaveBeenCalled();
   });
+
+  describe('provider status chips', () => {
+    const baseProvider = {
+      models: [],
+      status: { available: true },
+      capabilities: [],
+    };
+
+    it('shows Signed in, Configured, and Not signed in (not Server) for an OAuth provider the user has not signed into', () => {
+      renderToolsPanel({
+        providers: [
+          { ...baseProvider, id: 'gateway', name: 'Gateway', authMethod: 'OAUTH_DEVICE' },
+          { ...baseProvider, id: 'openai', name: 'OpenAI', authMethod: 'API_KEY' },
+          { ...baseProvider, id: 'other', name: 'Other', authMethod: 'OAUTH_DEVICE' },
+        ],
+        providerAuthStatuses: [
+          { provider: 'gateway', configured: true, isDefault: true, isAppDefault: false, signedIn: true },
+          { provider: 'openai', configured: true, isDefault: true, isAppDefault: false },
+          { provider: 'other', configured: false, isDefault: false, isAppDefault: false, signedIn: false },
+        ],
+      });
+
+      expect(screen.getAllByText('Signed in')).toHaveLength(1);
+      expect(screen.getAllByText('Configured')).toHaveLength(1);
+      // The server reports device sign-in providers as available; that must not read as ready.
+      expect(screen.getAllByText('Not signed in')).toHaveLength(1);
+      expect(screen.queryByText('Server')).not.toBeInTheDocument();
+    });
+
+    it('opens the sign-in dialog from the Not signed in chip', () => {
+      renderToolsPanel({
+        providers: [{ ...baseProvider, id: 'gateway', name: 'Gateway', authMethod: 'OAUTH_DEVICE' }],
+        providerAuthStatuses: [],
+      });
+      expect(screen.queryByText('Configure Gateway')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByText('Not signed in'));
+      expect(screen.getByText('Configure Gateway')).toBeInTheDocument();
+    });
+
+    it('still shows Server for an API key provider the server can serve', () => {
+      renderToolsPanel({
+        providers: [{ ...baseProvider, id: 'openai', name: 'OpenAI', authMethod: 'API_KEY' }],
+        providerAuthStatuses: [],
+      });
+      expect(screen.getByText('Server')).toBeInTheDocument();
+    });
+
+    it('explains why the provider list is empty when it failed to load', () => {
+      renderToolsPanel({ providers: [], providersError: 'Network error' });
+      expect(screen.getByRole('alert')).toHaveTextContent('Providers could not be loaded. Network error');
+    });
+
+    it('labels the remove button Sign out for OAuth device providers and keeps calling remove', () => {
+      const onProviderAuthRemove = jest.fn().mockResolvedValue(undefined);
+      renderToolsPanel({
+        onProviderAuthRemove,
+        providers: [
+          { ...baseProvider, id: 'gateway', name: 'Gateway', authMethod: 'OAUTH_DEVICE' },
+          { ...baseProvider, id: 'openai', name: 'OpenAI', authMethod: 'API_KEY' },
+        ],
+        providerAuthStatuses: [
+          { provider: 'gateway', configured: true, isDefault: true, isAppDefault: false, signedIn: true },
+          { provider: 'openai', configured: true, isDefault: true, isAppDefault: false },
+        ],
+      });
+
+      expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+      expect(onProviderAuthRemove).toHaveBeenCalledWith('gateway');
+    });
+  });
 });
