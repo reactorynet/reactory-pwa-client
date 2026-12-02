@@ -178,6 +178,12 @@ export const ReactoryForm: React.FunctionComponent<Reactory.Client.IReactoryForm
 
     //used for internal tracking of updates / changes since first load
     const [version, setVersion] = React.useState<number>(0);
+    // The id of the form definition this instance has already rendered. A data
+    // reload after that (refresh, refetch, re-render with new inputs) must not
+    // swap the whole form for the full-page loading view: that unmounts
+    // everything inside it, discarding its state (an open dialog, a table
+    // page, typed input). The form stays mounted and shows its busy bar.
+    const renderedFormIdRef = React.useRef<string | null>(null);
     const [dependencies, setDepencies] = React.useState<any>(getInitialDepencyState().dependencies);
     
     
@@ -370,10 +376,15 @@ export const ReactoryForm: React.FunctionComponent<Reactory.Client.IReactoryForm
       // detect it and show a form-shaped skeleton instead (below).
       const schemaIsPlaceholder = isDefaultLoadingSchema(schema);
 
-      if (form.__complete__ === true && !loadingState.isLoading && !schemaIsPlaceholder) {
+      const formIdentity = (form as { id?: string } | undefined)?.id ?? `${form?.nameSpace}.${form?.name}@${form?.version}`;
+      const reloadingRenderedForm = loadingState.isLoading
+        && !loadingState.hasError
+        && renderedFormIdRef.current === formIdentity;
+      if (form.__complete__ === true && (!loadingState.isLoading || reloadingRenderedForm) && !schemaIsPlaceholder) {
+        renderedFormIdRef.current = formIdentity;
         const formChildren: any[] = [];
         if ((toolbarPosition?.indexOf("top") >= 0 || toolbarPosition?.indexOf("both") >= 0) && Toolbar) formChildren.push(<Toolbar />);
-        if (isFormBusy() === true) formChildren.push(<LinearProgress aria-label="Form loading" />);
+        if (isFormBusy() === true || reloadingRenderedForm) formChildren.push(<LinearProgress aria-label="Form loading" />);
         // Engine dispatch: per-form `options.engine` or global feature flag
         // picks v5 vs the legacy fork. Phase 3 seam point — see
         // src/components/reactory/form-engine/integration/EngineDispatchedForm.tsx.
