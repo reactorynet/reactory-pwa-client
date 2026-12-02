@@ -1,0 +1,51 @@
+import { renderHook, act } from '@testing-library/react';
+import { useMembershipRoles } from '../useMembershipRoles';
+
+const membership = { id: 'membership-1', roles: ['USER'] } as never;
+
+const reactoryWith = (result: unknown) => ({
+  graphqlMutation: jest.fn(async () => result),
+  createNotification: jest.fn(),
+  getApplicationRoles: jest.fn(() => ['USER', 'ADMIN', 'ANON', 'DEVELOPER']),
+});
+
+describe('useMembershipRoles', () => {
+  it('sends the toggled role list and reports success', async () => {
+    const reactory = reactoryWith({ data: { ReactoryCoreSetRolesForMembership: { success: true, message: 'Roles updated' } } });
+    const { result } = renderHook(() => useMembershipRoles('user-1', membership, reactory as never));
+
+    let ok = false;
+    await act(async () => { ok = await result.current.toggleRole('DEVELOPER', true); });
+
+    expect(ok).toBe(true);
+    expect(reactory.graphqlMutation).toHaveBeenCalledWith(expect.any(String), {
+      userId: 'user-1', membershipId: 'membership-1', roles: ['USER', 'DEVELOPER'],
+    });
+    expect(reactory.createNotification).toHaveBeenCalledWith('Roles updated', { type: 'success' });
+  });
+
+  it('shows the server message when the server refuses the change', async () => {
+    const reactory = reactoryWith({ data: { ReactoryCoreSetRolesForMembership: { success: false, message: 'A membership needs at least one role.' } } });
+    const { result } = renderHook(() => useMembershipRoles('user-1', membership, reactory as never));
+
+    await act(async () => { await result.current.toggleRole('USER', false); });
+
+    expect(result.current.error).toBe('A membership needs at least one role.');
+    expect(reactory.createNotification).toHaveBeenCalledWith('A membership needs at least one role.', { type: 'error' });
+  });
+
+  it('shows the GraphQL error message when the mutation is rejected', async () => {
+    const reactory = reactoryWith({ data: { ReactoryCoreSetRolesForMembership: null }, errors: [{ message: 'User [u] is not an administrator of partner [p]' }] });
+    const { result } = renderHook(() => useMembershipRoles('user-1', membership, reactory as never));
+
+    await act(async () => { await result.current.toggleRole('ADMIN', true); });
+
+    expect(reactory.createNotification).toHaveBeenCalledWith('User [u] is not an administrator of partner [p]', { type: 'error' });
+  });
+
+  it('lists the application roles except ANON', () => {
+    const reactory = reactoryWith({});
+    const { result } = renderHook(() => useMembershipRoles('user-1', membership, reactory as never));
+    expect(result.current.getAvailableRoles()).toEqual(['USER', 'ADMIN', 'DEVELOPER']);
+  });
+});

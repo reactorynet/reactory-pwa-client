@@ -53,13 +53,20 @@ export const useMembershipRoles = (
           { type: 'success' }
         );
         return true;
-      } else {
-        throw new Error('Failed to update roles');
       }
+      // The server explains a refusal (no authority over the membership's
+      // partner, a platform role, an empty role list); show that, not a
+      // generic failure.
+      const graphErrors = (result as { errors?: ReadonlyArray<{ message?: string }> }).errors;
+      throw new Error(
+        result.data?.ReactoryCoreSetRolesForMembership?.message ||
+        graphErrors?.[0]?.message ||
+        'Failed to update membership roles'
+      );
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to update membership roles';
+      const errorMessage = err instanceof Error && err.message ? err.message : 'Failed to update membership roles';
       setError(errorMessage);
-      reactory?.createNotification('Failed to update membership roles', { type: 'error' });
+      reactory?.createNotification(errorMessage, { type: 'error' });
       return false;
     } finally {
       setLoading(false);
