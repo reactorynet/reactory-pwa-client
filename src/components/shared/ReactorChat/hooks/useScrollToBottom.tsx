@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatToolCallDetails } from '../toolCallDetails';
 import { Tooltip, Collapse, Dialog, DialogTitle, DialogContent, DialogActions, Badge, Drawer, keyframes } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import { ChatState, IAIPersona, ReactorToolCall, ReactorToolCallStatus, UXChatMessage } from '../types';
@@ -716,7 +717,8 @@ const ChatList = (props: {
       callId,
       name,
       callStatus,
-      rawContent,
+      hasPayload: !!resultPayload || !!errorPayload,
+      rawContent: formatToolCallDetails(call.function?.arguments, resultPayload || errorPayload ? rawContent : undefined),
     };
   }, [maximizedToolResult, messages]);
 
@@ -1565,6 +1567,13 @@ const ChatList = (props: {
                               const resultPayload = message.tool_results?.find((r: any) => r.id === callId);
                               const errorPayload  = message.tool_errors?.find((e: any) => e.id === callId);
                               const hasPayload = !!resultPayload || !!errorPayload;
+                              const output = errorPayload
+                                ? String(errorPayload.error ?? jsonToYaml(errorPayload))
+                                : typeof resultPayload?.content === 'string'
+                                ? resultPayload.content
+                                : jsonToYaml(resultPayload?.content ?? resultPayload);
+                              const details = formatToolCallDetails(call.function?.arguments, hasPayload ? output : undefined);
+                              const detailsLabel = hasPayload ? 'result' : 'tool details';
 
                               return (
                                 <Box key={callId} sx={{ display: 'flex', flexDirection: 'column', gap: 0.25, width: isExpanded ? '100%' : 'auto' }}>
@@ -1590,18 +1599,19 @@ const ChatList = (props: {
                                     <Typography variant="caption" sx={{ color: chipColor, fontFamily: 'monospace', fontSize: '0.7rem' }}>
                                       {name}
                                     </Typography>
-                                    {hasPayload && (
-                                      <Tooltip title={isExpanded ? 'Hide result' : 'Show result'}>
-                                        <span
-                                          onClick={() => toggleToolResult(expandKey)}
-                                          style={{ display: 'inline-flex', alignItems: 'center', cursor: 'pointer', marginLeft: 2 }}
-                                        >
-                                          <Icon sx={{ fontSize: '0.875rem', color: chipColor }}>
-                                            {isExpanded ? 'expand_less' : 'expand_more'}
-                                          </Icon>
-                                        </span>
-                                      </Tooltip>
-                                    )}
+                                    <Tooltip title={isExpanded ? `Hide ${detailsLabel}` : `Show ${detailsLabel}`}>
+                                      <IconButton
+                                        size="small"
+                                        aria-label={isExpanded ? `Hide ${detailsLabel}` : `Show ${detailsLabel}`}
+                                        aria-expanded={isExpanded}
+                                        onClick={() => toggleToolResult(expandKey)}
+                                        sx={{ display: 'inline-flex', alignItems: 'center', ml: 0.25, p: 0.125 }}
+                                      >
+                                        <Icon sx={{ fontSize: '0.875rem', color: chipColor }}>
+                                          {isExpanded ? 'expand_less' : 'expand_more'}
+                                        </Icon>
+                                      </IconButton>
+                                    </Tooltip>
                                     {onDeleteToolCall && (
                                       <Tooltip title="Delete tool call & result">
                                         <IconButton
@@ -1643,20 +1653,15 @@ const ChatList = (props: {
                                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
                                           <Icon sx={{ fontSize: '0.9rem', color: chipColor }}>{callIcon}</Icon>
                                           <Typography variant="caption" sx={{ fontWeight: 600, color: chipColor, fontFamily: 'monospace' }}>
-                                            Result: {name}
+                                            {hasPayload ? 'Result' : 'Tool details'}: {name}
                                           </Typography>
                                         </Box>
                                         <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
-                                          <Tooltip title="Copy result">
+                                          <Tooltip title="Copy tool details">
                                             <IconButton
                                               size="small"
                                               onClick={() => {
-                                                const textToCopy = errorPayload
-                                                  ? String(errorPayload.error ?? jsonToYaml(errorPayload))
-                                                  : typeof resultPayload?.content === 'string'
-                                                  ? resultPayload.content
-                                                  : jsonToYaml(resultPayload?.content ?? resultPayload);
-                                                handleCopyToolResult(textToCopy);
+                                                handleCopyToolResult(details);
                                               }}
                                               sx={{ p: 0.25 }}
                                             >
@@ -1700,11 +1705,7 @@ const ChatList = (props: {
                                             m: 0,
                                           }}
                                         >
-                                          {errorPayload
-                                            ? String(errorPayload.error ?? jsonToYaml(errorPayload))
-                                            : typeof resultPayload?.content === 'string'
-                                            ? resultPayload.content
-                                            : jsonToYaml(resultPayload?.content ?? resultPayload)}
+                                          {details}
                                         </Typography>
                                       </Box>
                                     </Box>
@@ -2277,7 +2278,7 @@ const ChatList = (props: {
                  activeMaximizedData.callStatus === 'error' ? 'error' : 'build'}
               </Icon>
               <Typography variant="h6" sx={{ fontFamily: 'monospace', fontWeight: 600, fontSize: '1rem' }}>
-                Tool Result: {activeMaximizedData.name}
+                {activeMaximizedData.hasPayload ? 'Tool Result' : 'Tool Details'}: {activeMaximizedData.name}
               </Typography>
             </Box>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
