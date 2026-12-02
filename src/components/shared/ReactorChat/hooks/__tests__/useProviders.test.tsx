@@ -9,7 +9,8 @@ const mockRefetch = jest.fn().mockResolvedValue({});
 
 // Mock @apollo/client before importing the hook.
 jest.mock('@apollo/client', () => ({
-  gql: (strings: TemplateStringsArray) => strings.join(''),
+  gql: (strings: TemplateStringsArray, ...values: unknown[]) =>
+    strings.reduce((doc, part, i) => doc + part + (i < values.length ? String(values[i]) : ''), ''),
   useQuery: jest.fn(() => ({
     loading: false,
     error: undefined,
@@ -26,7 +27,7 @@ const defaultMutate = async (): Promise<{ data: Record<string, unknown> }> => ({
   data: { ReactorSaveProviderAuth: {}, ReactorRemoveProviderAuth: true },
 });
 
-import { useProviders } from '../useProviders';
+import { isUnknownFieldError, useProviders } from '../useProviders';
 
 const echoKey = (providerId: string) => `reactorChat.providerAuth.${providerId}`;
 const sessionKey = (sessionId: string) => `reactorChat.sessionAuth.${sessionId}`;
@@ -317,6 +318,80 @@ describe('useProviders', () => {
       expect(echo.maskedKeyHint).toBe(firstHint);
       expect(echo.endpoint).toBe('https://gateway.example.com');
       expect(mockRefetch).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('servers without provider auth methods', () => {
+    const unknownField = {
+      message: 'Cannot query field "authMethod" on type "ReactorProvider".',
+      graphQLErrors: [{ message: 'Cannot query field "authMethod" on type "ReactorProvider".' }],
+    };
+    const legacyProvider = { id: 'openai', name: 'OpenAI', models: [], status: { available: true }, capabilities: [] };
+    type QueryResult = { loading: boolean; error?: unknown; data?: Record<string, unknown>; refetch: jest.Mock };
+
+    const answer = (byOperation: Record<string, Omit<QueryResult, 'refetch'>>) => {
+      jest.mocked(useQuery).mockImplementation(((doc: unknown, options?: { skip?: boolean }) => {
+        const text = String(doc);
+        const operation = Object.keys(byOperation).find((name) => text.includes(`query ${name} `) || text.includes(`query ${name}{`) || text.includes(`query ${name}\n`));
+        if (options?.skip || !operation) return { loading: false, data: undefined, refetch: mockRefetch };
+        return { ...byOperation[operation], refetch: mockRefetch };
+      }) as unknown as typeof useQuery);
+    };
+
+    afterEach(() => {
+      jest.mocked(useQuery).mockImplementation((() => ({
+        loading: false,
+        error: undefined,
+        data: { ReactorProviders: [], ReactorUserProviderAuth: [] },
+        refetch: mockRefetch,
+      })) as unknown as typeof useQuery);
+    });
+
+    it('falls back to the fields an older server serves, keeping the provider list', () => {
+      answer({
+        ReactorProviders: { loading: false, error: unknownField },
+        ReactorProvidersLegacy: { loading: false, data: { ReactorProviders: [legacyProvider] } },
+        ReactorUserProviderAuth: { loading: false, error: unknownField },
+        ReactorUserProviderAuthLegacy: {
+          loading: false,
+          data: { ReactorUserProviderAuth: [{ provider: 'openai', configured: true, isDefault: true, isAppDefault: false }] },
+        },
+      });
+      const { result } = renderHook(() => useProviders());
+      expect(result.current.providers).toEqual([legacyProvider]);
+      expect(result.current.error).toBeUndefined();
+      expect(result.current.getAuthStatus('openai')?.configured).toBe(true);
+    });
+
+    it('does not run the fallback queries against a current server', () => {
+      renderHook(() => useProviders());
+      const legacyCalls = jest.mocked(useQuery).mock.calls.filter(([doc]) => String(doc).includes('Legacy'));
+      expect(legacyCalls.length).toBeGreaterThan(0);
+      legacyCalls.forEach(([, options]) => expect(options).toEqual({ skip: true }));
+    });
+
+    it('keeps other errors, so they can be shown', () => {
+      const network = { message: 'Failed to fetch', graphQLErrors: [] };
+      answer({ ReactorProviders: { loading: false, error: network }, ReactorUserProviderAuth: { loading: false, data: {} } });
+      const { result } = renderHook(() => useProviders());
+      expect(result.current.providers).toEqual([]);
+      expect(result.current.error).toBe(network);
+    });
+
+    it.each([
+      ['a GraphQL validation error', unknownField, true],
+      [
+        'an HTTP 400 carrying the validation error',
+        {
+          message: 'Response not successful: Received status code 400',
+          networkError: { result: { errors: [{ message: 'Cannot query field "oauth" on type "ReactorProvider".' }] } },
+        },
+        true,
+      ],
+      ['a network failure', { message: 'Failed to fetch' }, false],
+      ['no error', undefined, false],
+    ])('recognises %s', (_name, error, expected) => {
+      expect(isUnknownFieldError(error)).toBe(expected);
     });
   });
 });

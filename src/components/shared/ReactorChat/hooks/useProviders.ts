@@ -1,8 +1,7 @@
 import { gql, useQuery, useMutation } from '@apollo/client';
 
-const GET_PROVIDERS = gql`
-  query ReactorProviders {
-    ReactorProviders {
+// Fields every server version serves.
+const PROVIDER_FIELDS = `
       id
       name
       endpointUrl
@@ -54,6 +53,10 @@ const GET_PROVIDERS = gql`
       }
       credentialRequirements
       authComponentFqn
+`;
+
+// Fields added with provider auth methods; a server without them rejects the whole query.
+const PROVIDER_AUTH_METHOD_FIELDS = `
       authMethod
       oauth {
         issuer
@@ -69,13 +72,9 @@ const GET_PROVIDERS = gql`
         placeholder
         description
       }
-    }
-  }
 `;
 
-const GET_USER_PROVIDER_AUTH = gql`
-  query ReactorUserProviderAuth {
-    ReactorUserProviderAuth {
+const AUTH_STATUS_FIELDS = `
       provider
       configured
       isDefault
@@ -84,15 +83,74 @@ const GET_USER_PROVIDER_AUTH = gql`
       endpoint
       organization
       maskedKeyHint
+`;
+
+const AUTH_STATUS_SIGN_IN_FIELDS = `
       authMethod
       storedSecretFields
       fieldValues
       signedIn
       signedInAs
       sessionExpiresAt
+`;
+
+const GET_PROVIDERS = gql`
+  query ReactorProviders {
+    ReactorProviders {
+      ${PROVIDER_FIELDS}
+      ${PROVIDER_AUTH_METHOD_FIELDS}
     }
   }
 `;
+
+const GET_PROVIDERS_LEGACY = gql`
+  query ReactorProvidersLegacy {
+    ReactorProviders {
+      ${PROVIDER_FIELDS}
+    }
+  }
+`;
+
+const GET_USER_PROVIDER_AUTH = gql`
+  query ReactorUserProviderAuth {
+    ReactorUserProviderAuth {
+      ${AUTH_STATUS_FIELDS}
+      ${AUTH_STATUS_SIGN_IN_FIELDS}
+    }
+  }
+`;
+
+const GET_USER_PROVIDER_AUTH_LEGACY = gql`
+  query ReactorUserProviderAuthLegacy {
+    ReactorUserProviderAuth {
+      ${AUTH_STATUS_FIELDS}
+    }
+  }
+`;
+
+interface QueryErrorLike {
+  message?: string;
+  graphQLErrors?: ReadonlyArray<{ message?: string }>;
+  networkError?: unknown;
+}
+
+/**
+ * True when the server rejected the query because it does not know a selected
+ * field, i.e. it predates provider auth methods. Validation errors arrive
+ * either as GraphQL errors or inside an HTTP 400 network error.
+ */
+export const isUnknownFieldError = (error: QueryErrorLike | undefined | null): boolean => {
+  if (!error) return false;
+  const messages: string[] = [];
+  error.graphQLErrors?.forEach((e) => messages.push(e?.message || ''));
+  const network = error.networkError;
+  const result = network && typeof network === 'object' ? (network as { result?: unknown }).result : undefined;
+  if (result && typeof result === 'object' && Array.isArray((result as { errors?: unknown }).errors)) {
+    ((result as { errors: Array<{ message?: string }> }).errors).forEach((e) => messages.push(e?.message || ''));
+  }
+  messages.push(error.message || '');
+  return messages.some((m) => /Cannot query field/i.test(m));
+};
 
 const SAVE_PROVIDER_AUTH = gql`
   mutation ReactorSaveProviderAuth($input: ReactorSaveProviderAuthInput!) {
@@ -389,12 +447,22 @@ const clearEcho = (providerId: string): void => {
 };
 
 export const useProviders = () => {
-  const { loading, error, data, refetch } = useQuery(GET_PROVIDERS);
-  const {
-    loading: authLoading,
-    data: authData,
-    refetch: refetchAuth,
-  } = useQuery(GET_USER_PROVIDER_AUTH);
+  // Against a server without provider auth methods the full queries fail
+  // validation; fall back to the fields it does serve so the chat keeps its
+  // provider and model list (the new dialog then behaves as API key only).
+  const fullProviders = useQuery(GET_PROVIDERS);
+  const providersFallback = isUnknownFieldError(fullProviders.error);
+  const legacyProviders = useQuery(GET_PROVIDERS_LEGACY, { skip: !providersFallback });
+  const providersQuery = providersFallback ? legacyProviders : fullProviders;
+  const { loading, error, data } = providersQuery;
+  const refetch = () => providersQuery.refetch();
+
+  const fullAuth = useQuery(GET_USER_PROVIDER_AUTH);
+  const authFallback = isUnknownFieldError(fullAuth.error);
+  const legacyAuth = useQuery(GET_USER_PROVIDER_AUTH_LEGACY, { skip: !authFallback });
+  const authQuery = authFallback ? legacyAuth : fullAuth;
+  const { loading: authLoading, data: authData, error: authError } = authQuery;
+  const refetchAuth = () => authQuery.refetch();
 
   const [saveProviderAuthMutation] = useMutation(SAVE_PROVIDER_AUTH);
   const [removeProviderAuthMutation] = useMutation(REMOVE_PROVIDER_AUTH);
@@ -557,6 +625,7 @@ export const useProviders = () => {
     providers,
     loading: loading || authLoading,
     error,
+    authError,
     refetch,
     getProviderById,
     getModelById,

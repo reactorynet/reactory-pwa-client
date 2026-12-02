@@ -206,6 +206,54 @@ describe('useProviderDeviceSignIn', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it('reports a failure when a poll rejects mid-sign-in', async () => {
+    const poll = jest
+      .fn<Promise<ProviderSignInResult>, [string]>()
+      .mockResolvedValueOnce(result('PENDING'))
+      .mockRejectedValueOnce(new Error('network down'));
+    const { result: hook } = setup(poll);
+
+    await act(async () => {
+      await hook.current.start();
+    });
+    await advance(5000);
+    expect(poll).toHaveBeenCalledTimes(1);
+
+    await advance(5000);
+    expect(poll).toHaveBeenCalledTimes(2);
+    expect(hook.current.phase).toBe('failed');
+    expect(hook.current.failure).toEqual({ state: 'ERROR', message: 'network down' });
+
+    // Terminal: no timer left and no further polling.
+    expect(jest.getTimerCount()).toBe(0);
+    await advance(60000);
+    expect(poll).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a poll rejection that arrives after a reset', async () => {
+    let rejectPoll: (reason: Error) => void = () => undefined;
+    const poll = jest.fn<Promise<ProviderSignInResult>, [string]>().mockImplementation(
+      () => new Promise<ProviderSignInResult>((_resolve, reject) => { rejectPoll = reject; })
+    );
+    const { result: hook } = setup(poll);
+
+    await act(async () => {
+      await hook.current.start();
+    });
+    await advance(5000);
+    act(() => hook.current.reset());
+    await act(async () => {
+      rejectPoll(new Error('late failure'));
+    });
+
+    expect(hook.current.phase).toBe('idle');
+    expect(hook.current.failure).toBeNull();
+    // Let pending renderer work settle, as in the resolving case above.
+    await advance(60000);
+    expect(poll).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   it('reports a failure when starting the sign-in throws', async () => {
     const poll = jest.fn<Promise<ProviderSignInResult>, [string]>();
     const startSignIn = jest.fn<Promise<ProviderSignInChallenge>, [string]>().mockRejectedValue(new Error('not allowed'));

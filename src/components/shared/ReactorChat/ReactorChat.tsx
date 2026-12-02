@@ -108,6 +108,7 @@ export default (props) => {
 
   const {
     providers,
+    error: providersError,
     providerAuthStatuses,
     saveProviderAuth,
     removeProviderAuth,
@@ -2781,6 +2782,7 @@ export default (props) => {
               personaModelId={selectedPersona?.modelId}
               personaProviderId={selectedPersona?.providerId}
               providers={providers}
+              providersError={providersError?.message}
               providerAuthStatuses={providerAuthStatuses}
               onProviderAuthSave={saveProviderAuth}
               onProviderAuthRemove={removeProviderAuth}

@@ -207,7 +207,7 @@ describe('ToolsPanel Toolbelt & Collection Selection', () => {
       capabilities: [],
     };
 
-    it('shows Signed in for a signed-in OAuth device provider and Configured for an API key provider', () => {
+    it('shows Signed in, Configured, and Not signed in (not Server) for an OAuth provider the user has not signed into', () => {
       renderToolsPanel({
         providers: [
           { ...baseProvider, id: 'gateway', name: 'Gateway', authMethod: 'OAUTH_DEVICE' },
@@ -223,7 +223,32 @@ describe('ToolsPanel Toolbelt & Collection Selection', () => {
 
       expect(screen.getAllByText('Signed in')).toHaveLength(1);
       expect(screen.getAllByText('Configured')).toHaveLength(1);
-      expect(screen.getAllByText('Server')).toHaveLength(1);
+      // The server reports device sign-in providers as available; that must not read as ready.
+      expect(screen.getAllByText('Not signed in')).toHaveLength(1);
+      expect(screen.queryByText('Server')).not.toBeInTheDocument();
+    });
+
+    it('opens the sign-in dialog from the Not signed in chip', () => {
+      renderToolsPanel({
+        providers: [{ ...baseProvider, id: 'gateway', name: 'Gateway', authMethod: 'OAUTH_DEVICE' }],
+        providerAuthStatuses: [],
+      });
+      expect(screen.queryByText('Configure Gateway')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByText('Not signed in'));
+      expect(screen.getByText('Configure Gateway')).toBeInTheDocument();
+    });
+
+    it('still shows Server for an API key provider the server can serve', () => {
+      renderToolsPanel({
+        providers: [{ ...baseProvider, id: 'openai', name: 'OpenAI', authMethod: 'API_KEY' }],
+        providerAuthStatuses: [],
+      });
+      expect(screen.getByText('Server')).toBeInTheDocument();
+    });
+
+    it('explains why the provider list is empty when it failed to load', () => {
+      renderToolsPanel({ providers: [], providersError: 'Network error' });
+      expect(screen.getByRole('alert')).toHaveTextContent('Providers could not be loaded. Network error');
     });
 
     it('labels the remove button Sign out for OAuth device providers and keeps calling remove', () => {

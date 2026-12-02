@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   Provider,
   ProviderAuthMethod,
@@ -24,6 +24,8 @@ export interface ProviderConfigDialogProps {
   authStatus?: ProviderAuthStatus;
   /** Enables the "This chat only" scope. */
   chatSessionId?: string;
+  /** Whether the user already has a default provider other than this one. */
+  hasOtherAccountDefault?: boolean;
   onClose: () => void;
   onSave?: (input: SaveProviderAuthInput) => Promise<void>;
   onSaveSession?: (chatSessionId: string, credentials: ProviderAuthOverride) => void;
@@ -37,7 +39,11 @@ export interface ProviderConfigDialogProps {
   reactory?: Reactory.Client.ReactorySDK;
 }
 
-/** Keys the chat request's providerAuthOverride input accepts; anything else would fail validation. */
+/**
+ * Keys the chat request's providerAuthOverride input (ReactorProviderAuthOverrideInput)
+ * accepts; anything else would fail validation. Fields outside this list cannot be
+ * part of a "This chat only" override, so the dialog disables them in that scope.
+ */
 const SESSION_OVERRIDE_KEYS: ReadonlyArray<keyof ProviderAuthOverride> = [
   'apiKey',
   'endpoint',
@@ -65,6 +71,16 @@ const hasStoredSecret = (field: ProviderCredentialField, status?: ProviderAuthSt
   return field.name === 'apiKey' && Boolean(status?.maskedKeyHint);
 };
 
+/** Only an https: URL from the IdP is rendered as a link, never javascript: or data:. */
+export const safeVerificationUrl = (url?: string | null): string | null => {
+  if (!url) return null;
+  try {
+    return new URL(url).protocol === 'https:' ? url : null;
+  } catch {
+    return null;
+  }
+};
+
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
@@ -73,6 +89,7 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
   provider,
   authStatus,
   chatSessionId,
+  hasOtherAccountDefault = false,
   onClose,
   onSave,
   onSaveSession,
@@ -99,6 +116,7 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
     RadioGroup,
     Radio,
     FormControlLabel,
+    Checkbox,
     Alert,
     CircularProgress,
   } = Material.MaterialCore;
@@ -120,6 +138,7 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
   const [values, setValues] = useState<Record<string, string>>({});
   const [initialValues, setInitialValues] = useState<Record<string, string>>({});
   const [scope, setScope] = useState<ProviderAuthScope>('account');
+  const [accountDefault, setAccountDefault] = useState(true);
   const [saving, setSaving] = useState(false);
   const [reverting, setReverting] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -134,19 +153,35 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
     pollSignIn: onSignInPoll,
   });
 
-  // Seed the form only when the dialog opens for a provider, so a background auth refetch does not wipe what the user typed.
+  // Seed the form when the dialog opens for a provider, and once more if the auth
+  // status arrives after that, unless the user has started typing. Later auth
+  // refetches never reseed, so they cannot wipe what the user typed.
+  const seeded = useRef<{ providerId: string | null; withStatus: boolean }>({ providerId: null, withStatus: false });
+  const edited = useRef(false);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      seeded.current = { providerId: null, withStatus: false };
+      return;
+    }
+    const opening = seeded.current.providerId !== providerId;
+    const statusArrived = !opening && !seeded.current.withStatus && authStatus !== undefined && !edited.current;
+    if (!opening && !statusArrived) return;
     const initial: Record<string, string> = {};
     credentialFields.forEach((field) => {
       initial[field.name] = field.secret ? '' : storedNonSecretValue(field.name, authStatus);
     });
     setValues(initial);
     setInitialValues(initial);
-    setScope('account');
-    setTestResult(null);
-    setActionError(null);
-  }, [open, providerId, credentialFields]);
+    // Keep the provider's current default flag; a first save becomes the default only when there is none.
+    setAccountDefault(authStatus?.configured ? authStatus.isDefault === true : !hasOtherAccountDefault);
+    if (opening) {
+      edited.current = false;
+      setScope('account');
+      setTestResult(null);
+      setActionError(null);
+    }
+    seeded.current = { providerId, withStatus: authStatus !== undefined };
+  }, [open, providerId, credentialFields, authStatus, hasOtherAccountDefault]);
 
   if (!provider) return null;
 
@@ -164,12 +199,18 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
     (field) => (values[field.name] ?? '') !== (initialValues[field.name] ?? '')
   );
 
+  const isSessionField = (field: ProviderCredentialField): boolean =>
+    (SESSION_OVERRIDE_KEYS as ReadonlyArray<string>).includes(field.name);
+  // An override cannot carry a required field outside the input type, so it could never be complete.
+  const sessionScopeSupported = credentialFields.every((field) => !field.required || isSessionField(field));
+
   const canSave =
     !saving &&
-    (scope !== 'session' || Boolean(chatSessionId && onSaveSession)) &&
+    (scope !== 'session' || Boolean(chatSessionId && onSaveSession && sessionScopeSupported)) &&
     (scope === 'session' || Boolean(onSave)) &&
     credentialFields.every((field) => {
       if (!field.required) return true;
+      if (scope === 'session' && !isSessionField(field)) return true;
       if ((values[field.name] || '').trim() !== '') return true;
       // A browser-only override is never merged with the stored credentials, so it must be complete on its own.
       return scope !== 'session' && field.secret && hasStoredSecret(field, authStatus);
@@ -178,6 +219,8 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
   const buildCredentials = (): Record<string, string> => {
     const credentials: Record<string, string> = {};
     credentialFields.forEach((field) => {
+      // Trimmed on purpose, secrets included: pasted keys often carry a trailing
+      // newline or space, and no provider we support uses edge whitespace in a credential.
       const value = (values[field.name] || '').trim();
       // Omitting a blank secret tells the server to keep the stored one.
       if (field.secret && value === '') return;
@@ -206,7 +249,7 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
       await onSave({
         providerId: provider.id,
         credentials,
-        setAsAccountDefault: true,
+        setAsAccountDefault: accountDefault,
         setAsAppDefault: scope === 'app',
       });
       onClose();
@@ -270,6 +313,7 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
 
   const renderCredentialField = (field: ProviderCredentialField) => {
     const storedSecret = field.secret && hasStoredSecret(field, authStatus);
+    const unavailable = scope === 'session' && !isSessionField(field);
     let helperText: string | undefined = field.description || undefined;
     if (storedSecret) {
       helperText = field.name === 'apiKey' && authStatus?.maskedKeyHint
@@ -278,6 +322,9 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
         })
         : t('reactor.client.providers.auth.storedSecret', 'A value is stored. Leave blank to keep it.');
     }
+    if (unavailable) {
+      helperText = t('reactor.client.providers.auth.notForSession', 'Not available for this chat only.');
+    }
     return (
       <TextField
         key={field.name}
@@ -285,11 +332,13 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
         type={field.secret ? 'password' : 'text'}
         size="small"
         fullWidth
-        required={field.required && !storedSecret}
+        required={field.required && !storedSecret && !unavailable}
+        disabled={unavailable}
         autoComplete={field.secret ? 'new-password' : 'off'}
         value={values[field.name] ?? ''}
         onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
           const next = e.target.value;
+          edited.current = true;
           setValues((prev) => ({ ...prev, [field.name]: next }));
         }}
         placeholder={field.placeholder || undefined}
@@ -313,7 +362,7 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
           <FormControlLabel
             value="session"
             control={<Radio size="small" />}
-            disabled={!chatSessionId || !onSaveSession}
+            disabled={!chatSessionId || !onSaveSession || !sessionScopeSupported}
             label={t('reactor.client.providers.auth.scope.session', 'This chat only (stored in this browser)')}
           />
           <FormControlLabel
@@ -330,6 +379,18 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
           )}
         </RadioGroup>
       </FormControl>
+      {scope !== 'session' && (
+        <FormControlLabel
+          control={
+            <Checkbox
+              size="small"
+              checked={accountDefault}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setAccountDefault(e.target.checked)}
+            />
+          }
+          label={t('reactor.client.providers.auth.accountDefault', 'Use as my default provider')}
+        />
+      )}
       {onTest && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, alignItems: 'flex-start' }}>
           {renderTestButton(hasUnsavedChanges)}
@@ -373,6 +434,8 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
 
     if (signIn.phase === 'waiting' && signIn.challenge) {
       const { challenge } = signIn;
+      const signInUrl = safeVerificationUrl(challenge.verificationUriComplete)
+        ?? safeVerificationUrl(challenge.verificationUri);
       return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, alignItems: 'flex-start' }}>
           <Typography variant="body2">
@@ -384,16 +447,25 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
           >
             {challenge.userCode}
           </Typography>
-          <Button
-            variant="contained"
-            size="small"
-            component="a"
-            href={challenge.verificationUriComplete || challenge.verificationUri}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {t('reactor.client.providers.auth.openSignInPage', 'Open sign-in page')}
-          </Button>
+          {signInUrl ? (
+            <Button
+              variant="contained"
+              size="small"
+              component="a"
+              href={signInUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t('reactor.client.providers.auth.openSignInPage', 'Open sign-in page')}
+            </Button>
+          ) : (
+            <Alert severity="warning">
+              {t(
+                'reactor.client.providers.auth.unsafeSignInUrl',
+                'The sign-in page address is not a secure https link. Ask your administrator to check the provider.'
+              )}
+            </Alert>
+          )}
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <CircularProgress size={16} />
             <Typography variant="caption" color="text.secondary">
@@ -450,7 +522,16 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
   );
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog
+      open={open}
+      onClose={(_event: unknown, reason?: string) => {
+        // A stray click outside must not throw away a typed or pasted credential.
+        if (reason === 'backdropClick' && hasUnsavedChanges) return;
+        onClose();
+      }}
+      maxWidth="sm"
+      fullWidth
+    >
       <DialogTitle>
         {t('reactor.client.providers.auth.dialog.title', `Configure ${provider.name}`, { name: provider.name })}
       </DialogTitle>

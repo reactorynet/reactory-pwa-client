@@ -208,6 +208,8 @@ interface ToolsPanelProps {
   personaProviderId?: string;
   /** All loaded providers */
   providers?: Provider[];
+  /** Why the provider list could not be loaded, if it failed */
+  providersError?: string;
   /** Auth status per provider */
   providerAuthStatuses?: ProviderAuthStatus[];
   /** Save provider auth credentials */
@@ -256,6 +258,7 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
   personaModelId,
   personaProviderId,
   providers = [],
+  providersError,
   providerAuthStatuses = [],
   onProviderAuthSave,
   onProviderAuthRemove,
@@ -425,6 +428,7 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
     Accordion,
     AccordionSummary,
     AccordionDetails,
+    Alert,
   } = Material.MaterialCore;
 
   return (
@@ -484,6 +488,12 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
       </Box>
 
       {/* Provider Authentication */}
+      {providersError && providers.length === 0 && (
+        <Alert severity="error" sx={{ mb: 3 }}>
+          {il8n?.t('reactor.client.providers.loadFailed', { defaultValue: 'Providers could not be loaded.' })}{' '}
+          {providersError}
+        </Alert>
+      )}
       {providers.length > 0 && (
         <Box sx={{ mb: 3, p: 2, bgcolor: 'background.paper', borderRadius: 1, border: 1, borderColor: 'divider' }}>
           <Typography variant="subtitle2" sx={{ mb: 1.5, fontWeight: 'bold' }}>
@@ -516,6 +526,20 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
                       size="small"
                       color="success"
                       variant="outlined"
+                      sx={{ fontSize: '0.65rem', height: 20 }}
+                    />
+                  ) : provider.authMethod === 'OAUTH_DEVICE' ? (
+                    // The server reports every device sign-in provider as available, so
+                    // "Server" would read as ready; the user still has to sign in.
+                    <Chip
+                      label={il8n?.t('reactor.client.providers.auth.status.notSignedIn', { defaultValue: 'Not signed in' })}
+                      size="small"
+                      color="warning"
+                      variant="outlined"
+                      onClick={() => {
+                        setConfigProviderId(provider.id);
+                        setConfigDialogOpen(true);
+                      }}
                       sx={{ fontSize: '0.65rem', height: 20 }}
                     />
                   ) : authStatus?.configured ? (
@@ -569,6 +593,7 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
         open={configDialogOpen}
         provider={providers.find((p) => p.id === configProviderId) ?? null}
         authStatus={providerAuthStatuses.find((s) => s.provider === configProviderId)}
+        hasOtherAccountDefault={providerAuthStatuses.some((s) => s.isDefault && s.provider !== configProviderId)}
         chatSessionId={chatSessionId}
         onClose={() => setConfigDialogOpen(false)}
         onSave={onProviderAuthSave}

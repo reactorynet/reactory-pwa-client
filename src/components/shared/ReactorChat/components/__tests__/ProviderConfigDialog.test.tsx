@@ -1,6 +1,6 @@
 import React from 'react';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
-import ProviderConfigDialog, { ProviderConfigDialogProps } from '../ProviderConfigDialog';
+import ProviderConfigDialog, { ProviderConfigDialogProps, safeVerificationUrl } from '../ProviderConfigDialog';
 import { mockMaterial } from '../../__tests__/mockMaterial';
 import { createMockReactorySDK, MockReactorySDK } from '@reactory/client-core/components/reactory/form-engine/testing/mockReactorySDK';
 import type {
@@ -16,8 +16,27 @@ type ChildrenProps = { children?: React.ReactNode };
 
 const RadioContext = React.createContext<{ value: string; onChange: (e: React.ChangeEvent<HTMLInputElement>) => void } | null>(null);
 
-const MockDialog = ({ open, children }: ChildrenProps & { open: boolean }) =>
-  open ? <div role="dialog">{children}</div> : null;
+// The two buttons stand in for MUI's backdrop click and Escape key.
+const MockDialog = ({
+  open,
+  children,
+  onClose,
+}: ChildrenProps & { open: boolean; onClose?: (event: unknown, reason: string) => void }) =>
+  open ? (
+    <div role="dialog">
+      <button type="button" onClick={() => onClose?.({}, 'backdropClick')}>mock-backdrop</button>
+      <button type="button" onClick={() => onClose?.({}, 'escapeKeyDown')}>mock-escape</button>
+      {children}
+    </div>
+  ) : null;
+
+const MockCheckbox = ({
+  checked,
+  onChange,
+}: {
+  checked?: boolean;
+  onChange?: (e: React.ChangeEvent<HTMLInputElement>) => void;
+}) => <input type="checkbox" checked={checked} onChange={onChange} />;
 
 const MockTextField = ({
   label,
@@ -27,6 +46,7 @@ const MockTextField = ({
   helperText,
   type,
   required,
+  disabled,
 }: {
   label: string;
   value: string;
@@ -35,9 +55,18 @@ const MockTextField = ({
   helperText?: string;
   type?: string;
   required?: boolean;
+  disabled?: boolean;
 }) => (
   <div>
-    <input aria-label={label} value={value} onChange={onChange} placeholder={placeholder} type={type} required={required} />
+    <input
+      aria-label={label}
+      value={value}
+      onChange={onChange}
+      placeholder={placeholder}
+      type={type}
+      required={required}
+      disabled={disabled}
+    />
     {helperText && <p>{helperText}</p>}
   </div>
 );
@@ -91,7 +120,7 @@ const MockFormControlLabel = ({
   disabled?: boolean;
 }) => (
   <label>
-    {React.cloneElement(control, { value, disabled })}
+    {React.cloneElement(control, value === undefined ? {} : { value, disabled })}
     {label}
   </label>
 );
@@ -106,6 +135,7 @@ const Material = {
     RadioGroup: MockRadioGroup,
     Radio: MockRadio,
     FormControlLabel: MockFormControlLabel,
+    Checkbox: MockCheckbox,
     FormControl: ({ children }: ChildrenProps) => <fieldset>{children}</fieldset>,
     FormLabel: ({ children, id }: ChildrenProps & { id?: string }) => <legend id={id}>{children}</legend>,
   },
@@ -182,6 +212,16 @@ const storedStatus: ProviderAuthStatus = {
   maskedKeyHint: 'sk-…1234',
   storedSecretFields: ['apiKey'],
   fieldValues: { endpoint: 'https://gateway.example.com/custom' },
+};
+
+const signedInStatus: ProviderAuthStatus = {
+  provider: 'gateway',
+  configured: true,
+  isDefault: true,
+  isAppDefault: false,
+  authMethod: 'OAUTH_DEVICE',
+  signedIn: true,
+  signedInAs: 'user@example.com',
 };
 
 const challenge: ProviderSignInChallenge = {
@@ -279,6 +319,126 @@ describe('ProviderConfigDialog', () => {
       ]);
     });
 
+    it('reverts to defaults and closes', async () => {
+      const { props } = renderDialog({ authStatus: storedStatus });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Revert to defaults' }));
+      });
+      expect(props.onRevert).toHaveBeenCalledWith('openai');
+      expect(props.onClose).toHaveBeenCalled();
+    });
+
+    it('shows a revert error inline and stays open', async () => {
+      const onRevert = jest.fn().mockRejectedValue(new Error('Revert failed'));
+      const { props } = renderDialog({ authStatus: storedStatus, onRevert });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Revert to defaults' }));
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent('Revert failed');
+      expect(props.onClose).not.toHaveBeenCalled();
+    });
+
+    it('disables Revert to defaults when nothing is configured', () => {
+      renderDialog();
+      expect(screen.getByRole('button', { name: 'Revert to defaults' })).toBeDisabled();
+    });
+
+    describe('closing', () => {
+      it('ignores a backdrop click while there are unsaved changes', () => {
+        const { props } = renderDialog();
+        fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-typed' } });
+        fireEvent.click(screen.getByRole('button', { name: 'mock-backdrop' }));
+        expect(props.onClose).not.toHaveBeenCalled();
+        expect(screen.getByLabelText('API Key')).toHaveValue('sk-typed');
+      });
+
+      it('closes on a backdrop click when nothing changed', () => {
+        const { props } = renderDialog();
+        fireEvent.click(screen.getByRole('button', { name: 'mock-backdrop' }));
+        expect(props.onClose).toHaveBeenCalledTimes(1);
+      });
+
+      it('still closes on Escape and Cancel with unsaved changes', () => {
+        const { props } = renderDialog();
+        fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-typed' } });
+        fireEvent.click(screen.getByRole('button', { name: 'mock-escape' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+        expect(props.onClose).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    describe('auth status that arrives after the dialog opens', () => {
+      it('seeds the stored values once it arrives', () => {
+        const { props, rerender } = renderDialog();
+        expect(screen.getByLabelText('Endpoint URL')).toHaveValue('');
+        rerender(<ProviderConfigDialog {...props} authStatus={storedStatus} />);
+        expect(screen.getByLabelText('Endpoint URL')).toHaveValue('https://gateway.example.com/custom');
+      });
+
+      it('does not overwrite what the user typed', () => {
+        const { props, rerender } = renderDialog();
+        fireEvent.change(screen.getByLabelText('Endpoint URL'), { target: { value: 'https://typed.example.com' } });
+        rerender(<ProviderConfigDialog {...props} authStatus={storedStatus} />);
+        expect(screen.getByLabelText('Endpoint URL')).toHaveValue('https://typed.example.com');
+      });
+
+      it('does not reseed on a later refetch', () => {
+        const { props, rerender } = renderDialog({ authStatus: storedStatus });
+        rerender(
+          <ProviderConfigDialog
+            {...props}
+            authStatus={{ ...storedStatus, fieldValues: { endpoint: 'https://refetched.example.com' } }}
+          />
+        );
+        expect(screen.getByLabelText('Endpoint URL')).toHaveValue('https://gateway.example.com/custom');
+      });
+    });
+
+    describe('default provider', () => {
+      const typeRequired = () => {
+        fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-new' } });
+        fireEvent.change(screen.getByLabelText('Deployment Name'), { target: { value: 'dep' } });
+      };
+      const defaultBox = () => screen.getByLabelText('Use as my default provider');
+
+      it('makes a first save the default when the user has none', async () => {
+        const { props } = renderDialog();
+        expect(defaultBox()).toBeChecked();
+        typeRequired();
+        await act(async () => {
+          fireEvent.click(saveButton());
+        });
+        expect(props.onSave).toHaveBeenCalledWith(expect.objectContaining({ setAsAccountDefault: true }));
+      });
+
+      it('does not take over another provider\'s default unless ticked', async () => {
+        const { props } = renderDialog({ hasOtherAccountDefault: true });
+        expect(defaultBox()).not.toBeChecked();
+        typeRequired();
+        await act(async () => {
+          fireEvent.click(saveButton());
+        });
+        expect(props.onSave).toHaveBeenCalledWith(expect.objectContaining({ setAsAccountDefault: false }));
+      });
+
+      it('keeps a configured provider\'s current flag and lets the user change it', async () => {
+        const { props } = renderDialog({ authStatus: { ...storedStatus, isDefault: false }, hasOtherAccountDefault: true });
+        expect(defaultBox()).not.toBeChecked();
+        fireEvent.click(defaultBox());
+        fireEvent.change(screen.getByLabelText('Deployment Name'), { target: { value: 'dep' } });
+        await act(async () => {
+          fireEvent.click(saveButton());
+        });
+        expect(props.onSave).toHaveBeenCalledWith(expect.objectContaining({ setAsAccountDefault: true }));
+      });
+
+      it('is not offered for this chat only', () => {
+        renderDialog();
+        fireEvent.click(screen.getByLabelText('This chat only (stored in this browser)'));
+        expect(screen.queryByLabelText('Use as my default provider')).not.toBeInTheDocument();
+      });
+    });
+
     it('prefills non-secret fields from fieldValues so Save is enabled straight away', () => {
       renderDialog({
         authStatus: { ...storedStatus, fieldValues: { endpoint: 'https://gateway.example.com/custom', deploymentName: 'dep-stored' } },
@@ -369,7 +529,7 @@ describe('ProviderConfigDialog', () => {
       expect(screen.getByLabelText('This chat only (stored in this browser)')).toBeDisabled();
     });
 
-    it('saves this chat only to the browser, requires a typed key, and keeps only override keys', () => {
+    it('saves this chat only to the browser, requires a typed key, and disables fields an override cannot carry', () => {
       const { props } = renderDialog({
         authStatus: storedStatus,
         provider: {
@@ -382,7 +542,8 @@ describe('ProviderConfigDialog', () => {
       });
       fireEvent.click(screen.getByLabelText('This chat only (stored in this browser)'));
       fireEvent.change(screen.getByLabelText('Deployment Name'), { target: { value: 'dep' } });
-      fireEvent.change(screen.getByLabelText('Region'), { target: { value: 'eu' } });
+      expect(screen.getByLabelText('Region')).toBeDisabled();
+      expect(screen.getByText('Not available for this chat only.')).toBeInTheDocument();
       expect(saveButton()).toBeDisabled();
 
       fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-session-key' } });
@@ -393,6 +554,19 @@ describe('ProviderConfigDialog', () => {
         endpoint: 'https://gateway.example.com/custom',
         deploymentName: 'dep',
       });
+    });
+
+    it('disables this chat only when a required field cannot be part of an override', () => {
+      renderDialog({
+        provider: {
+          ...apiKeyProvider,
+          credentialFields: [
+            ...(apiKeyProvider.credentialFields ?? []),
+            { name: 'region', label: 'Region', secret: false, required: true },
+          ],
+        },
+      });
+      expect(screen.getByLabelText('This chat only (stored in this browser)')).toBeDisabled();
     });
 
     it('is hidden for OAuth device and no-credential providers, even for admins', () => {
@@ -523,16 +697,72 @@ describe('ProviderConfigDialog', () => {
       expect(props.onSignInPoll).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['EXPIRED', 'The sign-in code expired. Start again.'],
+      ['DENIED', 'Sign-in was declined.'],
+      ['ERROR', 'Sign-in failed.'],
+    ] as const)('falls back to a local message when %s carries none', async (state, message) => {
+      renderDialog({
+        provider: oauthProvider,
+        onSignInPoll: jest.fn().mockResolvedValue({ state, message: null }),
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      });
+      await advance(5000);
+      expect(screen.getByRole('alert')).toHaveTextContent(message);
+      expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+    });
+
+    it('does not link to a sign-in page that is not https', async () => {
+      renderDialog({
+        provider: oauthProvider,
+        onSignInStart: jest.fn().mockResolvedValue({
+          ...challenge,
+          verificationUriComplete: 'javascript:alert(1)',
+          verificationUri: 'data:text/html,hi',
+        }),
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      });
+      expect(screen.queryByRole('link', { name: 'Open sign-in page' })).not.toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent('not a secure https link');
+      // The code is still shown, so the user can enter it on a page they trust.
+      expect(screen.getByText('WDJB-MJHT')).toBeInTheDocument();
+    });
+
+    it('falls back to verificationUri when only the complete URI is unsafe', async () => {
+      renderDialog({
+        provider: oauthProvider,
+        onSignInStart: jest.fn().mockResolvedValue({ ...challenge, verificationUriComplete: 'javascript:alert(1)' }),
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      });
+      expect(screen.getByRole('link', { name: 'Open sign-in page' })).toHaveAttribute('href', challenge.verificationUri);
+    });
+
+    it('shows a sign-out error inline and stays signed in', async () => {
+      const onSignOut = jest.fn().mockRejectedValue(new Error('Revoke failed'));
+      const onTest = jest.fn().mockResolvedValue({ success: true, latencyMs: 12 });
+      renderDialog({ provider: oauthProvider, authStatus: signedInStatus, onSignOut, onTest });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+      });
+      expect(screen.getByText('Connected (12 ms)')).toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent('Revoke failed');
+      expect(screen.getByText('Signed in as user@example.com')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument();
+      // A sign-out attempt clears the earlier test result, which may no longer hold.
+      expect(screen.queryByText('Connected (12 ms)')).not.toBeInTheDocument();
+    });
+
     it('shows a signed-in account and signs out', async () => {
-      const signedInStatus: ProviderAuthStatus = {
-        provider: 'gateway',
-        configured: true,
-        isDefault: true,
-        isAppDefault: false,
-        authMethod: 'OAUTH_DEVICE',
-        signedIn: true,
-        signedInAs: 'user@example.com',
-      };
       const { props, rerender } = renderDialog({ provider: oauthProvider, authStatus: signedInStatus });
       expect(screen.getByText('Signed in as user@example.com')).toBeInTheDocument();
 
@@ -583,5 +813,19 @@ describe('ProviderConfigDialog', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
       await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Network error'));
     });
+  });
+});
+
+describe('safeVerificationUrl', () => {
+  it.each([
+    ['https://idp.example.com/activate?user_code=ABC', 'https://idp.example.com/activate?user_code=ABC'],
+    ['http://idp.example.com/activate', null],
+    ['javascript:alert(1)', null],
+    ['data:text/html,hi', null],
+    ['not a url', null],
+    ['', null],
+    [null, null],
+  ])('maps %p to %p', (input, expected) => {
+    expect(safeVerificationUrl(input)).toBe(expected);
   });
 });
