@@ -108,6 +108,7 @@ export default (props) => {
 
   const {
     providers,
+    error: providersError,
     providerAuthStatuses,
     saveProviderAuth,
     removeProviderAuth,
@@ -116,6 +117,10 @@ export default (props) => {
     clearSessionProviderAuth,
     getProviderAuthOverride,
     getModelById,
+    startProviderSignIn,
+    pollProviderSignIn,
+    signOutProvider,
+    testProvider,
   } = useProviders();
 
   const Reactor3DAvatarFeature = useFeatureFlag({ 
@@ -2777,12 +2782,17 @@ export default (props) => {
               personaModelId={selectedPersona?.modelId}
               personaProviderId={selectedPersona?.providerId}
               providers={providers}
+              providersError={providersError?.message}
               providerAuthStatuses={providerAuthStatuses}
               onProviderAuthSave={saveProviderAuth}
               onProviderAuthRemove={removeProviderAuth}
               onProviderAuthRevert={revertProviderAuth}
               onProviderAuthSaveSession={saveSessionProviderAuth}
               onProviderAuthClearSession={clearSessionProviderAuth}
+              onProviderSignInStart={startProviderSignIn}
+              onProviderSignInPoll={pollProviderSignIn}
+              onProviderSignOut={signOutProvider}
+              onProviderTest={testProvider}
               chatSessionId={chatState?.id}
               onMaxToolIterationsChange={setMaxToolIterations}
               getToolIcon={getToolIcon}

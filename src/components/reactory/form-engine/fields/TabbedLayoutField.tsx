@@ -142,6 +142,7 @@ export function ReactoryTabbedLayoutField(props: FieldProps): React.ReactElement
     disabled,
     readonly,
     onBlur,
+    onFocus,
     onChange,
   } = props;
 
@@ -280,6 +281,9 @@ export function ReactoryTabbedLayoutField(props: FieldProps): React.ReactElement
         formContext={formContext}
         onChange={onPropertyChange(field) as never}
         onBlur={onBlur as never}
+        // rjsf's stock widgets (checkboxes, select, textarea) call onFocus
+        // unconditionally, so a tab that omits it crashes on the first focus.
+        onFocus={onFocus as never}
         registry={registry}
         disabled={disabled}
         readonly={readonly}

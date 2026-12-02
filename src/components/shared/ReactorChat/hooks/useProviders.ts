@@ -1,8 +1,7 @@
 import { gql, useQuery, useMutation } from '@apollo/client';
 
-const GET_PROVIDERS = gql`
-  query ReactorProviders {
-    ReactorProviders {
+// Fields every server version serves.
+const PROVIDER_FIELDS = `
       id
       name
       endpointUrl
@@ -54,13 +53,28 @@ const GET_PROVIDERS = gql`
       }
       credentialRequirements
       authComponentFqn
-    }
-  }
 `;
 
-const GET_USER_PROVIDER_AUTH = gql`
-  query ReactorUserProviderAuth {
-    ReactorUserProviderAuth {
+// Fields added with provider auth methods; a server without them rejects the whole query.
+const PROVIDER_AUTH_METHOD_FIELDS = `
+      authMethod
+      oauth {
+        issuer
+        clientId
+        scopes
+        audience
+      }
+      credentialFields {
+        name
+        label
+        secret
+        required
+        placeholder
+        description
+      }
+`;
+
+const AUTH_STATUS_FIELDS = `
       provider
       configured
       isDefault
@@ -69,9 +83,74 @@ const GET_USER_PROVIDER_AUTH = gql`
       endpoint
       organization
       maskedKeyHint
+`;
+
+const AUTH_STATUS_SIGN_IN_FIELDS = `
+      authMethod
+      storedSecretFields
+      fieldValues
+      signedIn
+      signedInAs
+      sessionExpiresAt
+`;
+
+const GET_PROVIDERS = gql`
+  query ReactorProviders {
+    ReactorProviders {
+      ${PROVIDER_FIELDS}
+      ${PROVIDER_AUTH_METHOD_FIELDS}
     }
   }
 `;
+
+const GET_PROVIDERS_LEGACY = gql`
+  query ReactorProvidersLegacy {
+    ReactorProviders {
+      ${PROVIDER_FIELDS}
+    }
+  }
+`;
+
+const GET_USER_PROVIDER_AUTH = gql`
+  query ReactorUserProviderAuth {
+    ReactorUserProviderAuth {
+      ${AUTH_STATUS_FIELDS}
+      ${AUTH_STATUS_SIGN_IN_FIELDS}
+    }
+  }
+`;
+
+const GET_USER_PROVIDER_AUTH_LEGACY = gql`
+  query ReactorUserProviderAuthLegacy {
+    ReactorUserProviderAuth {
+      ${AUTH_STATUS_FIELDS}
+    }
+  }
+`;
+
+interface QueryErrorLike {
+  message?: string;
+  graphQLErrors?: ReadonlyArray<{ message?: string }>;
+  networkError?: unknown;
+}
+
+/**
+ * True when the server rejected the query because it does not know a selected
+ * field, i.e. it predates provider auth methods. Validation errors arrive
+ * either as GraphQL errors or inside an HTTP 400 network error.
+ */
+export const isUnknownFieldError = (error: QueryErrorLike | undefined | null): boolean => {
+  if (!error) return false;
+  const messages: string[] = [];
+  error.graphQLErrors?.forEach((e) => messages.push(e?.message || ''));
+  const network = error.networkError;
+  const result = network && typeof network === 'object' ? (network as { result?: unknown }).result : undefined;
+  if (result && typeof result === 'object' && Array.isArray((result as { errors?: unknown }).errors)) {
+    ((result as { errors: Array<{ message?: string }> }).errors).forEach((e) => messages.push(e?.message || ''));
+  }
+  messages.push(error.message || '');
+  return messages.some((m) => /Cannot query field/i.test(m));
+};
 
 const SAVE_PROVIDER_AUTH = gql`
   mutation ReactorSaveProviderAuth($input: ReactorSaveProviderAuthInput!) {
@@ -84,6 +163,12 @@ const SAVE_PROVIDER_AUTH = gql`
       endpoint
       organization
       maskedKeyHint
+      authMethod
+      storedSecretFields
+      fieldValues
+      signedIn
+      signedInAs
+      sessionExpiresAt
     }
   }
 `;
@@ -91,6 +176,60 @@ const SAVE_PROVIDER_AUTH = gql`
 const REMOVE_PROVIDER_AUTH = gql`
   mutation ReactorRemoveProviderAuth($input: ReactorRemoveProviderAuthInput!) {
     ReactorRemoveProviderAuth(input: $input)
+  }
+`;
+
+const START_PROVIDER_SIGN_IN = gql`
+  mutation ReactorStartProviderSignIn($providerId: String!) {
+    ReactorStartProviderSignIn(providerId: $providerId) {
+      providerId
+      userCode
+      verificationUri
+      verificationUriComplete
+      expiresAt
+      intervalSeconds
+    }
+  }
+`;
+
+const POLL_PROVIDER_SIGN_IN = gql`
+  mutation ReactorPollProviderSignIn($providerId: String!) {
+    ReactorPollProviderSignIn(providerId: $providerId) {
+      state
+      message
+      auth {
+        provider
+        configured
+        isDefault
+        isAppDefault
+        source
+        endpoint
+        organization
+        maskedKeyHint
+        authMethod
+        storedSecretFields
+        fieldValues
+        signedIn
+        signedInAs
+        sessionExpiresAt
+      }
+    }
+  }
+`;
+
+const PROVIDER_SIGN_OUT = gql`
+  mutation ReactorProviderSignOut($providerId: String!) {
+    ReactorProviderSignOut(providerId: $providerId)
+  }
+`;
+
+const TEST_AI_PROVIDER = gql`
+  mutation ReactorTestAiProvider($id: String!, $testModelId: String) {
+    ReactorTestAiProvider(id: $id, testModelId: $testModelId) {
+      success
+      latencyMs
+      message
+    }
   }
 `;
 
@@ -144,6 +283,24 @@ export interface ProviderRateLimits {
   concurrentRequests?: number;
 }
 
+export type ProviderAuthMethod = 'API_KEY' | 'OAUTH_DEVICE' | 'NONE';
+
+export interface ProviderOAuthConfig {
+  issuer: string;
+  clientId: string;
+  scopes: string[];
+  audience?: string | null;
+}
+
+export interface ProviderCredentialField {
+  name: string;
+  label: string;
+  secret: boolean;
+  required: boolean;
+  placeholder?: string | null;
+  description?: string | null;
+}
+
 export interface Provider {
   id: string;
   name: string;
@@ -156,6 +313,9 @@ export interface Provider {
   rateLimits?: ProviderRateLimits;
   credentialRequirements?: string[];
   authComponentFqn?: string;
+  authMethod?: ProviderAuthMethod;
+  oauth?: ProviderOAuthConfig | null;
+  credentialFields?: ProviderCredentialField[];
 }
 
 export interface ProviderAuthStatus {
@@ -167,6 +327,50 @@ export interface ProviderAuthStatus {
   endpoint?: string;
   organization?: string;
   maskedKeyHint?: string;
+  authMethod?: ProviderAuthMethod;
+  /** Names of secret credential fields that have a stored value. */
+  storedSecretFields?: string[];
+  /** Stored non-secret credential values by field name; never secrets. */
+  fieldValues?: Record<string, unknown> | null;
+  signedIn?: boolean;
+  signedInAs?: string | null;
+  sessionExpiresAt?: string | null;
+}
+
+export interface ProviderSignInChallenge {
+  providerId: string;
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete?: string | null;
+  expiresAt: string;
+  intervalSeconds: number;
+}
+
+export type ProviderSignInState =
+  | 'PENDING'
+  | 'SLOW_DOWN'
+  | 'COMPLETE'
+  | 'EXPIRED'
+  | 'DENIED'
+  | 'ERROR';
+
+export interface ProviderSignInResult {
+  state: ProviderSignInState;
+  message?: string | null;
+  auth?: ProviderAuthStatus | null;
+}
+
+export interface ProviderTestResult {
+  success: boolean;
+  latencyMs: number;
+  message: string;
+}
+
+export interface SaveProviderAuthInput {
+  providerId: string;
+  credentials: Record<string, string>;
+  setAsAccountDefault?: boolean;
+  setAsAppDefault?: boolean;
 }
 
 /**
@@ -243,15 +447,29 @@ const clearEcho = (providerId: string): void => {
 };
 
 export const useProviders = () => {
-  const { loading, error, data, refetch } = useQuery(GET_PROVIDERS);
-  const {
-    loading: authLoading,
-    data: authData,
-    refetch: refetchAuth,
-  } = useQuery(GET_USER_PROVIDER_AUTH);
+  // Against a server without provider auth methods the full queries fail
+  // validation; fall back to the fields it does serve so the chat keeps its
+  // provider and model list (the new dialog then behaves as API key only).
+  const fullProviders = useQuery(GET_PROVIDERS);
+  const providersFallback = isUnknownFieldError(fullProviders.error);
+  const legacyProviders = useQuery(GET_PROVIDERS_LEGACY, { skip: !providersFallback });
+  const providersQuery = providersFallback ? legacyProviders : fullProviders;
+  const { loading, error, data } = providersQuery;
+  const refetch = () => providersQuery.refetch();
+
+  const fullAuth = useQuery(GET_USER_PROVIDER_AUTH);
+  const authFallback = isUnknownFieldError(fullAuth.error);
+  const legacyAuth = useQuery(GET_USER_PROVIDER_AUTH_LEGACY, { skip: !authFallback });
+  const authQuery = authFallback ? legacyAuth : fullAuth;
+  const { loading: authLoading, data: authData, error: authError } = authQuery;
+  const refetchAuth = () => authQuery.refetch();
 
   const [saveProviderAuthMutation] = useMutation(SAVE_PROVIDER_AUTH);
   const [removeProviderAuthMutation] = useMutation(REMOVE_PROVIDER_AUTH);
+  const [startProviderSignInMutation] = useMutation(START_PROVIDER_SIGN_IN);
+  const [pollProviderSignInMutation] = useMutation(POLL_PROVIDER_SIGN_IN);
+  const [providerSignOutMutation] = useMutation(PROVIDER_SIGN_OUT);
+  const [testAiProviderMutation] = useMutation(TEST_AI_PROVIDER);
 
   const providers: Provider[] = data?.ReactorProviders || [];
   const providerAuthStatuses: ProviderAuthStatus[] =
@@ -285,12 +503,7 @@ export const useProviders = () => {
   const getAuthStatus = (providerId: string): ProviderAuthStatus | undefined =>
     providerAuthStatuses.find((s) => s.provider === providerId);
 
-  const saveProviderAuth = async (input: {
-    providerId: string;
-    credentials: Record<string, any>;
-    setAsAccountDefault?: boolean;
-    setAsAppDefault?: boolean;
-  }) => {
+  const saveProviderAuth = async (input: SaveProviderAuthInput) => {
     await saveProviderAuthMutation({ variables: { input } });
     await refetchAuth();
     // Persist non-secret echo so the dialog can pre-fill on reopen.
@@ -298,7 +511,10 @@ export const useProviders = () => {
       providerId: input.providerId,
       endpoint: input.credentials.endpoint,
       organization: input.credentials.organization,
-      maskedKeyHint: input.credentials.apiKey ? maskKey(input.credentials.apiKey) : undefined,
+      // A blank key keeps the stored one on the server, so keep its hint too.
+      maskedKeyHint: input.credentials.apiKey
+        ? maskKey(input.credentials.apiKey)
+        : readEcho(input.providerId)?.maskedKeyHint,
       isDefault: input.setAsAccountDefault,
       setAsAppDefault: input.setAsAppDefault,
       savedAt: new Date().toISOString(),
@@ -323,6 +539,40 @@ export const useProviders = () => {
       variables: { input: { providerId } },
     });
     await refetchAuth();
+  };
+
+  const startProviderSignIn = async (providerId: string): Promise<ProviderSignInChallenge> => {
+    const result = await startProviderSignInMutation({ variables: { providerId } });
+    const challenge: ProviderSignInChallenge | undefined = result?.data?.ReactorStartProviderSignIn;
+    if (!challenge) throw new Error('The server did not return a sign-in challenge.');
+    return challenge;
+  };
+
+  const pollProviderSignIn = async (providerId: string): Promise<ProviderSignInResult> => {
+    const result = await pollProviderSignInMutation({ variables: { providerId } });
+    const outcome: ProviderSignInResult | undefined = result?.data?.ReactorPollProviderSignIn;
+    if (!outcome) throw new Error('The server did not return a sign-in result.');
+    if (outcome.state === 'COMPLETE') await refetchAuth();
+    return outcome;
+  };
+
+  const signOutProvider = async (providerId: string): Promise<boolean> => {
+    const result = await providerSignOutMutation({ variables: { providerId } });
+    await refetchAuth();
+    clearEcho(providerId);
+    return result?.data?.ReactorProviderSignOut === true;
+  };
+
+  const testProvider = async (
+    providerId: string,
+    testModelId?: string
+  ): Promise<ProviderTestResult> => {
+    const result = await testAiProviderMutation({
+      variables: { id: providerId, testModelId: testModelId || null },
+    });
+    const outcome: ProviderTestResult | undefined = result?.data?.ReactorTestAiProvider;
+    if (!outcome) throw new Error('The server did not return a test result.');
+    return outcome;
   };
 
   /**
@@ -375,6 +625,7 @@ export const useProviders = () => {
     providers,
     loading: loading || authLoading,
     error,
+    authError,
     refetch,
     getProviderById,
     getModelById,
@@ -388,6 +639,10 @@ export const useProviders = () => {
     saveSessionProviderAuth,
     clearSessionProviderAuth,
     getProviderAuthOverride,
+    startProviderSignIn,
+    pollProviderSignIn,
+    signOutProvider,
+    testProvider,
   };
 };
 
