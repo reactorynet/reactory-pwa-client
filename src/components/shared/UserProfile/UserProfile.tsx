@@ -135,6 +135,8 @@ const UserProfile: React.FC<UserProfileProps> = ({
             {...commonProps}
             selectedMembership={profileData.profile.memberships?.[0]} // TODO: Add proper selection state
             onMembershipSelect={handleMembershipSelect}
+            onMembershipChange={handleMembershipSelect}
+            onRefetch={profileData.refetch}
           />
         );
 

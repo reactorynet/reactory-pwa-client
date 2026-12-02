@@ -141,6 +141,10 @@ export interface GeneralSectionProps extends ProfileSectionProps {
 export interface MembershipSectionProps extends ProfileSectionProps {
   selectedMembership?: Reactory.Models.IMembership;
   onMembershipSelect?: (membership: Reactory.Models.IMembership) => void;
+  /** A membership changed on the server (e.g. its roles); update it locally at once. */
+  onMembershipChange?: (membership: Reactory.Models.IMembership) => void;
+  /** Reload the profile from the server after memberships changed. */
+  onRefetch?: () => void | Promise<void>;
 }
 
 export interface DemographicsSectionProps extends ProfileSectionProps {
