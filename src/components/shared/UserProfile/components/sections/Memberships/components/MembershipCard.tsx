@@ -59,7 +59,10 @@ export const MembershipCard: React.FC<MembershipCardProps> = ({
   const [deleteConfirmationText, setDeleteConfirmationText] = useState('');
   const { i18n } = reactory;
 
-  const reactoryTenantName = i18n.t(membership.client?.name, 'No Tenant');  
+  // The application name is data, not a translation key: passing it as the key
+  // (with 'No Tenant' as the default) showed 'No Tenant' for every membership.
+  const reactoryTenantName = membership.client?.name
+    || i18n.t('reactory:profile.memberships.no-tenant.label', 'No Tenant');
 
   const businessUnitName = membership.businessUnit?.name;
   const organizationName = membership.organization?.name;
