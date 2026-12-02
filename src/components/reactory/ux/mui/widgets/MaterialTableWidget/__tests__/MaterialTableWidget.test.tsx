@@ -922,4 +922,49 @@ describe('MaterialTableWidget', () => {
       expect(tfoot).toBeNull();
     });
   });
+
+  describe('column components', () => {
+    const Manage = ({ userId }: { userId: string }) => <button type="button">Manage {userId}</button>;
+    const withManageColumn = {
+      ...defaultProps,
+      uiSchema: {
+        ...defaultProps.uiSchema,
+        'ui:options': {
+          ...defaultProps.uiSchema['ui:options'],
+          columns: [
+            ...mockColumns,
+            { field: 'id', title: 'Manage', component: 'test.Manage@1.0.0', propsMap: { 'rowData.id': 'userId' } },
+          ],
+        },
+      },
+    };
+    const withLateManage = (isRegistered: () => boolean) => {
+      const base = mockReactoryInstance.getComponent.getMockImplementation();
+      mockReactoryInstance.getComponent.mockImplementation((id: string) => {
+        if (id === 'test.Manage@1.0.0') return isRegistered() ? Manage : null;
+        return base(id);
+      });
+      // The mocked objectMapper returns its source; map rowData.id onto userId like the real one.
+      mockReactoryInstance.utils.objectMapper.mockImplementation((source: { rowData?: { id?: string } }) =>
+        ({ ...source, userId: source.rowData?.id }));
+    };
+
+    it('renders a column component that is registered when the table builds its columns', () => {
+      withLateManage(() => true);
+      render(<MaterialTableWidget {...withManageColumn} />);
+      expect(screen.getByRole('button', { name: 'Manage 1' })).toBeInTheDocument();
+    });
+
+    it('renders a column component that registers after the columns were built', async () => {
+      let registered = false;
+      withLateManage(() => registered);
+      render(<MaterialTableWidget {...withManageColumn} />);
+      expect(screen.queryByRole('button', { name: 'Manage 1' })).not.toBeInTheDocument();
+
+      registered = true;
+      // The waiting cell polls getComponent by the column's component id.
+      expect(await screen.findByRole('button', { name: 'Manage 1' })).toBeInTheDocument();
+      expect(mockReactoryInstance.getComponent).toHaveBeenCalledWith('test.Manage@1.0.0');
+    });
+  });
 });

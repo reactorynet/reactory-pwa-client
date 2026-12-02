@@ -980,9 +980,12 @@ const ReactoryMaterialTable = (props: ReactoryMaterialTableProps) => {
       };
 
       if (isNil(def.component) === false && def.component !== undefined) {
-        const ColRenderer = def.component.indexOf('.') > 0
-          ? reactory.getComponent<React.FC<any>>(def.component)
-          : registry?.widgets?.[def.component];
+        // Captured: def.component is deleted below, before any cell renders.
+        const componentId: string = def.component;
+        const resolveRenderer = () => (componentId.indexOf('.') > 0
+          ? reactory.getComponent<React.FC<any>>(componentId)
+          : registry?.widgets?.[componentId]);
+        const ColRenderer = resolveRenderer();
         // @ts-ignore
         def.renderCell = (cellData, cellIndex, rowData, rowIndex) => {
           let props = { formData: cellData, rowData, api: reactory, reactory, formContext, cellData, cellIndex, rowIndex };
@@ -997,8 +1000,10 @@ const ReactoryMaterialTable = (props: ReactoryMaterialTableProps) => {
             props = { ...props, ...mappedProps, api: reactory, reactory };
           }
 
-          if (ColRenderer) return <ColRenderer {...props} />;
-          else return <ReactoryMaterialTableWaitForRenderer {...props} componentId={def.component} DefaultComponent={<Root>...</Root>} />;
+          // Resolve again at render time: the component may have registered since the columns were built.
+          const Renderer = ColRenderer || resolveRenderer();
+          if (Renderer) return <Renderer {...props} />;
+          return <ReactoryMaterialTableWaitForRenderer {...props} componentId={componentId} DefaultComponent={<Root>...</Root>} />;
         };
 
         delete def.component;
