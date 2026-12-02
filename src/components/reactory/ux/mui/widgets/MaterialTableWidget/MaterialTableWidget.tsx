@@ -485,17 +485,25 @@ const ReactoryMaterialTablePagination = (props) => {
  * Component that waits for a Reactory component to become available.
  * Uses efficient polling (100ms) instead of slow polling (777ms).
  */
-const ReactoryMaterialTableWaitForRenderer = (props) => {
+export const ReactoryMaterialTableWaitForRenderer = (props) => {
   const { reactory, componentId, DefaultComponent } = props;
-  const [component, setComponent] = React.useState<React.ComponentType<any> | null>(() => {
-    // Check if component is already available on initial render
-    return reactory?.componentRegister?.[componentId] || null;
-  });
+  // getComponent returns the component itself. The register holds entries
+  // ({ component, roles, ... }), and may not be exposed on the SDK at all, so
+  // reading it directly never yielded something renderable.
+  const resolve = React.useCallback((): React.ComponentType<any> | null => {
+    try {
+      return reactory?.getComponent?.(componentId) ?? null;
+    } catch {
+      return null;
+    }
+  }, [reactory, componentId]);
+
+  const [component, setComponent] = React.useState<React.ComponentType<any> | null>(() => resolve());
   const mountedRef = React.useRef(true);
 
   React.useEffect(() => {
     mountedRef.current = true;
-    
+
     // If component is already loaded, no need to poll
     if (component) return;
 
@@ -505,11 +513,12 @@ const ReactoryMaterialTableWaitForRenderer = (props) => {
         clearInterval(checkInterval);
         return;
       }
-      
-      const loadedComponent = reactory?.componentRegister?.[componentId];
+
+      const loadedComponent = resolve();
       if (loadedComponent) {
         clearInterval(checkInterval);
-        setComponent(loadedComponent);
+        // Wrapped: a function component passed directly would be called as a state updater.
+        setComponent(() => loadedComponent);
       }
     }, 100);
 
@@ -523,7 +532,7 @@ const ReactoryMaterialTableWaitForRenderer = (props) => {
       clearInterval(checkInterval);
       clearTimeout(timeout);
     };
-  }, [componentId, reactory, component]);
+  }, [resolve, component]);
 
   if (!component) {
     return DefaultComponent;
