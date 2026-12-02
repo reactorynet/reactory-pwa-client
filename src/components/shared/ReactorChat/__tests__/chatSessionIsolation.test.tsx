@@ -296,3 +296,68 @@ it('adopts a newly created SSE chat and accepts its first tokens', async () => {
   act(() => jest.advanceTimersByTime(60));
   expect(JSON.stringify(result.current.chatState.history)).toContain('first answer');
 });
+
+it('keeps the turn busy after an SSE send handshake returns and recovers a silent shell', async () => {
+  const { result } = renderChat({ sseLivenessTimeoutMs: 1_000 });
+  await flush();
+  await act(async () => { await result.current.sendMessage('run a long shell task', 'sess-1'); });
+  expect(result.current.agentBusy).toBe(true);
+  const first = latest();
+  act(() => first.emit('tool_call', 'sess-1', { name: 'shell', id: 'shell-1', arguments: {}, isComplete: false }));
+  act(() => first.open());
+  const count = FakeEventSource.instances.length;
+  act(() => jest.advanceTimersByTime(3_000));
+  expect(FakeEventSource.instances.length).toBeGreaterThan(count);
+});
+
+it('preserves busy state when loading a conversation with a long-running server turn', async () => {
+  const { result } = renderChat();
+  await flush();
+  graph.getConversation.mockResolvedValueOnce({ id: 'running', history: [], processing: true });
+  await act(async () => { await result.current.loadChat('running'); });
+  expect(result.current.agentBusy).toBe(true);
+});
+
+it('refreshes missed final responses during a quiet shell turn even if heartbeats still arrive', async () => {
+  const { result } = renderChat();
+  await flush();
+  await act(async () => { await result.current.sendMessage('run a long shell task', 'sess-1'); });
+  act(() => latest().emit('tool_call', 'sess-1', { name: 'shell', id: 'shell-1', arguments: {}, isComplete: false }));
+  graph.getConversation.mockResolvedValue({
+    id: 'sess-1', processing: false,
+    history: [
+      { id: 'user-1', role: 'user', content: 'run a long shell task', timestamp: new Date() },
+      { id: 'final-1', role: 'assistant', content: 'Shell finished successfully', timestamp: new Date() },
+    ],
+  });
+  for (let i = 0; i < 6; i++) {
+    await act(async () => { jest.advanceTimersByTime(25_000); latest().emit('heartbeat', 'sess-1', {}); });
+  }
+  expect(graph.getConversation).toHaveBeenCalledWith('sess-1');
+  expect(JSON.stringify(result.current.chatState.history)).toContain('Shell finished successfully');
+  expect(result.current.agentBusy).toBe(false);
+});
+
+it('does not clear busy after handing a tool continuation over to SSE', async () => {
+  const continueToolExecution = jest.fn().mockResolvedValue(initiateSse());
+  useGraphMock.mockReturnValue({ ...graph, continueToolExecution });
+  const { result } = renderChat();
+  await flush();
+  await act(async () => { await result.current.continueToolExecution(); });
+  expect(result.current.agentBusy).toBe(true);
+});
+
+it('cannot merge an outgoing reconcile after A-B-A navigation', async () => {
+  const { result } = renderChat();
+  await flush();
+  await act(async () => { await result.current.sendMessage('long task', 'sess-1'); });
+  const oldReconcile = deferred<unknown>();
+  graph.getConversation.mockReturnValueOnce(oldReconcile.promise);
+  await act(async () => { jest.advanceTimersByTime(120_000); });
+  await act(async () => { await result.current.loadChat('b'); });
+  await act(async () => { await result.current.loadChat('sess-1'); });
+  await act(async () => {
+    oldReconcile.resolve({ id: 'sess-1', history: [{ id: 'stale-answer', role: 'assistant', content: 'STALE-RECONCILE' }] });
+  });
+  expect(JSON.stringify(result.current.chatState.history)).not.toContain('STALE-RECONCILE');
+});

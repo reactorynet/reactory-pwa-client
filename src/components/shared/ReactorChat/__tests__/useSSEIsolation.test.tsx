@@ -15,8 +15,8 @@ class Source {
   addEventListener(type: string, cb: (event: MessageEvent) => void) {
     (this.listeners[type] ||= []).push(cb);
   }
-  emit(type: string, conversationId: string, data: unknown = {}) {
-    const event = { data: JSON.stringify({ type, conversationId, sessionId: conversationId, data }) } as MessageEvent;
+  emit(type: string, conversationId: string, data: unknown = {}, lastEventId = '') {
+    const event = { lastEventId, data: JSON.stringify({ type, conversationId, sessionId: conversationId, data }) } as MessageEvent;
     for (const cb of this.listeners[type] || []) cb(event);
   }
 }
@@ -150,4 +150,84 @@ it('fences the pre-reconnect source after a replacement is opened', () => {
   act(() => { replacement.onopen?.(); replacement.emit('token', 'a', { delta: 'new' }); });
   expect(onReconnected).toHaveBeenCalledTimes(1);
   expect(onToken).toHaveBeenCalledTimes(1);
+});
+
+it('keeps monitoring a wire-observed turn when the UI busy flag becomes false', () => {
+  const { result, rerender } = renderHook(({ turnActive }) => useSSE({ reactory, turnActive, livenessTimeoutMs: 1_000 }), {
+    initialProps: { turnActive: true },
+  });
+  act(() => result.current.connect(opts('a')));
+  act(() => { latest().onopen?.(); latest().emit('tool_call', 'a', { name: 'shell', id: 'shell-1' }); });
+  rerender({ turnActive: false });
+  act(() => jest.advanceTimersByTime(3_000));
+  expect(Source.instances.length).toBeGreaterThan(1);
+});
+
+it('does not recycle a truly idle conversation that never observed a turn', () => {
+  const { result } = renderHook(() => useSSE({ reactory, turnActive: false, livenessTimeoutMs: 1_000 }));
+  act(() => result.current.connect(opts('a')));
+  act(() => latest().onopen?.());
+  act(() => jest.advanceTimersByTime(20_000));
+  expect(Source.instances).toHaveLength(1);
+});
+
+it('reactivates recovery after a new start follows an earlier complete on the same stream', () => {
+  const { result } = renderHook(() => useSSE({ reactory, turnActive: false, livenessTimeoutMs: 1_000 }));
+  act(() => result.current.connect(opts('a')));
+  act(() => latest().emit('complete', 'a', { content: 'previous answer' }));
+  act(() => latest().emit('start', 'a'));
+  act(() => latest().onerror?.());
+  act(() => jest.advanceTimersByTime(2_000));
+  expect(Source.instances).toHaveLength(2);
+});
+
+it('keeps a quiet long shell turn connected while heartbeats continue', () => {
+  const onReconnecting = jest.fn();
+  const { result } = renderHook(() => useSSE({ reactory, turnActive: false, livenessTimeoutMs: 1_000, onReconnecting }));
+  act(() => result.current.connect(opts('a')));
+  act(() => latest().emit('tool_call', 'a', { name: 'shell', id: 'shell-1' }));
+  for (let i = 0; i < 120; i++) {
+    act(() => { jest.advanceTimersByTime(500); latest().emit('heartbeat', 'a'); });
+  }
+  expect(onReconnecting).not.toHaveBeenCalled();
+  expect(Source.instances).toHaveLength(1);
+  act(() => jest.advanceTimersByTime(3_000));
+  expect(Source.instances.length).toBeGreaterThan(1);
+});
+
+it('resumes from the last accepted SSE id and does not advance it for foreign events', () => {
+  const { result } = renderHook(() => useSSE({ reactory, turnActive: true }));
+  act(() => result.current.connect(opts('a')));
+  act(() => {
+    latest().emit('token', 'a', { delta: 'accepted' }, 'cursor:42');
+    latest().emit('token', 'b', { delta: 'foreign' }, 'foreign:999');
+    latest().emit('heartbeat', 'a');
+    latest().onerror?.();
+  });
+  act(() => jest.advanceTimersByTime(2_000));
+  expect(new URL(latest().url).searchParams.get('last-event-id')).toBe('cursor:42');
+  act(() => result.current.connect(opts('b')));
+  expect(new URL(latest().url).searchParams.has('last-event-id')).toBe(false);
+  act(() => latest().onerror?.());
+  act(() => jest.advanceTimersByTime(2_000));
+  expect(new URL(latest().url).searchParams.has('last-event-id')).toBe(false);
+});
+
+it('recovers a connection stuck before the open callback while a turn is active', () => {
+  const { result } = renderHook(() => useSSE({ reactory, turnActive: true, livenessTimeoutMs: 1_000 }));
+  act(() => result.current.connect(opts('a')));
+  act(() => jest.advanceTimersByTime(3_000));
+  expect(Source.instances.length).toBeGreaterThan(1);
+});
+
+it('stops monitoring on authoritative settlement but permits the next turn to reactivate it', () => {
+  const { result } = renderHook(() => useSSE({ reactory, turnActive: false, livenessTimeoutMs: 1_000 }));
+  act(() => result.current.connect(opts('a')));
+  act(() => latest().emit('start', 'a'));
+  act(() => result.current.markTurnSettled());
+  act(() => jest.advanceTimersByTime(10_000));
+  expect(Source.instances).toHaveLength(1);
+  act(() => latest().emit('start', 'a'));
+  act(() => jest.advanceTimersByTime(3_000));
+  expect(Source.instances.length).toBeGreaterThan(1);
 });

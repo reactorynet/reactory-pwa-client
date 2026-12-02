@@ -25,8 +25,8 @@ import React from 'react';
  *     `onerror` never fires.
  *
  * A server-side heartbeat (`heartbeat` / `keepalive` SSE frames) sharpens this:
- * `notifyHeartbeat` proves the transport is alive, so the stall timer measures
- * true silence (no content *and* no keepalive) instead of long tool steps.
+ * `notifyHeartbeat` proves only that the transport is alive. It must not
+ * postpone transcript verification: a live socket can still miss a completion.
  */
 
 export type StreamRecoveryReason =
@@ -94,6 +94,8 @@ export interface UseStreamRecoveryOptions {
   enabled?: boolean;
   /** True while the agent is working. Drives the verification loop. */
   busy: boolean;
+  /** Prevent an outgoing reconcile from settling the newly selected conversation. */
+  sessionId?: string | null;
 }
 
 export interface UseStreamRecoveryResult {
@@ -154,6 +156,17 @@ const useStreamRecovery = (options: UseStreamRecoveryOptions): UseStreamRecovery
   /** True once the transport has given up, until a stream is live again. */
   const gaveUpRef = React.useRef(false);
   const mountedRef = React.useRef(true);
+  const sessionRef = React.useRef(options.sessionId);
+  const generationRef = React.useRef(0);
+  if (sessionRef.current !== options.sessionId) {
+    sessionRef.current = options.sessionId;
+    generationRef.current += 1;
+    inFlightRef.current = null;
+    stallPollsRef.current = 0;
+    gaveUpRef.current = false;
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    timerRef.current = null;
+  }
 
   const clearTimer = React.useCallback(() => {
     if (timerRef.current !== null) {
@@ -176,6 +189,7 @@ const useStreamRecovery = (options: UseStreamRecoveryOptions): UseStreamRecovery
       if (!current.enabled || typeof current.resync !== 'function') return undefined;
       if (inFlightRef.current) return inFlightRef.current;
 
+      const generation = generationRef.current;
       const run = (async () => {
         try {
           return await current.resync(reason);
@@ -184,7 +198,7 @@ const useStreamRecovery = (options: UseStreamRecoveryOptions): UseStreamRecovery
           // recover, and the next stall tick will try again.
           return undefined;
         } finally {
-          inFlightRef.current = null;
+          if (generation === generationRef.current) inFlightRef.current = null;
         }
       })();
 
@@ -202,8 +216,9 @@ const useStreamRecovery = (options: UseStreamRecoveryOptions): UseStreamRecovery
    *     ends with a final assistant answer — ends the turn.
    */
   const resyncAndSettle = React.useCallback((reason: StreamRecoveryReason) => {
+    const generation = generationRef.current;
     void resyncRef.current(reason).then((result) => {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || generation !== generationRef.current) return;
       const current = optionsRef.current;
       if (result && result.settled === true) {
         // Transcript-level evidence the turn is over. Only clear what is still
@@ -255,9 +270,9 @@ const useStreamRecovery = (options: UseStreamRecoveryOptions): UseStreamRecovery
   }, []);
 
   const notifyHeartbeat = React.useCallback(() => {
-    // The transport proved it is alive. Re-arm rather than reset the poll
-    // counter: the only thing a heartbeat rules out is a dead socket.
-    if (gaveUpRef.current) return;
+    // A heartbeat proves socket health, not transcript freshness. Do not move
+    // the verification deadline or a missed completion can stay hidden forever.
+    if (gaveUpRef.current || timerRef.current !== null) return;
     armTimerRef.current();
   }, []);
 
@@ -307,7 +322,7 @@ const useStreamRecovery = (options: UseStreamRecoveryOptions): UseStreamRecovery
   React.useEffect(() => {
     if (options.enabled && options.busy) armTimerRef.current();
     else clearTimer();
-  }, [options.enabled, options.busy, clearTimer]);
+  }, [options.enabled, options.busy, options.sessionId, clearTimer]);
 
   React.useEffect(() => {
     mountedRef.current = true;

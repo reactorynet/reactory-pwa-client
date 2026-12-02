@@ -299,12 +299,10 @@ export interface UseSSEOptions {
   /**
    * Whether a turn is currently in flight.
    *
-   * The dead-stream backstop only applies while a turn is running. An open but
-   * idle chat has nothing to prove: the next message re-establishes the stream
-   * anyway, so treating an idle stream's silence as failure closed and reopened
-   * a perfectly healthy connection every five minutes — re-arming the timer,
-   * flashing 'Reconnecting...'/'Reconnected' and forcing a conversation fetch
-   * each cycle. That is the same untruthful status this ticket exists to remove.
+   * Starts liveness monitoring before the first data frame. Once activity is
+   * observed, only completion, authoritative reconciliation or disconnect may
+   * end monitoring; a transient false UI flag cannot stop an active shell turn.
+   * A truly idle chat that never observed a turn does not need monitoring.
    */
   turnActive?: boolean;
   /** When supplied, fences callbacks as soon as the host changes conversation. */
@@ -323,6 +321,8 @@ export interface UseSSEResult {
     onConnectionOpened?: () => void;
   }) => void;
   disconnect: () => void;
+  /** A server reconciliation proved completion without a live complete frame. */
+  markTurnSettled: () => void;
   isStreaming: boolean;
   connected: boolean;
   eventSource: EventSource | null;
@@ -606,13 +606,17 @@ const useSSE = ({
   const [isReconnecting, setIsReconnecting] = React.useState(false);
   const [reconnectAttempt, setReconnectAttempt] = React.useState(0);
   const eventSourceRef = React.useRef<EventSource | null>(null);
+  // A request can return before its streamed turn ends; UI busy is not a terminal signal.
+  const observedTurnActiveRef = React.useRef(false);
+  const lastEventIdRef = React.useRef('');
   /** `<tab>:<mount>` — see tabInstanceId. */
   const clientInstanceRef = React.useRef<string>(`${tabInstanceId()}:${++hookInstanceCounter}`);
 
   /** Build the connection URL, tagging it so the server can log who connected. */
-  const streamUrl = React.useCallback((endpoint: string): string => {
+  const streamUrl = React.useCallback((endpoint: string, lastEventId?: string): string => {
     const url = new URL(endpoint);
     url.searchParams.set('client-instance', clientInstanceRef.current);
+    if (lastEventId) url.searchParams.set('last-event-id', lastEventId);
     return url.toString();
   }, []);
   const sessionRef = React.useRef<string | null>(null);
@@ -810,7 +814,7 @@ const useSSE = ({
       if (owner ? owner !== sessionRef.current
         : !['heartbeat', 'keepalive', 'resync'].includes(data.type)) return;
       if (!ownsConversation()) return;
-      noteFrameRef.current();
+      if (event.lastEventId) lastEventIdRef.current = event.lastEventId;
 
       if (data.type !== 'token') {
         reactory.debug('useSSE: event', data);
@@ -828,8 +832,11 @@ const useSSE = ({
         || data.type === 'reasoning'
         || data.type === 'awaiting_client_tool'
       ) {
+        observedTurnActiveRef.current = true;
+        hasCompletedRef.current = false;
         if (onStreamActivityRef.current) onStreamActivityRef.current();
       }
+      noteFrameRef.current();
 
       switch (data.type) {
         case 'token': {
@@ -844,6 +851,7 @@ const useSSE = ({
         }
         case 'complete': {
           hasCompletedRef.current = true;
+          observedTurnActiveRef.current = false;
           clearLivenessTimer();
           sessionLogger?.info('SSE complete event received', { finishReason: (data as CompletionStreamingEvent).data?.finishReason, contentLength: (data as CompletionStreamingEvent).data?.content?.length || 0 }, 'useSSE');
 
@@ -1070,17 +1078,18 @@ const useSSE = ({
   const noteFrame = () => {
     if (hasCompletedRef.current) return;
     clearLivenessTimer();
-    // Only an in-flight turn needs its stream proven alive. An idle open chat
-    // re-establishes its transport before the next message, so silence here is
-    // normal rather than suspicious.
-    if (!turnActiveRef.current) return;
+    // Truly idle chats stay quiet; a turn observed on the wire remains active
+    // until completion even when the caller temporarily clears its busy flag.
+    if (!turnActiveRef.current && !observedTurnActiveRef.current) return;
     const timeoutMs = resolveLivenessTimeoutMs(
       livenessTimeoutMsRef.current,
       heartbeatIntervalRef.current,
     );
     livenessTimerRef.current = window.setTimeout(() => {
       livenessTimerRef.current = null;
-      if (hasCompletedRef.current || !turnActiveRef.current || !ownsConversation()) return;
+      if (hasCompletedRef.current
+        || (!turnActiveRef.current && !observedTurnActiveRef.current)
+        || !ownsConversation()) return;
       sessionLogger?.warn?.('SSE stream silent; recycling connection', {
         silenceMs: timeoutMs,
         heartbeatIntervalMs: heartbeatIntervalRef.current,
@@ -1239,6 +1248,7 @@ const useSSE = ({
         if (owner && owner !== sessionRef.current) return;
       } catch { /* Bare resync signals are supported by the transport contract. */ }
       noteFrame();
+      if (event.lastEventId) lastEventIdRef.current = event.lastEventId;
       const signal = parseResyncSignal(event);
       sessionLogger?.warn('SSE resync signalled; conversation state must be re-fetched', {
         reason: signal.reason,
@@ -1266,7 +1276,7 @@ const useSSE = ({
     }
 
     try {
-      const es = new EventSource(streamUrl(opts.endpoint));
+      const es = new EventSource(streamUrl(opts.endpoint, lastEventIdRef.current));
 
       es.onopen = () => {
         if (eventSourceRef.current !== es || !ownsConversation()) return;
@@ -1297,6 +1307,8 @@ const useSSE = ({
       };
 
       eventSourceRef.current = es;
+      // A socket stuck in CONNECTING may never fire either open or error.
+      noteFrameRef.current();
     } catch (err) {
       reactory.error('useSSE: reconnect failed', err);
       attemptReconnectRef.current();
@@ -1307,26 +1319,14 @@ const useSSE = ({
   reconnectNowRef.current = reconnectNow;
   attemptReconnectRef.current = attemptReconnect;
 
-  /**
-   * Arm the dead-stream backstop when a turn starts, and drop it when the turn
-   * ends.
-   *
-   * Arming is driven by the *turn*, not by the connection. `loadChat`
-   * re-establishes an SSE transport for every session it loads, so there are
-   * open streams with no turn in flight; an idle conversation has nothing to
-   * prove, and recycling it for staying quiet would flash the reconnect pill and
-   * force a conversation fetch every five minutes, forever. The next message
-   * re-establishes the transport anyway.
-   */
   React.useEffect(() => {
-    if (!turnActive) {
-      if (livenessTimerRef.current !== null) {
-        clearTimeout(livenessTimerRef.current);
-        livenessTimerRef.current = null;
-      }
-      return;
+    if (turnActive) {
+      hasCompletedRef.current = false;
+      observedTurnActiveRef.current = true;
     }
-    noteFrameRef.current();
+    // A transient false busy flag must not disarm a turn already observed on the wire.
+    if (turnActive || observedTurnActiveRef.current) noteFrameRef.current();
+    else clearLivenessTimer();
   }, [turnActive]);
 
   const connect = React.useCallback(({
@@ -1345,6 +1345,8 @@ const useSSE = ({
     onConnectionOpened?: () => void;
   }) => {
     generationRef.current += 1;
+    lastEventIdRef.current = '';
+    observedTurnActiveRef.current = turnActiveRef.current;
     tokenQueueRef.current = [];
     pendingCompleteRef.current = null;
     if (dripTimerRef.current !== null) {
@@ -1418,6 +1420,8 @@ const useSSE = ({
       };
 
       eventSourceRef.current = es;
+      // A socket stuck in CONNECTING may never fire either open or error.
+      noteFrameRef.current();
     } catch (err) {
       reactory.error('useSSE: connect failed', err);
       setIsStreaming(false);
@@ -1427,6 +1431,8 @@ const useSSE = ({
 
   const disconnect = React.useCallback(() => {
     generationRef.current += 1;
+    lastEventIdRef.current = '';
+    observedTurnActiveRef.current = false;
     sessionLogger?.info('SSE disconnect requested', { sessionId: sessionRef.current }, 'useSSE');
     // Signal intentional disconnect — suppresses auto-reconnection
     hasCompletedRef.current = true;
@@ -1506,9 +1512,23 @@ const useSSE = ({
 
   React.useEffect(() => () => disconnect(), [disconnect]);
 
+  const markTurnSettled = React.useCallback(() => {
+    hasCompletedRef.current = true;
+    observedTurnActiveRef.current = false;
+    clearLivenessTimer();
+    if (reconnectTimerRef.current !== null) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    setIsReconnecting(false);
+    setReconnectAttempt(0);
+    setIsStreaming(false);
+  }, []);
+
   return {
     connect,
     disconnect,
+    markTurnSettled,
     rearm,
     isStreaming,
     currentStreamingMessage,

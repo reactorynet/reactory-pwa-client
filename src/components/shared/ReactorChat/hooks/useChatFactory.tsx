@@ -1159,6 +1159,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
   const sendMessage = async (message: string, chatSessionId: string, images?: string[]) => {
     const generation = navigationGenerationRef.current;
     const isCurrent = () => mountedRef.current && generation === navigationGenerationRef.current;
+    let streamingHandedOff = false;
     setAgentBusy(true);
     // Sending is itself a retry: the terminal transport state is over and the
     // send path re-establishes the stream, so an error from this attempt must be
@@ -1290,6 +1291,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         }
 
         if (resp.__typename === 'ReactorInitiateSSE') {
+          streamingHandedOff = true;
           // Server told us to (re)establish SSE — disconnect any stale session first
           sessionLogger?.info('SSE connect requested by server', { endpoint: resp.endpoint, sessionId: resp.sessionId }, 'useSSE');
           sse.disconnect();
@@ -1444,7 +1446,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         onError(error as Error);
       }
     } finally {
-      if (isCurrent()) setAgentBusy(false);
+      if (isCurrent() && !streamingHandedOff) setAgentBusy(false);
     }
   }
 
@@ -2320,15 +2322,17 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     const resyncConversation = React.useCallback(async (
       reason: StreamRecoveryReason,
     ): Promise<StreamRecoveryResyncResult> => {
+      const isCurrent = captureSession();
+      const owner = activeSessionIdRef.current;
       const outcome = await resyncConversationFromServer(reason, {
-        // `chatState.id` is the committed conversation; `activeSessionIdRef` is
-        // only written from an effect and therefore lags a switch.
-        getActiveSessionId: () => chatStateRef.current?.id ?? activeSessionIdRef.current,
+        // Navigation ownership changes before the incoming fetch commits, so
+        // an outgoing reconcile must not adopt the next conversation's state.
+        getActiveSessionId: () => isCurrent() ? owner : null,
         fetchConversation: (sessionId) => graph.getConversation(sessionId),
         getChatState: () => chatStateRef.current,
-        updateChatState: (updater) => setChatState(updater),
+        updateChatState: (updater) => setChatState((prev) => isCurrent() ? updater(prev) : prev),
         isAgentBusy: () => agentBusyRef.current,
-        setAgentBusy: (busy) => setAgentBusy(busy),
+        setAgentBusy: (busy) => { if (isCurrent()) setAgentBusy(busy); },
         onWarning: (message, meta) => reactory.log(`[useChatFactory] ${message}`, meta ?? {}, 'warning'),
         onInfo: (message, meta) => sessionLogger?.info(message, meta, 'useChatFactory'),
       });
@@ -2337,6 +2341,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       // completion was lost). Asking what is outstanding is the only durable
       // answer: the local queue is gone, the server's list is not. Coalesced
       // and server-authoritative, so this is safe to call on every reconcile.
+      if (!isCurrent()) return {};
       if (outcome.processing) {
         const activeId = chatStateRef.current?.id ?? activeSessionIdRef.current;
         if (activeId && replayPendingClientToolCallsRef.current) {
@@ -2478,10 +2483,12 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
      * cleared only when the server reports the turn is over.
      */
     const recovery = useStreamRecovery({
+      sessionId: activeSessionIdRef.current,
       busy: agentBusy,
       enabled: protocol === 'sse',
       resync: resyncConversation,
       onTurnSettled: () => {
+        sse.markTurnSettled?.();
         setAgentBusy(false);
         setIsStreaming(false);
         setWaitingForResponse(false);
@@ -2517,9 +2524,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     // Scope the shell console to this conversation. Without it the console kept
     // showing every agent's terminals for the lifetime of the page.
     chatShellBus.setActiveConversation(chatState?.id || null);
-    // Reset session-specific states when switching to a different chat session
-    // to prevent "stuck" indicators (e.g. thinking widget showing in new sessions)
-    setAgentBusy(false);
+    // Preserve server-observed work when loading a conversation mid-turn.
+    setAgentBusy(!!chatState?.processing);
     setIsStreaming(false);
     setWaitingForResponse(false);
     setToolIterationLimitInfo(null);
@@ -4137,6 +4143,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
   const continueToolExecution = async (newMaxIterations?: number) => {
     const isCurrent = captureSession();
+    let streamingHandedOff = false;
     setAgentBusy(true);
     setToolIterationLimitInfo(null);
     try {
@@ -4168,6 +4175,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       }
 
       if ((resp as any).__typename === 'ReactorInitiateSSE') {
+        streamingHandedOff = true;
         const sseResp = resp as any;
         sse.disconnect();
         sse.connect({
@@ -4203,7 +4211,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       setWaitingForResponse(false);
       onError(error as Error);
     } finally {
-      if (isCurrent()) setAgentBusy(false);
+      if (isCurrent() && !streamingHandedOff) setAgentBusy(false);
     }
   };
 

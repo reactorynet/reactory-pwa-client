@@ -244,8 +244,8 @@ describe('useStreamRecovery', () => {
     });
     await advance(100_000);
 
-    // Still inside the stall window measured from the heartbeat.
-    expect(resync).not.toHaveBeenCalled();
+    // Heartbeats cannot move the transcript-verification deadline.
+    expect(resync).toHaveBeenCalledTimes(1);
 
     await advance(30_000);
     await flush();
@@ -326,4 +326,49 @@ describe('useStreamRecovery', () => {
 
     expect(resync).not.toHaveBeenCalled();
   });
+});
+
+it('verifies long quiet turns at bounded intervals despite uninterrupted heartbeats', async () => {
+  jest.useFakeTimers();
+  const resync = jest.fn().mockResolvedValue({ processing: true, settled: false });
+  const { result, onTurnSettled, unmount } = setup({ stallTimeoutMs: 1_000, resync });
+  for (let i = 0; i < 80; i++) {
+    await advance(250);
+    act(() => result.current.notifyHeartbeat());
+  }
+  expect(resync).toHaveBeenCalledTimes(4);
+  expect(onTurnSettled).not.toHaveBeenCalled();
+  unmount();
+  jest.useRealTimers();
+});
+
+it('recovers a missed completion while heartbeats continue and settles only on server evidence', async () => {
+  jest.useFakeTimers();
+  const resync = jest.fn().mockResolvedValue({ settled: true });
+  const { result, onTurnSettled, unmount } = setup({ stallTimeoutMs: 1_000, resync });
+  for (let i = 0; i < 4; i++) {
+    await advance(250);
+    act(() => result.current.notifyHeartbeat());
+  }
+  expect(resync).toHaveBeenCalledTimes(1);
+  expect(onTurnSettled).toHaveBeenCalledTimes(1);
+  unmount();
+  jest.useRealTimers();
+});
+
+it('does not settle another chat from an outgoing reconcile or coalesce its requests', async () => {
+  jest.useFakeTimers();
+  let resolveOld!: (value: { settled: boolean }) => void;
+  const oldRequest = new Promise<{ settled: boolean }>((resolve) => { resolveOld = resolve; });
+  const resync = jest.fn().mockReturnValueOnce(oldRequest).mockResolvedValue({ settled: false });
+  const { result, rerender, onTurnSettled, unmount } = setup({ sessionId: 'a', resync });
+  act(() => result.current.handleReconnected());
+  rerender({ enabled: true, busy: true, sessionId: 'b', resync, onTurnSettled });
+  act(() => result.current.handleReconnected());
+  await flush();
+  expect(resync).toHaveBeenCalledTimes(2);
+  await act(async () => { resolveOld({ settled: true }); });
+  expect(onTurnSettled).not.toHaveBeenCalled();
+  unmount();
+  jest.useRealTimers();
 });
