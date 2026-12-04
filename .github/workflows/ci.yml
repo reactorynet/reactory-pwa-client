@@ -1,3 +1,7 @@
+# Runner: jobs read the runner label from a repository variable, so a mirror or
+# fork can run this workflow on its own runners. With it unset, every job runs
+# on the same GitHub-hosted runner as before.
+#   CI_RUNNER         jobs that need no Docker (default: ubuntu-latest)
 name: CI
 
 on:
@@ -13,7 +17,7 @@ env:
 
 jobs:
   typecheck:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       # src/components/plugins/reactory-core is a submodule that `src/` imports
       # directly (e.g. shared/UserProfile's Demographics section imports the
@@ -65,7 +69,7 @@ jobs:
         run: yarn typecheck
 
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       # GITHUB_TOKEN only reads this repo, so a clone whose submodules resolve to
       # private repos can't check them out with it. When the app secrets are set,
@@ -113,7 +117,7 @@ jobs:
         run: yarn lint
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       # GITHUB_TOKEN only reads this repo, so a clone whose submodules resolve to
       # private repos can't check them out with it. When the app secrets are set,
