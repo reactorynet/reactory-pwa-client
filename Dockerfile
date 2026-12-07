@@ -18,4 +18,9 @@ RUN nginx -t
 COPY build/${REACTORY_CONFIG_ID}/${REACTORY_ENV_ID}/ /usr/share/nginx/html/
 
 EXPOSE 8080
+
+# Container policies want a health check. Kubernetes runs its own probes and ignores this.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1
+
 CMD ["nginx", "-g", "daemon off;"]
