@@ -84,6 +84,7 @@ export interface ToolCallStreamingEvent extends StreamingEventBase {
 export interface CompletionStreamingEvent extends StreamingEventBase {
   type: StreamingEventType.COMPLETE;
   data: {
+    responseLanguage?: string;
     content: string;
     finishReason: 'stop' | 'error';
     thinking?: string;

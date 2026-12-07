@@ -843,6 +843,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
               id: reactory.utils.uuid(),
               role: 'assistant',
               content: incomingContent,
+              responseLanguage: (message.data as any).responseLanguage,
               thinking: thinkingAlreadyPresent ? undefined : finalThinking,
               images: message.data.images || undefined,
               timestamp: new Date(),
@@ -864,6 +865,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
             history[lastIndex] = {
               ...history[lastIndex],
               ...(shouldUpdateContent ? { content: incomingContent } : {}),
+              responseLanguage: (message.data as any).responseLanguage || history[lastIndex].responseLanguage,
               thinking: finalThinking,
               images: message.data.images || history[lastIndex].images || undefined,
               timestamp: new Date(),
@@ -5664,6 +5666,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
             role: 'assistant' as const,
             content: (aiResponse as any)?.content || '',
             thinking: (aiResponse as any)?.thinking,
+            responseLanguage: (aiResponse as any)?.responseLanguage,
             timestamp: new Date(),
             sessionId: chatState.id,
             tool_calls: responseToolCalls,
@@ -6026,6 +6029,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
               id
               role
               content
+              responseLanguage
               thinking
               timestamp
               images
@@ -6111,6 +6115,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
               id
               role
               content
+              responseLanguage
               thinking
               timestamp
               images

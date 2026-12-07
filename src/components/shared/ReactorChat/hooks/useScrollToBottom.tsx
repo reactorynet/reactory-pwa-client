@@ -1881,8 +1881,11 @@ const ChatList = (props: {
                               <TextToSpeechButton
                                 text={message.content}
                                 reactory={reactory}
-                                personaId={selectedPersona?.id}
-                                voice={message.voice || selectedPersona?.appearance?.voice?.[0] || (selectedPersona as any)?.voice}
+                                personaId={(message as any).personaId || selectedPersona?.id}
+                                language={message.responseLanguage}
+                                providerId={message.speechProviderId}
+                                engine={message.speechEngine}
+                                voice={message.voice}
                                 chatSessionId={chatState?.id}
                                 size="small"
                               />
@@ -2203,6 +2206,11 @@ const ChatList = (props: {
                               text={message.content}
                               reactory={reactory}
                               chatSessionId={chatState?.id}
+                              personaId={(message as any).personaId || selectedPersona?.id}
+                              language={message.responseLanguage}
+                              voice={message.voice}
+                              providerId={message.speechProviderId}
+                              engine={message.speechEngine}
                               size="small"
                             />
                           )}

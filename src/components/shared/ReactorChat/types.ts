@@ -320,6 +320,9 @@ export type UXChatMessage = ChatMessage & {
   errorCount?: number;
   /** Optional voice key for text-to-speech synthesis */
   voice?: string;
+  responseLanguage?: string;
+  speechProviderId?: string;
+  speechEngine?: string;
   /**
    * True when the server reported this message as displaced from the active
    * transcript by truncation or compaction. Archived items are only loaded on

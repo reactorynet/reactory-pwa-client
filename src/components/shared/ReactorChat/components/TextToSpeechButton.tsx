@@ -26,6 +26,9 @@ export interface TextToSpeechButtonProps {
   reactory?: Reactory.Client.ReactorySDK;
   /** Target voice ID (e.g. 'af_heart', 'am_adam') */
   voice?: string;
+  language?: string;
+  providerId?: string;
+  engine?: string;
   /** Playback speed (0.5 to 2.0, default 1.0) */
   speed?: number;
   /** Button visual variant */
@@ -52,6 +55,9 @@ export const TextToSpeechButton: React.FC<TextToSpeechButtonProps> = ({
   text,
   reactory,
   voice,
+  language,
+  providerId,
+  engine,
   speed: initialSpeed = 1.0,
   variant = 'icon',
   size = 'small',
@@ -68,7 +74,7 @@ export const TextToSpeechButton: React.FC<TextToSpeechButtonProps> = ({
     reactory: reactory as any,
     personaId,
     chatSessionId,
-    voice,
+    voice, language, providerId, engine,
   });
 
   const speech = externalSpeechService || internalSpeechService;

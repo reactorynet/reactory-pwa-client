@@ -6,6 +6,7 @@ mutation ReactorContinueToolExecution($chatSessionId: String!, $personaId: Strin
       id
       role
       content
+      responseLanguage
       thinking
       rating
       timestamp

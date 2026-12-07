@@ -127,6 +127,8 @@ describe('useSpeechServices', () => {
     expect(synthResult.audioBase64).toBe('UklGRi4AAABXQVZF');
     expect(mockSynthesizeSpeech).toHaveBeenCalledWith({
       text: 'Hello world',
+      language: 'en',
+      personaId: 'p1',
       voice: 'af_heart',
       speed: 1.0,
     });
@@ -179,6 +181,7 @@ describe('useSpeechServices', () => {
     expect(result.current.state.error).toBeNull();
     expect(mockStartVoiceSession).toHaveBeenCalledWith({
       personaId: 'p1',
+      language: 'en',
       ttsEnabled: true,
       sttEnabled: true,
       voice: undefined,
@@ -301,9 +304,10 @@ describe('useSpeechServices', () => {
       chatSessionId: 'sess-1',
       personaId: 'p1',
       synthesizeResponse: true,
-      voice: 'af_heart',
+      language: 'en',
+      voice: undefined,
     });
-    expect(onTranscription).toHaveBeenCalledWith('Hello! How can I help?', 'AAAA');
+    expect(onTranscription).toHaveBeenCalledWith('Hello! How can I help?', 'AAAA', expect.objectContaining({ __typename: 'ReactorVoiceChatMessage' }));
   });
 
   it('should stop playback', async () => {

@@ -6,6 +6,7 @@ mutation ReactorSendMessage($message: ReactorSendMessageInput!) {
       id
       role
       content
+      responseLanguage
       thinking
       rating
       timestamp

@@ -6,6 +6,7 @@ mutation ReactorExecuteMacro($macroInput: ReactorMacroExecuteInput!) {
       id
       role
       content
+      responseLanguage
       thinking
       timestamp
       images

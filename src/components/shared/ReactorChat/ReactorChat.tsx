@@ -735,7 +735,6 @@ export default (props) => {
     reactory,
     personaId: selectedPersona?.id,
     chatSessionId: chatState?.id,
-    voice: selectedPersona?.appearance?.voice?.[0],
   });
 
   const {
@@ -1657,8 +1656,7 @@ export default (props) => {
     if (lastSpokenMessageIdRef.current === lastMsg.id) return;
 
     lastSpokenMessageIdRef.current = lastMsg.id;
-    const voiceKey = lastMsg.voice || selectedPersona?.appearance?.voice?.[0] || (selectedPersona as any)?.voice;
-    speech.speakText(lastMsg.content, voiceKey);
+    speech.speakText(lastMsg.content, lastMsg.voice, 1.0, lastMsg.responseLanguage);
   }, [messages, autoSpeakEnabled, isStreaming, chatLoading, selectedPersona, speech]);
 
   const clearAutoSendTimer = useCallback(() => {
@@ -1694,7 +1692,7 @@ export default (props) => {
       } as UXChatMessage],
     }));
 
-    await speech.sendVoiceMessage(audioBlob, (aiResponseText) => {
+    await speech.sendVoiceMessage(audioBlob, (aiResponseText, _audioResponse, voiceResponse) => {
       // Add the AI's text response to the chat history
       // (TTS playback is handled automatically by useSpeechServices)
       if (aiResponseText) {
@@ -1704,6 +1702,10 @@ export default (props) => {
             id: reactory.utils.uuid(),
             role: 'assistant',
             content: aiResponseText,
+            responseLanguage: voiceResponse?.__typename === 'ReactorVoiceChatMessage' ? voiceResponse.language : undefined,
+            voice: voiceResponse?.__typename === 'ReactorVoiceChatMessage' ? voiceResponse.voice : undefined,
+            speechProviderId: voiceResponse?.__typename === 'ReactorVoiceChatMessage' ? voiceResponse.providerId : undefined,
+            speechEngine: voiceResponse?.__typename === 'ReactorVoiceChatMessage' ? voiceResponse.engine : undefined,
             timestamp: new Date(),
             sessionId: chatState?.id,
           } as UXChatMessage],
