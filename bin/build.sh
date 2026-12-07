@@ -10,6 +10,12 @@
 #$SECONDS - The number of seconds since the script was started.
 #$RANDOM - Returns a different random number each time is it referred to.
 #$LINENO - Returns the current line number in the Bash script.
+# Builds the static bundle for one client app into build/<config>/<env>/ from
+# config/env/<config>/.env.<env>. Every REACT_APP_* value in that file is
+# compiled into public JavaScript, so it must never hold a secret.
+# Run it with `yarn exec bin/build.sh <config> <env>`, or directly: the
+# project's own binaries (env-cmd, babel-node) are put on PATH either way.
+set -o pipefail
 REACTORY_CONFIG_ID=${1:-reactory}
 REACTORY_ENV_ID=${2:-local}
 
@@ -19,7 +25,24 @@ BUILD_VERSION=$(node -p "require('./package.json').version")
 export REACTORY_CONFIG_ID
 export REACTORY_ENV_ID
 
-echo "Building Reactory Web Client key: [$REACTORY_CONFIG_ID] target: $REACTORY_ENV_ID"
-sh ./bin/generate.sh "$REACTORY_CONFIG_ID" "$REACTORY_ENV_ID"
+if [ -d "./node_modules/.bin" ]; then
+  export PATH="$(pwd)/node_modules/.bin:$PATH"
+fi
 
-NODE_PATH=./src env-cmd -f ./config/env/$REACTORY_CONFIG_ID/.env.$REACTORY_ENV_ID npx babel-node scripts/build.ts --presets @babel/env --extensions ".js,.ts" --max_old_space_size=2000000
+ENV_FILE="./config/env/$REACTORY_CONFIG_ID/.env.$REACTORY_ENV_ID"
+if [ ! -f "$ENV_FILE" ]; then
+  echo "❌ Error: $ENV_FILE not found. Write the app's build values there first." >&2
+  exit 1
+fi
+
+echo "Building Reactory Web Client key: [$REACTORY_CONFIG_ID] target: $REACTORY_ENV_ID"
+bash ./bin/generate.sh "$REACTORY_CONFIG_ID" "$REACTORY_ENV_ID" || { echo "❌ Error: generate.sh failed" >&2; exit 1; }
+
+NODE_PATH=./src env-cmd -f "$ENV_FILE" npx babel-node scripts/build.ts --presets @babel/env --extensions ".js,.ts" --max_old_space_size=2000000 || { echo "❌ Error: the client build failed" >&2; exit 1; }
+
+BUILD_DIR="./build/$REACTORY_CONFIG_ID/$REACTORY_ENV_ID"
+if [ ! -f "$BUILD_DIR/index.html" ]; then
+  echo "❌ Error: the build produced no $BUILD_DIR/index.html" >&2
+  exit 1
+fi
+echo "✅ Built $BUILD_DIR"
