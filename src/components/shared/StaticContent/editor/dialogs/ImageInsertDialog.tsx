@@ -23,27 +23,24 @@ import { ImageAttributes } from '../blots/imageBlot';
 const IMAGE_DATA_URL = /^data:image\/[a-z0-9.+-]+[;,]/i;
 
 /**
- * Returns the image source when it is safe to render and store: a web URL
+ * True when the image source is safe to render and store: a web URL
  * (absolute or relative), a blob URL, or an image data URL. Anything else,
- * such as a `javascript:` URL, returns null.
+ * such as a `javascript:` URL, is refused.
  */
-export const toSafeImageSrc = (value: string): string | null => {
+export const isSafeImageSrc = (value: string): boolean => {
   const candidate = (value || '').trim();
-  if (!candidate) return null;
-  if (IMAGE_DATA_URL.test(candidate)) return candidate;
+  if (!candidate) return false;
+  if (IMAGE_DATA_URL.test(candidate)) return true;
 
   let url: URL;
   try {
     const base = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
     url = new URL(candidate, base);
   } catch {
-    return null;
+    return false;
   }
 
-  if (url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'blob:') {
-    return candidate;
-  }
-  return null;
+  return url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'blob:';
 };
 
 export interface ImageInsertDialogProps {
@@ -114,22 +111,19 @@ export const ImageInsertDialog: React.FC<ImageInsertDialogProps> = ({
     return parts.join(' ');
   };
 
-  const previewSrc = toSafeImageSrc(src);
-
   const handleConfirm = () => {
     if (!src.trim()) {
       setError('Please provide an image URL or upload a file.');
       return;
     }
 
-    const safeSrc = toSafeImageSrc(src);
-    if (!safeSrc) {
+    if (!isSafeImageSrc(src)) {
       setError('Use an http(s) image URL, a relative path or an uploaded image file.');
       return;
     }
 
     onInsert({
-      src: safeSrc,
+      src: src.trim(),
       alt: alt.trim() || undefined,
       title: title.trim() || undefined,
       style: computeStyle(),
@@ -205,9 +199,9 @@ export const ImageInsertDialog: React.FC<ImageInsertDialogProps> = ({
             </Typography>
           )}
 
-          {previewSrc && (
+          {isSafeImageSrc(src) && (
             <Box sx={{ textAlign: 'center', maxHeight: 160, overflow: 'hidden', border: 1, borderColor: 'divider', borderRadius: 1, p: 1 }}>
-              <img src={previewSrc} alt="Preview" style={{ maxHeight: 140, maxWidth: '100%', objectFit: 'contain' }} />
+              <img src={src} alt="Preview" style={{ maxHeight: 140, maxWidth: '100%', objectFit: 'contain' }} />
             </Box>
           )}
 
