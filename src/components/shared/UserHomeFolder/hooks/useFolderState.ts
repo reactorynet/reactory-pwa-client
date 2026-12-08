@@ -1,17 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
+import { sortByName } from '@reactory/client-core/utils/compareNames';
 import { FolderItem, HierarchicalFolderItem } from '../types';
-
-/**
- * Case-insensitive, locale-aware comparison used to order sibling entries.
- * `sensitivity: 'base'` gives natural A–Z ordering regardless of casing;
- * `numeric` keeps numbered names (e.g. `folder-2`) in natural order.
- */
-const compareNames = (a: string = '', b: string = ''): number =>
-  a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
-
-/** Returns a copy of `items` sorted by name, A–Z. */
-const sortByName = <T extends { name?: string }>(items: T[]): T[] =>
-  [...items].sort((a, b) => compareNames(a.name, b.name));
 
 interface UseFolderStateReturn {
   // State
@@ -48,7 +37,8 @@ export const useFolderState = (rootPath: string = '/'): UseFolderStateReturn => 
     const tree: HierarchicalFolderItem[] = [];
     const pathMap = new Map<string, HierarchicalFolderItem>();
 
-    // Sort the source list so map insertion and child pushes are deterministic A–Z.
+    // Both passes walk this sorted list, so every children array and the root
+    // list are built already in name order.
     const sortedFolders = sortByName(flatFolders);
 
     // First pass: create all folder items
@@ -94,14 +84,7 @@ export const useFolderState = (rootPath: string = '/'): UseFolderStateReturn => 
       }
     });
 
-    // Guarantee child order is alphabetical even if source ordering changes.
-    pathMap.forEach(folder => {
-      folder.children = sortByName(folder.children);
-    });
-
-    const sortedTree = sortByName(tree);
-    console.log('Final folder tree:', sortedTree);
-    return sortedTree;
+    return tree;
   }, [expandedFolders]);
 
   // Memoized hierarchical folders

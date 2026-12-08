@@ -13,6 +13,7 @@ import UserHomeFolderHeader from './components/UserHomeFolderHeader';
 import { getParentPath, filterFiles } from './utils';
 import { Drawer as MuiDrawer } from '@mui/material';
 import FileEditor from '@reactory/client-core/components/shared/File';
+import { compareNames } from '@reactory/client-core/utils/compareNames';
 
 /**
  * Convert a file path as returned by `ReactoryUserFiles` into the form
@@ -170,14 +171,16 @@ const UserHomeFolder: React.FC<UserHomeFolderProps> = ({
       ...currentPathFolders.map(folder => ({
         ...folder,
         displayType: 'folder' as const,
-        sortKey: `0_${folder.name.toLowerCase()}` // Folders first, then files
       })),
       ...currentFiles.map(file => ({
         ...file,
         displayType: 'file' as const,
-        sortKey: `1_${file.name.toLowerCase()}` // Files after folders
       }))
-    ].sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+    ].sort((a, b) => {
+      // Folders first, then files; same name order as the folder tree.
+      if (a.displayType !== b.displayType) return a.displayType === 'folder' ? -1 : 1;
+      return compareNames(a.name, b.name);
+    });
   }, [folderState.currentPath, files]);
 
   // Helper function to get unique identifier for items

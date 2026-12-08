@@ -17,22 +17,22 @@ describe('useFolderState — alphabetical ordering', () => {
     // Mirrors the raw filesystem order reported in the ticket.
     act(() => {
       result.current.addFolders([
-        folder('sre-automated-scripts', '/'),
-        folder('ztp-dynamic-backfill', '/'),
-        folder('compliance-gateway', '/'),
-        folder('treasury-protobuf-files', '/'),
-        folder('devops-resource-manager', '/'),
-        folder('devops-tf-aws-cloudwatch', '/'),
+        folder('sierra-scripts', '/'),
+        folder('zulu-backfill', '/'),
+        folder('charlie-gateway', '/'),
+        folder('tango-proto-files', '/'),
+        folder('delta-resource-manager', '/'),
+        folder('delta-tf-cloudwatch', '/'),
       ], '/');
     });
 
     expect(names(result.current.hierarchicalFolders)).toEqual([
-      'compliance-gateway',
-      'devops-resource-manager',
-      'devops-tf-aws-cloudwatch',
-      'sre-automated-scripts',
-      'treasury-protobuf-files',
-      'ztp-dynamic-backfill',
+      'charlie-gateway',
+      'delta-resource-manager',
+      'delta-tf-cloudwatch',
+      'sierra-scripts',
+      'tango-proto-files',
+      'zulu-backfill',
     ]);
   });
 
@@ -43,34 +43,34 @@ describe('useFolderState — alphabetical ordering', () => {
     act(() => {
       result.current.addFolders([
         folder('Source', '/'),
-        folder('Zepz-Engineering', '/Source'),
+        folder('Team-Engineering', '/Source'),
       ], '/');
     });
 
     act(() => {
       result.current.addFolders([
-        folder('sre-automated-scripts', '/Source/Zepz-Engineering'),
-        folder('ztp-dynamic-backfill', '/Source/Zepz-Engineering'),
-        folder('compliance-gateway', '/Source/Zepz-Engineering'),
-        folder('treasury-protobuf-files', '/Source/Zepz-Engineering'),
-        folder('devops-resource-manager', '/Source/Zepz-Engineering'),
-        folder('devops-tf-aws-cloudwatch', '/Source/Zepz-Engineering'),
+        folder('sierra-scripts', '/Source/Team-Engineering'),
+        folder('zulu-backfill', '/Source/Team-Engineering'),
+        folder('charlie-gateway', '/Source/Team-Engineering'),
+        folder('tango-proto-files', '/Source/Team-Engineering'),
+        folder('delta-resource-manager', '/Source/Team-Engineering'),
+        folder('delta-tf-cloudwatch', '/Source/Team-Engineering'),
       ], '/');
     });
 
     const source = result.current.hierarchicalFolders
       .find(item => item.name === 'Source');
-    const zepz = source?.children.find(item => item.name === 'Zepz-Engineering');
+    const team = source?.children.find(item => item.name === 'Team-Engineering');
 
     expect(source).toBeDefined();
-    expect(zepz).toBeDefined();
-    expect(names(zepz!.children)).toEqual([
-      'compliance-gateway',
-      'devops-resource-manager',
-      'devops-tf-aws-cloudwatch',
-      'sre-automated-scripts',
-      'treasury-protobuf-files',
-      'ztp-dynamic-backfill',
+    expect(team).toBeDefined();
+    expect(names(team!.children)).toEqual([
+      'charlie-gateway',
+      'delta-resource-manager',
+      'delta-tf-cloudwatch',
+      'sierra-scripts',
+      'tango-proto-files',
+      'zulu-backfill',
     ]);
   });
 
@@ -100,23 +100,23 @@ describe('useFolderState — alphabetical ordering', () => {
     act(() => {
       result.current.addFolders([
         folder('Source', '/'),
-        folder('Zepz-Engineering', '/Source'),
+        folder('Team-Engineering', '/Source'),
         folder('unrelated', '/Other'),
       ], '/');
     });
 
     act(() => {
       result.current.addFolders([
-        folder('ztp-dynamic-backfill', '/Source/Zepz-Engineering'),
-        folder('compliance-gateway', '/Source/Zepz-Engineering'),
-        folder('sre-automated-scripts', '/Source/Zepz-Engineering'),
+        folder('zulu-backfill', '/Source/Team-Engineering'),
+        folder('charlie-gateway', '/Source/Team-Engineering'),
+        folder('sierra-scripts', '/Source/Team-Engineering'),
       ], '/');
     });
 
-    expect(names(result.current.getSubfolders('/Source/Zepz-Engineering'))).toEqual([
-      'compliance-gateway',
-      'sre-automated-scripts',
-      'ztp-dynamic-backfill',
+    expect(names(result.current.getSubfolders('/Source/Team-Engineering'))).toEqual([
+      'charlie-gateway',
+      'sierra-scripts',
+      'zulu-backfill',
     ]);
   });
 
@@ -125,23 +125,23 @@ describe('useFolderState — alphabetical ordering', () => {
 
     act(() => {
       result.current.addFolders([
-        folder('ztp-dynamic-backfill', '/'),
-        folder('sre-automated-scripts', '/'),
+        folder('zulu-backfill', '/'),
+        folder('sierra-scripts', '/'),
       ], '/');
     });
 
     act(() => {
       result.current.addFolders([
-        folder('compliance-gateway', '/'),
-        folder('devops-resource-manager', '/'),
+        folder('charlie-gateway', '/'),
+        folder('delta-resource-manager', '/'),
       ], '/');
     });
 
     expect(names(result.current.hierarchicalFolders)).toEqual([
-      'compliance-gateway',
-      'devops-resource-manager',
-      'sre-automated-scripts',
-      'ztp-dynamic-backfill',
+      'charlie-gateway',
+      'delta-resource-manager',
+      'sierra-scripts',
+      'zulu-backfill',
     ]);
   });
 });

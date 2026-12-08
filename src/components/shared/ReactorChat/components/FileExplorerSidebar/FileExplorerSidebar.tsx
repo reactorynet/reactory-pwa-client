@@ -3,6 +3,7 @@ import { gql } from '@apollo/client';
 import { ChatState } from '../../types';
 import useDesktopEnvironment from '../../hooks/useDesktopEnvironment';
 import File from '@reactory/client-core/components/shared/File';
+import { sortByName } from '@reactory/client-core/utils/compareNames';
 import { glassPanelSx } from '../../utils';
 
 /**
@@ -355,27 +356,28 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
       const data = response?.data?.ReactoryUserFiles;
       if (!data || 'error' in data) return;
 
-      const childFolders: TreeFolder[] = (data.folders || [])
-        .map(f => ({
-          name: f.name,
-          path: f.path,
-          loaded: false,
-          children: [],
-          files: [],
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
+      const folders: TreeFolder[] = (data.folders || []).map(f => ({
+        name: f.name,
+        path: f.path,
+        loaded: false,
+        children: [],
+        files: [],
+      }));
 
-      const childFiles: TreeFile[] = (data.files || [])
-        .map(f => ({
-          id: f.id,
-          name: f.filename || f.alias || 'Unknown',
-          mimetype: f.mimetype,
-          size: f.size,
-          path: f.path,
-          url: f.link,
-          created: f.created,
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
+      // A workspace root keeps the folder order its .code-workspace file
+      // defines, as VS Code does; every other listing is shown by name.
+      const isWorkspaceRoot = !!ws && path === '/';
+      const childFolders = isWorkspaceRoot ? folders : sortByName(folders);
+
+      const childFiles: TreeFile[] = sortByName((data.files || []).map(f => ({
+        id: f.id,
+        name: f.filename || f.alias || 'Unknown',
+        mimetype: f.mimetype,
+        size: f.size,
+        path: f.path,
+        url: f.link,
+        created: f.created,
+      })));
 
       setTree(prev => insertAtPath(prev, path, childFolders, childFiles));
     } catch (err) {
