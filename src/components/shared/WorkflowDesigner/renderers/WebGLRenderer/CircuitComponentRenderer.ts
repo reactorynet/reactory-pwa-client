@@ -14,18 +14,40 @@ import {
   calculateComponentBodyDimensions,
   type CircuitElementType
 } from './CircuitTheme';
+import { VertexColorBuffer, setRangeColor, type VertexRange } from './VertexColorBuffer';
 import type { StepGeometryData } from './types';
+
+interface BakedPin {
+  portId: string;
+  range: VertexRange;
+  center: { x: number; y: number };
+  basePositions: Float32Array;
+  isHovered: boolean;
+}
 
 interface ComponentMesh {
   id: string;
   group: THREE.Group;
-  bodyMesh: THREE.Mesh;
-  pinMeshes: THREE.Mesh[];
+  /** Opaque shapes of the component, one draw call. */
+  solidMesh: THREE.Mesh;
+  /** Translucent details (button ring, LED highlight), if the element has any. */
+  overlayMesh?: THREE.Mesh;
+  /** Surface lines and pin legs. */
+  lineMesh?: THREE.LineSegments;
+  /** Kept separate: its colour, opacity and visibility follow error/warning state. */
   glowMesh?: THREE.Mesh;
+  bodyRange: VertexRange;
+  bodyColor: number;
+  pins: BakedPin[];
   elementType: CircuitElementType;
   defaultBodyColor: number;
   isHovered: boolean;
   isGrabbed: boolean;
+}
+
+interface BuiltPin {
+  portId: string;
+  mesh: THREE.Mesh;
 }
 
 export class CircuitComponentRenderer {
@@ -62,6 +84,14 @@ export class CircuitComponentRenderer {
     resistorBody: THREE.MeshBasicMaterial;
     capacitorBody: THREE.MeshBasicMaterial;
     capacitorBand: THREE.MeshBasicMaterial;
+  };
+
+  // Each component is baked into a few vertex-coloured geometries; every
+  // component shares these three materials instead of cloning its own.
+  private readonly bakedMaterials: {
+    solid: THREE.MeshBasicMaterial;
+    overlay: THREE.MeshBasicMaterial;
+    lines: THREE.LineBasicMaterial;
   };
 
   constructor(scene: THREE.Scene) {
@@ -103,6 +133,12 @@ export class CircuitComponentRenderer {
       resistorBody: new THREE.MeshBasicMaterial({ color: CIRCUIT_COLORS.resistorBody }),
       capacitorBody: new THREE.MeshBasicMaterial({ color: CIRCUIT_COLORS.capacitorBody }),
       capacitorBand: new THREE.MeshBasicMaterial({ color: CIRCUIT_COLORS.capacitorBand }),
+    };
+
+    this.bakedMaterials = {
+      solid: new THREE.MeshBasicMaterial({ vertexColors: true }),
+      overlay: new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true }),
+      lines: new THREE.LineBasicMaterial({ vertexColors: true }),
     };
   }
 
@@ -147,7 +183,7 @@ export class CircuitComponentRenderer {
     let bodyMesh: THREE.Mesh;
     let glowMesh: THREE.Mesh | undefined;
     let defaultBodyColor = CIRCUIT_COLORS.componentBody;
-    const pinMeshes: THREE.Mesh[] = [];
+    const pins: BuiltPin[] = [];
 
     switch (elementType) {
       case 'pushButton':
@@ -187,12 +223,14 @@ export class CircuitComponentRenderer {
     }
 
     group.add(bodyMesh);
+
+    // Create pins with element-type-aware positioning
+    this.createPins(step, pins, group, elementType);
+
+    const baked = this.bakeComponent(group, bodyMesh, pins);
     if (glowMesh) {
       group.add(glowMesh);
     }
-
-    // Create pins with element-type-aware positioning
-    this.createPins(step, pinMeshes, group, elementType);
 
     // Position the group (negate Y for Three.js coordinate system)
     const centerX = step.position.x + step.size.width / 2;
@@ -202,14 +240,100 @@ export class CircuitComponentRenderer {
     return {
       id: step.id,
       group,
-      bodyMesh,
-      pinMeshes,
+      ...baked,
       glowMesh,
       elementType,
       defaultBodyColor,
       isHovered: false,
       isGrabbed: false,
     };
+  }
+
+  /**
+   * Replace the component's mesh tree with a few merged geometries.
+   *
+   * The builders below describe each element as many small meshes, which is
+   * convenient to write but cost one draw call and one material apiece. Baking
+   * keeps the builders as they are and draws the result in at most three calls.
+   */
+  private bakeComponent(
+    group: THREE.Group,
+    bodyMesh: THREE.Mesh,
+    builtPins: BuiltPin[]
+  ): Pick<ComponentMesh, 'solidMesh' | 'overlayMesh' | 'lineMesh' | 'bodyRange' | 'bodyColor' | 'pins'> {
+    group.updateMatrixWorld(true);
+
+    const solid = new VertexColorBuffer(3);
+    const overlay = new VertexColorBuffer(4);
+    const lines = new VertexColorBuffer(3);
+    const translucent: THREE.Mesh[] = [];
+    const pinIds = new Map(builtPins.map(pin => [pin.mesh, pin.portId]));
+    const pins: BakedPin[] = [];
+    let bodyRange: VertexRange = { start: 0, count: 0 };
+    const sharedMaterials = new Set<THREE.Material>(Object.values(this.materials));
+    const sharedGeometries = new Set<THREE.BufferGeometry>([this.pinGeometry, this.pinConnectedGeometry]);
+    const built: Array<THREE.Mesh | THREE.Line> = [];
+
+    group.traverse(object => {
+      if (object instanceof THREE.Line) {
+        const material = object.material as THREE.LineBasicMaterial;
+        lines.addLineStrip(object.geometry, object.matrixWorld, material.color);
+        built.push(object);
+      } else if (object instanceof THREE.Mesh) {
+        const material = object.material as THREE.MeshBasicMaterial;
+        built.push(object);
+        if (material.transparent) {
+          translucent.push(object);
+          return;
+        }
+        const range = solid.addTriangles(object.geometry, object.matrixWorld, material.color);
+        if (object === bodyMesh) bodyRange = range;
+        const portId = pinIds.get(object);
+        if (portId !== undefined) {
+          pins.push({
+            portId,
+            range,
+            center: { x: object.position.x, y: object.position.y },
+            basePositions: solid.copyPositions(range),
+            isHovered: false,
+          });
+        }
+      }
+    });
+
+    // One draw call cannot sort its own triangles, so lay translucent parts out back to front.
+    translucent
+      .sort((a, b) => a.matrixWorld.elements[14] - b.matrixWorld.elements[14])
+      .forEach(object => {
+        const material = object.material as THREE.MeshBasicMaterial;
+        overlay.addTriangles(object.geometry, object.matrixWorld, material.color, material.opacity);
+      });
+
+    const bodyColor = (bodyMesh.material as THREE.MeshBasicMaterial).color.getHex();
+
+    built.forEach(object => {
+      if (!sharedGeometries.has(object.geometry)) object.geometry.dispose();
+      const material = object.material as THREE.Material;
+      if (!sharedMaterials.has(material)) material.dispose();
+    });
+    group.clear();
+
+    const solidMesh = new THREE.Mesh(solid.toGeometry(), this.bakedMaterials.solid);
+    group.add(solidMesh);
+
+    let overlayMesh: THREE.Mesh | undefined;
+    if (overlay.vertexCount > 0) {
+      overlayMesh = new THREE.Mesh(overlay.toGeometry(), this.bakedMaterials.overlay);
+      group.add(overlayMesh);
+    }
+
+    let lineMesh: THREE.LineSegments | undefined;
+    if (lines.vertexCount > 0) {
+      lineMesh = new THREE.LineSegments(lines.toGeometry(), this.bakedMaterials.lines);
+      group.add(lineMesh);
+    }
+
+    return { solidMesh, overlayMesh, lineMesh, bodyRange, bodyColor, pins };
   }
 
   // ─── Existing Components ─────────────────────────────────────────────
@@ -832,7 +956,7 @@ export class CircuitComponentRenderer {
   /**
    * Create connection pins for a component
    */
-  private createPins(step: StepGeometryData, pinMeshes: THREE.Mesh[], group: THREE.Group, elementType: CircuitElementType): void {
+  private createPins(step: StepGeometryData, pins: BuiltPin[], group: THREE.Group, elementType: CircuitElementType): void {
     // Get actual component body dimensions for proper pin placement
     const { bodyHalfWidth, bodyHalfHeight } = this.getComponentBodyDimensions(step, elementType);
 
@@ -846,7 +970,7 @@ export class CircuitComponentRenderer {
       const pinMesh = new THREE.Mesh(this.pinGeometry, this.materials.pin.clone());
       pinMesh.position.set(-pinOffset, y - bodyHalfHeight, 0.5);
       pinMesh.name = `pin_input_${port.id}`;
-      pinMeshes.push(pinMesh);
+      pins.push({ portId: port.id, mesh: pinMesh });
       group.add(pinMesh);
 
       // Pin leg (line from component edge to pin)
@@ -865,7 +989,7 @@ export class CircuitComponentRenderer {
       const pinMesh = new THREE.Mesh(this.pinGeometry, this.materials.pin.clone());
       pinMesh.position.set(pinOffset, y - bodyHalfHeight, 0.5);
       pinMesh.name = `pin_output_${port.id}`;
-      pinMeshes.push(pinMesh);
+      pins.push({ portId: port.id, mesh: pinMesh });
       group.add(pinMesh);
 
       // Pin leg
@@ -910,20 +1034,25 @@ export class CircuitComponentRenderer {
     hasError: boolean,
     hasWarning: boolean
   ): void {
-    const bodyMaterial = component.bodyMesh.material as THREE.MeshBasicMaterial;
+    let bodyColor: number;
 
     if (component.isGrabbed) {
-      bodyMaterial.color.setHex(CIRCUIT_COLORS.componentBodyGrabbed);
+      bodyColor = CIRCUIT_COLORS.componentBodyGrabbed;
       component.group.position.z = 5; // Lift when grabbed
     } else if (selected) {
-      bodyMaterial.color.setHex(CIRCUIT_COLORS.componentBodySelected);
+      bodyColor = CIRCUIT_COLORS.componentBodySelected;
       component.group.position.z = 2;
     } else if (component.isHovered) {
-      bodyMaterial.color.setHex(CIRCUIT_COLORS.componentBodyHover);
+      bodyColor = CIRCUIT_COLORS.componentBodyHover;
       component.group.position.z = 1;
     } else {
-      bodyMaterial.color.setHex(component.defaultBodyColor);
+      bodyColor = component.defaultBodyColor;
       component.group.position.z = 0;
+    }
+
+    if (bodyColor !== component.bodyColor) {
+      setRangeColor(component.solidMesh.geometry, component.bodyRange, bodyColor);
+      component.bodyColor = bodyColor;
     }
 
     // Error/warning glow
@@ -978,14 +1107,26 @@ export class CircuitComponentRenderer {
    */
   setPinHovered(stepId: string, portId: string, hovered: boolean): void {
     const component = this.components.get(stepId);
-    if (component) {
-      const pin = component.pinMeshes.find(p => p.name.includes(portId));
-      if (pin) {
-        const material = pin.material as THREE.MeshBasicMaterial;
-        material.color.setHex(hovered ? CIRCUIT_COLORS.componentPinHover : CIRCUIT_COLORS.componentPin);
-        pin.scale.setScalar(hovered ? 1.3 : 1);
-      }
+    const pin = component?.pins.find(p => p.portId === portId);
+    if (!component || !pin || pin.isHovered === hovered) return;
+
+    pin.isHovered = hovered;
+    const geometry = component.solidMesh.geometry;
+    setRangeColor(geometry, pin.range, hovered ? CIRCUIT_COLORS.componentPinHover : CIRCUIT_COLORS.componentPin);
+
+    const scale = hovered ? 1.3 : 1;
+    const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < pin.range.count; i++) {
+      const x = pin.basePositions[i * 3];
+      const y = pin.basePositions[i * 3 + 1];
+      position.setXY(
+        pin.range.start + i,
+        pin.center.x + (x - pin.center.x) * scale,
+        pin.center.y + (y - pin.center.y) * scale
+      );
     }
+    position.addUpdateRange(pin.range.start * 3, pin.range.count * 3);
+    position.needsUpdate = true;
   }
 
   /**
@@ -1031,11 +1172,9 @@ export class CircuitComponentRenderer {
    * Dispose of a single component
    */
   private disposeComponent(component: ComponentMesh): void {
-    component.bodyMesh.geometry.dispose();
-    (component.bodyMesh.material as THREE.Material).dispose();
-    component.pinMeshes.forEach(pin => {
-      (pin.material as THREE.Material).dispose();
-    });
+    component.solidMesh.geometry.dispose();
+    component.overlayMesh?.geometry.dispose();
+    component.lineMesh?.geometry.dispose();
     if (component.glowMesh) {
       component.glowMesh.geometry.dispose();
       (component.glowMesh.material as THREE.Material).dispose();
@@ -1056,6 +1195,7 @@ export class CircuitComponentRenderer {
     this.pinConnectedGeometry.dispose();
 
     Object.values(this.materials).forEach(m => m.dispose());
+    Object.values(this.bakedMaterials).forEach(m => m.dispose());
 
     this.scene.remove(this.componentsGroup);
   }

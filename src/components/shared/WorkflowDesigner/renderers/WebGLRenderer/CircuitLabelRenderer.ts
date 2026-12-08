@@ -35,6 +35,11 @@ export interface CircuitLabelOptions {
   description?: string;
 }
 
+export interface CircuitLabelRendererOptions {
+  /** Called when a popup opens or closes, since CSS2D applies visibility when it renders. */
+  onChange?: () => void;
+}
+
 interface LabelData {
   id: string;
   options: CircuitLabelOptions;
@@ -58,8 +63,10 @@ export class CircuitLabelRenderer {
   private activePopup: string | null = null;
   private isInteracting = false;
   private showLabelsTimeout: ReturnType<typeof setTimeout> | null = null;
+  private readonly onChange?: () => void;
 
-  constructor() {
+  constructor(options: CircuitLabelRendererOptions = {}) {
+    this.onChange = options.onChange;
     this.labelsGroup = new THREE.Group();
     this.labelsGroup.name = 'CircuitLabels';
   }
@@ -364,6 +371,7 @@ export class CircuitLabelRenderer {
     labelData.popupObject.visible = true;
     labelData.isPopupVisible = true;
     this.activePopup = id;
+    this.onChange?.();
 
     // Raise above all label chips and re-enable interaction
     labelData.popupElement.style.zIndex = '9999';
@@ -415,8 +423,9 @@ export class CircuitLabelRenderer {
     // Hide the Three.js object after the CSS fade-out animation completes.
     // Guard: if showPopup was called during the animation, abort the hide.
     setTimeout(() => {
-      if (labelData.isPopupVisible) return;
+      if (labelData.isPopupVisible || !labelData.popupObject.visible) return;
       labelData.popupObject.visible = false;
+      this.onChange?.();
     }, 250);
   }
 
