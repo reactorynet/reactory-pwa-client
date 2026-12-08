@@ -45,4 +45,18 @@ describe('TableBlot serialization and helpers', () => {
     expect(contentHtml).toContain('H1');
     expect(contentHtml).toContain('C1');
   });
+
+  it('restores a table from the stored markup when the live table is missing', () => {
+    const stored = '<table><tbody><tr><td>Stored</td></tr></tbody></table>';
+    const editorHtml = `<p>Before</p><div class="${TABLE_EMBED_CLASS}" data-table-html="${stored.replace(/"/g, '&quot;')}"></div><p>After</p>`;
+    const contentHtml = tablesToContentHtml(editorHtml);
+
+    expect(contentHtml).toBe(`<p>Before</p>${stored}<p>After</p>`);
+  });
+
+  it('drops an embed whose stored markup holds no table', () => {
+    const editorHtml = `<div class="${TABLE_EMBED_CLASS}" data-table-html="&lt;img src=x&gt;"></div><p>Kept</p>`;
+
+    expect(tablesToContentHtml(editorHtml)).toBe('<p>Kept</p>');
+  });
 });

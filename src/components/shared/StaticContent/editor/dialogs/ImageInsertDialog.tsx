@@ -20,6 +20,29 @@ import ImageIcon from '@mui/icons-material/Image';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import { ImageAttributes } from '../blots/imageBlot';
 
+const IMAGE_DATA_URL = /^data:image\/[a-z0-9.+-]+[;,]/i;
+
+/**
+ * True when the image source is safe to render and store: a web URL
+ * (absolute or relative), a blob URL, or an image data URL. Anything else,
+ * such as a `javascript:` URL, is refused.
+ */
+export const isSafeImageSrc = (value: string): boolean => {
+  const candidate = (value || '').trim();
+  if (!candidate) return false;
+  if (IMAGE_DATA_URL.test(candidate)) return true;
+
+  let url: URL;
+  try {
+    const base = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
+    url = new URL(candidate, base);
+  } catch {
+    return false;
+  }
+
+  return url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'blob:';
+};
+
 export interface ImageInsertDialogProps {
   open: boolean;
   onClose: () => void;
@@ -91,6 +114,11 @@ export const ImageInsertDialog: React.FC<ImageInsertDialogProps> = ({
   const handleConfirm = () => {
     if (!src.trim()) {
       setError('Please provide an image URL or upload a file.');
+      return;
+    }
+
+    if (!isSafeImageSrc(src)) {
+      setError('Use an http(s) image URL, a relative path or an uploaded image file.');
       return;
     }
 
@@ -171,7 +199,7 @@ export const ImageInsertDialog: React.FC<ImageInsertDialogProps> = ({
             </Typography>
           )}
 
-          {src && (
+          {isSafeImageSrc(src) && (
             <Box sx={{ textAlign: 'center', maxHeight: 160, overflow: 'hidden', border: 1, borderColor: 'divider', borderRadius: 1, p: 1 }}>
               <img src={src} alt="Preview" style={{ maxHeight: 140, maxWidth: '100%', objectFit: 'contain' }} />
             </Box>
