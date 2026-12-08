@@ -355,23 +355,27 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
       const data = response?.data?.ReactoryUserFiles;
       if (!data || 'error' in data) return;
 
-      const childFolders: TreeFolder[] = (data.folders || []).map(f => ({
-        name: f.name,
-        path: f.path,
-        loaded: false,
-        children: [],
-        files: [],
-      }));
+      const childFolders: TreeFolder[] = (data.folders || [])
+        .map(f => ({
+          name: f.name,
+          path: f.path,
+          loaded: false,
+          children: [],
+          files: [],
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
 
-      const childFiles: TreeFile[] = (data.files || []).map(f => ({
-        id: f.id,
-        name: f.filename || f.alias || 'Unknown',
-        mimetype: f.mimetype,
-        size: f.size,
-        path: f.path,
-        url: f.link,
-        created: f.created,
-      }));
+      const childFiles: TreeFile[] = (data.files || [])
+        .map(f => ({
+          id: f.id,
+          name: f.filename || f.alias || 'Unknown',
+          mimetype: f.mimetype,
+          size: f.size,
+          path: f.path,
+          url: f.link,
+          created: f.created,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
 
       setTree(prev => insertAtPath(prev, path, childFolders, childFiles));
     } catch (err) {

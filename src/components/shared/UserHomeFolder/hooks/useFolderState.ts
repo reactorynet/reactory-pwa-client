@@ -1,6 +1,18 @@
 import { useState, useCallback, useMemo } from 'react';
 import { FolderItem, HierarchicalFolderItem } from '../types';
 
+/**
+ * Case-insensitive, locale-aware comparison used to order sibling entries.
+ * `sensitivity: 'base'` gives natural A–Z ordering regardless of casing;
+ * `numeric` keeps numbered names (e.g. `folder-2`) in natural order.
+ */
+const compareNames = (a: string = '', b: string = ''): number =>
+  a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+
+/** Returns a copy of `items` sorted by name, A–Z. */
+const sortByName = <T extends { name?: string }>(items: T[]): T[] =>
+  [...items].sort((a, b) => compareNames(a.name, b.name));
+
 interface UseFolderStateReturn {
   // State
   folderTree: Map<string, HierarchicalFolderItem>;
@@ -36,8 +48,11 @@ export const useFolderState = (rootPath: string = '/'): UseFolderStateReturn => 
     const tree: HierarchicalFolderItem[] = [];
     const pathMap = new Map<string, HierarchicalFolderItem>();
 
+    // Sort the source list so map insertion and child pushes are deterministic A–Z.
+    const sortedFolders = sortByName(flatFolders);
+
     // First pass: create all folder items
-    flatFolders.forEach(folder => {
+    sortedFolders.forEach(folder => {
       const hierarchicalFolder: HierarchicalFolderItem = {
         ...folder,
         expanded: expandedFolders.has(folder.path),
@@ -55,7 +70,7 @@ export const useFolderState = (rootPath: string = '/'): UseFolderStateReturn => 
     });
 
     // Second pass: build parent-child relationships
-    flatFolders.forEach(folder => {
+    sortedFolders.forEach(folder => {
       const hierarchicalFolder = pathMap.get(folder.path)!;
       if (hierarchicalFolder.parentPath && hierarchicalFolder.parentPath !== '/') {
         const parent = pathMap.get(hierarchicalFolder.parentPath);
@@ -79,8 +94,14 @@ export const useFolderState = (rootPath: string = '/'): UseFolderStateReturn => 
       }
     });
 
-    console.log('Final folder tree:', tree);
-    return tree;
+    // Guarantee child order is alphabetical even if source ordering changes.
+    pathMap.forEach(folder => {
+      folder.children = sortByName(folder.children);
+    });
+
+    const sortedTree = sortByName(tree);
+    console.log('Final folder tree:', sortedTree);
+    return sortedTree;
   }, [expandedFolders]);
 
   // Memoized hierarchical folders
@@ -170,7 +191,7 @@ export const useFolderState = (rootPath: string = '/'): UseFolderStateReturn => 
   }, [folderTree]);
 
   const getSubfolders = useCallback((parentPath: string) => {
-    return Array.from(folderTree.values()).filter(folder => {
+    const matches = Array.from(folderTree.values()).filter(folder => {
       const folderPath = folder.path;
       const parentPathParts = parentPath.split('/').filter(Boolean);
       const folderPathParts = folderPath.split('/').filter(Boolean);
@@ -184,6 +205,8 @@ export const useFolderState = (rootPath: string = '/'): UseFolderStateReturn => 
       return folderPathParts.length === parentPathParts.length + 1 && 
              folderPath.startsWith(parentPath + '/');
     });
+
+    return sortByName(matches);
   }, [folderTree]);
 
   return {
