@@ -279,6 +279,8 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
 }) => {
   const [configDialogOpen, setConfigDialogOpen] = useState(false);
   const [configProviderId, setConfigProviderId] = useState<string | null>(null);
+  const [removingProviderId, setRemovingProviderId] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<{ providerName: string; signOut: boolean; message: string } | null>(null);
   const [selectedToolbelt, setSelectedToolbelt] = useState<string>('All Tools');
   const [expandedProfile, setExpandedProfile] = useState<string | null>('All Tools');
   const [localMaxIterations, setLocalMaxIterations] = useState<number | string>(chatState?.maxToolIterations ?? 100);
@@ -296,6 +298,26 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
       }
     } else {
       setLocalMaxIterations(chatState?.maxToolIterations ?? 100);
+    }
+  };
+
+  const handleProviderAuthRemove = async (provider: Provider) => {
+    // A second click while one is in flight would repeat the sign-out at the identity provider.
+    if (!onProviderAuthRemove || removingProviderId) return;
+    setRemovingProviderId(provider.id);
+    setRemoveError(null);
+    try {
+      await onProviderAuthRemove(provider.id);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      reactory?.error?.(`ToolsPanel: removing provider auth failed for ${provider.id}`, { message });
+      setRemoveError({
+        providerName: provider.name,
+        signOut: provider.authMethod === 'OAUTH_DEVICE',
+        message,
+      });
+    } finally {
+      setRemovingProviderId(null);
     }
   };
 
@@ -575,7 +597,7 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
                           size="small"
                           color="error"
                           aria-label={removeLabel}
-                          onClick={() => onProviderAuthRemove(provider.id)}
+                          onClick={() => { void handleProviderAuthRemove(provider); }}
                         >
                           <Material.MaterialIcons.Delete fontSize="small" />
                         </IconButton>
@@ -586,6 +608,20 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
               </Box>
             );
           })}
+          {removeError && (
+            <Alert severity="error" onClose={() => setRemoveError(null)} sx={{ mt: 1.5 }}>
+              {removeError.signOut
+                ? il8n?.t('reactor.client.providers.auth.signOutFailed', {
+                  defaultValue: `Could not sign out of ${removeError.providerName}.`,
+                  name: removeError.providerName,
+                })
+                : il8n?.t('reactor.client.providers.auth.removeFailed', {
+                  defaultValue: `Could not remove the credentials for ${removeError.providerName}.`,
+                  name: removeError.providerName,
+                })}{' '}
+              {removeError.message}
+            </Alert>
+          )}
         </Box>
       )}
 
