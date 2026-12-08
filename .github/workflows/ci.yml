@@ -1,3 +1,7 @@
+# Runner: jobs read the runner label from a repository variable, so a mirror or
+# fork can run this workflow on its own runners. With it unset, every job runs
+# on the same GitHub-hosted runner as before.
+#   CI_RUNNER         jobs that need no Docker (default: ubuntu-latest)
 name: CI
 
 on:
@@ -13,7 +17,7 @@ env:
 
 jobs:
   typecheck:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       # src/components/plugins/reactory-core is a submodule that `src/` imports
       # directly (e.g. shared/UserProfile's Demographics section imports the
@@ -43,17 +47,14 @@ jobs:
           submodules: true
           token: ${{ steps.submodule-token.outputs.token || github.token }}
 
-      # Corepack first: setup-node's Yarn cache lookup runs `yarn`, and the
-      # runner's global Yarn 1 refuses this repo's packageManager (yarn@4).
-      - name: Enable Corepack (Yarn 4)
-        run: corepack enable
-
+      # setup-node first: a runner without a preinstalled Node has no `corepack`
+      # until it has run. This job does not use setup-node's Yarn cache.
       - uses: actions/setup-node@v7
         with:
           node-version-file: ".nvmrc"
           # No cache: setup-node keys it on a lockfile, and yarn.lock is not tracked.
 
-      - name: Enable Corepack for the selected Node
+      - name: Enable Corepack (Yarn 4)
         run: corepack enable
 
       # yarn.lock IS tracked, so an immutable install fails loudly if package.json
@@ -65,7 +66,7 @@ jobs:
         run: yarn typecheck
 
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       # GITHUB_TOKEN only reads this repo, so a clone whose submodules resolve to
       # private repos can't check them out with it. When the app secrets are set,
@@ -90,17 +91,14 @@ jobs:
           submodules: true
           token: ${{ steps.submodule-token.outputs.token || github.token }}
 
-      # Corepack first: setup-node's Yarn cache lookup runs `yarn`, and the
-      # runner's global Yarn 1 refuses this repo's packageManager (yarn@4).
-      - name: Enable Corepack (Yarn 4)
-        run: corepack enable
-
+      # setup-node first: a runner without a preinstalled Node has no `corepack`
+      # until it has run. This job does not use setup-node's Yarn cache.
       - uses: actions/setup-node@v7
         with:
           node-version-file: ".nvmrc"
           # No cache: setup-node keys it on a lockfile, and yarn.lock is not tracked.
 
-      - name: Enable Corepack for the selected Node
+      - name: Enable Corepack (Yarn 4)
         run: corepack enable
 
       # yarn.lock IS tracked, so an immutable install fails loudly if package.json
@@ -113,7 +111,7 @@ jobs:
         run: yarn lint
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       # GITHUB_TOKEN only reads this repo, so a clone whose submodules resolve to
       # private repos can't check them out with it. When the app secrets are set,
@@ -138,17 +136,14 @@ jobs:
           submodules: true
           token: ${{ steps.submodule-token.outputs.token || github.token }}
 
-      # Corepack first: setup-node's Yarn cache lookup runs `yarn`, and the
-      # runner's global Yarn 1 refuses this repo's packageManager (yarn@4).
-      - name: Enable Corepack (Yarn 4)
-        run: corepack enable
-
+      # setup-node first: a runner without a preinstalled Node has no `corepack`
+      # until it has run. This job does not use setup-node's Yarn cache.
       - uses: actions/setup-node@v7
         with:
           node-version-file: ".nvmrc"
           # No cache: setup-node keys it on a lockfile, and yarn.lock is not tracked.
 
-      - name: Enable Corepack for the selected Node
+      - name: Enable Corepack (Yarn 4)
         run: corepack enable
 
       # yarn.lock IS tracked, so an immutable install fails loudly if package.json

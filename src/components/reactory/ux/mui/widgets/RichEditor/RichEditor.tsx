@@ -13,21 +13,58 @@ import yamlLanguage from 'highlight.js/lib/languages/yaml';
 import jsonLanguage from 'highlight.js/lib/languages/json';
 import javascriptLanguage from 'highlight.js/lib/languages/javascript';
 import typescriptLanguage from 'highlight.js/lib/languages/typescript';
+import javaLanguage from 'highlight.js/lib/languages/java';
+import csharpLanguage from 'highlight.js/lib/languages/csharp';
+import pythonLanguage from 'highlight.js/lib/languages/python';
+import sqlLanguage from 'highlight.js/lib/languages/sql';
+import graphqlLanguage from 'highlight.js/lib/languages/graphql';
 import { useReactory } from '@reactory/client-core/api';
 
 // ── hljs setup ────────────────────────────────────────────────────────────────
-// Register languages we want syntax highlighting for in code mode.
 hljs.registerLanguage('yaml', yamlLanguage);
 hljs.registerLanguage('json', jsonLanguage);
 hljs.registerLanguage('javascript', javascriptLanguage);
 hljs.registerLanguage('typescript', typescriptLanguage);
+hljs.registerLanguage('java', javaLanguage);
+hljs.registerLanguage('csharp', csharpLanguage);
+hljs.registerLanguage('python', pythonLanguage);
+hljs.registerLanguage('sql', sqlLanguage);
+hljs.registerLanguage('graphql', graphqlLanguage);
 
-// Quill's built-in syntax module looks for window.hljs (Quill 1.x behaviour).
-// We expose our scoped hljs instance so it can find it even before the module
-// config overrides it with a custom highlight function.
-if (globalThis.window !== undefined) {
-  (globalThis as any).hljs = hljs;
+// Quill 2 highlights a code block with the grammar its data-language names,
+// and only when that key is listed here. A code-mode format with no entry
+// (console, grpc, code) renders as plain text.
+const CODE_LANGUAGES = [
+  { key: 'plain', label: 'Plain' },
+  { key: 'yaml', label: 'YAML' },
+  { key: 'json', label: 'JSON' },
+  { key: 'javascript', label: 'JavaScript' },
+  { key: 'typescript', label: 'TypeScript' },
+  { key: 'java', label: 'Java' },
+  { key: 'csharp', label: 'C#' },
+  { key: 'python', label: 'Python' },
+  { key: 'sql', label: 'SQL' },
+  { key: 'graphql', label: 'GraphQL' },
+];
+
+function codeLanguageFor(format: string): string {
+  return CODE_LANGUAGES.some(({ key }) => key === format) ? format : 'plain';
 }
+
+// Quill merges `languages` into its default list index by index, so the
+// defaults past our last entry (php, ruby) stay enabled, and hljs throws on a
+// grammar it has not registered. Render those as plain text instead.
+const quillHljs = {
+  versionString: hljs.versionString,
+  highlight: (code: string, options: { language: string }) =>
+    hljs.getLanguage(options.language)
+      ? hljs.highlight(code, options)
+      : { value: escapeHtml(code) },
+};
+
+// Quill 2 reads `hljs` from the module options; the Quill 1 `highlight`
+// option is ignored and window.hljs is only read when Quill first loads.
+const SYNTAX_MODULE = { hljs: quillHljs, languages: CODE_LANGUAGES };
 // ─────────────────────────────────────────────────────────────────────────────
 
 const PREFIX = 'RichTextEditor';
@@ -175,7 +212,7 @@ const StyledEditorContainer = styled(Box)(({ theme }) => {
     },
 
     // ── Code-mode (syntax-highlighted code blocks) ──────────────────────
-    '& .ql-editor pre.ql-syntax': {
+    '& .ql-editor .ql-code-block-container': {
       backgroundColor: '#282c34',       // atom-one-dark base
       color: '#abb2bf',
       fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace',
@@ -186,15 +223,18 @@ const StyledEditorContainer = styled(Box)(({ theme }) => {
       whiteSpace: 'pre',
       overflowX: 'auto',
     },
-    '& .ql-editor pre.ql-syntax .hljs-attr':     { color: '#e06c75' },
-    '& .ql-editor pre.ql-syntax .hljs-string':   { color: '#98c379' },
-    '& .ql-editor pre.ql-syntax .hljs-number':   { color: '#d19a66' },
-    '& .ql-editor pre.ql-syntax .hljs-literal':  { color: '#56b6c2' },
-    '& .ql-editor pre.ql-syntax .hljs-comment':  { color: '#7f848e', fontStyle: 'italic' },
-    '& .ql-editor pre.ql-syntax .hljs-meta':     { color: '#c678dd' },
-    '& .ql-editor pre.ql-syntax .hljs-bullet':   { color: '#e06c75' },
-    '& .ql-editor pre.ql-syntax .hljs-keyword':  { color: '#c678dd' },
-    '& .ql-editor pre.ql-syntax .hljs-type':     { color: '#e5c07b' },
+    // The language comes from the widget's format, so Quill's per-block
+    // language picker is not offered.
+    '& .ql-editor .ql-code-block-container select.ql-ui': { display: 'none' },
+    '& .ql-editor .ql-code-block-container .hljs-attr':     { color: '#e06c75' },
+    '& .ql-editor .ql-code-block-container .hljs-string':   { color: '#98c379' },
+    '& .ql-editor .ql-code-block-container .hljs-number':   { color: '#d19a66' },
+    '& .ql-editor .ql-code-block-container .hljs-literal':  { color: '#56b6c2' },
+    '& .ql-editor .ql-code-block-container .hljs-comment':  { color: '#7f848e', fontStyle: 'italic' },
+    '& .ql-editor .ql-code-block-container .hljs-meta':     { color: '#c678dd' },
+    '& .ql-editor .ql-code-block-container .hljs-bullet':   { color: '#e06c75' },
+    '& .ql-editor .ql-code-block-container .hljs-keyword':  { color: '#c678dd' },
+    '& .ql-editor .ql-code-block-container .hljs-type':     { color: '#e5c07b' },
   };
 });
 
@@ -228,15 +268,15 @@ function normalizeToString(value: any): string {
  * Wrap plain-text source code in a Quill code-block `<pre>` so it can be
  * passed as the `value` to ReactQuill and rendered with syntax highlighting.
  */
-function toCodeBlockHtml(text: string): string {
-  return `<pre class="ql-syntax" spellcheck="false">${escapeHtml(text)}</pre>\n`;
+function toCodeBlockHtml(text: string, language: string): string {
+  return `<pre data-language="${language}">${escapeHtml(text)}</pre>\n`;
 }
 
 /**
  * Convert raw text into a paragraph-per-line HTML fragment for Quill's native
  * block model. Used by plain-text mode: combined with monospace CSS and
  * `white-space: pre-wrap` this gives a code-editor-like experience without
- * the trailing-newline quirks of `<pre class="ql-syntax">`.
+ * the trailing-newline quirks of Quill code blocks.
  */
 function toPlainTextHtml(text: string): string {
   if (!text) return '';
@@ -248,19 +288,6 @@ function toPlainTextHtml(text: string): string {
   return lines
     .map(line => (line === '' ? '<p><br></p>' : `<p>${escapeHtml(line)}</p>`))
     .join('');
-}
-
-/**
- * Custom highlight function compatible with both Quill 1.x and hljs 11.x.
- * Quill's built-in syntax module calls `window.hljs.highlightAuto(text)`.
- * We bypass that by injecting our own function through the module options.
- */
-function quillHighlight(text: string): string {
-  try {
-    return hljs.highlightAuto(text).value;
-  } catch {
-    return escapeHtml(text);
-  }
 }
 
 const RichTextEditor = (props: any) => {
@@ -283,7 +310,8 @@ const RichTextEditor = (props: any) => {
   // monospace font + pre-wrap CSS. Preserves whitespace/indentation without
   // the code-block's trailing-newline normalisation quirks.
   const PLAIN_TEXT_FORMATS = ['text', 'markdown', 'html'];
-  // Language-aware code-mode formats use hljs highlightAuto to colour tokens.
+  // Code-mode formats render as one Quill code block, highlighted when the
+  // format names a language in CODE_LANGUAGES.
   const HIGHLIGHTED_CODE_FORMATS = [
     'console',
     'graphql',
@@ -300,6 +328,7 @@ const RichTextEditor = (props: any) => {
   ];
   const isPlainTextMode = PLAIN_TEXT_FORMATS.includes(format);
   const isCodeMode = HIGHLIGHTED_CODE_FORMATS.includes(format);
+  const codeLanguage = codeLanguageFor(format);
 
   // ── State ──────────────────────────────────────────────────────────────────
   // In code / plain-text modes we maintain the raw text separately so we can
@@ -310,7 +339,7 @@ const RichTextEditor = (props: any) => {
     if (isCodeMode) {
       const normalized = normalizeToString(props.formData);
       rawTextRef.current = normalized;
-      return toCodeBlockHtml(normalized);
+      return toCodeBlockHtml(normalized, codeLanguage);
     }
     if (isPlainTextMode) {
       const normalized = normalizeToString(props.formData);
@@ -327,7 +356,7 @@ const RichTextEditor = (props: any) => {
       const normalized = normalizeToString(props.formData);
       if (normalized === rawTextRef.current) return; // no external change
       rawTextRef.current = normalized;
-      setContent(toCodeBlockHtml(normalized));
+      setContent(toCodeBlockHtml(normalized, codeLanguage));
     } else if (isPlainTextMode) {
       const normalized = normalizeToString(props.formData);
       if (normalized === rawTextRef.current) return;
@@ -367,7 +396,7 @@ const RichTextEditor = (props: any) => {
     ? { toolbar: false as const }
     : isCodeMode
       ? {
-          syntax: { highlight: quillHighlight },
+          syntax: SYNTAX_MODULE,
           toolbar: [
             ['code-block'],
             ['clean'],
@@ -387,7 +416,7 @@ const RichTextEditor = (props: any) => {
   const formats = isPlainTextMode
     ? []
     : isCodeMode
-      ? ['code-block']
+      ? ['code-block', 'code-token']
       : [
           'header',
           'bold', 'italic', 'underline', 'strike', 'blockquote',
