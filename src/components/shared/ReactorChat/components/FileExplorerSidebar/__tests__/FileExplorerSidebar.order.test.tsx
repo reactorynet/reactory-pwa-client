@@ -1,0 +1,154 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import FileExplorerSidebar from '../FileExplorerSidebar';
+import { mockMaterial, mockIl8n } from '../../../__tests__/mockMaterial';
+import { createMockReactorySDK } from '@reactory/client-core/components/reactory/form-engine/testing/mockReactorySDK';
+
+jest.mock('../../../hooks/useDesktopEnvironment', () => ({
+  __esModule: true,
+  default: () => ({ isDesktop: false }),
+}));
+
+jest.mock('@reactory/client-core/components/shared/File', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
+type Listing = {
+  folders: { name: string; path: string }[];
+  files: { id: string; filename: string; mimetype: string; size: number; path: string; created: string; link: string; alias: string }[];
+};
+
+const NoopIcon: React.FC = () => <span />;
+
+const Material = {
+  MaterialCore: {
+    ...mockMaterial.MaterialCore,
+    Drawer: ({ children, open }: { children?: React.ReactNode; open?: boolean }) =>
+      open ? <div>{children}</div> : null,
+    Collapse: ({ children, in: inProp }: { children?: React.ReactNode; in?: boolean }) =>
+      inProp ? <div>{children}</div> : null,
+    ListItemText: ({ primary }: { primary?: React.ReactNode }) => (
+      <span data-testid="entry-name">{primary}</span>
+    ),
+  },
+  MaterialIcons: new Proxy({}, { get: () => NoopIcon }),
+};
+
+const file = (filename: string, dir: string): Listing['files'][number] => ({
+  id: `${dir}/${filename}`,
+  filename,
+  alias: filename,
+  mimetype: 'text/markdown',
+  size: 1,
+  path: `${dir}/${filename}`,
+  created: '2026-01-01T00:00:00.000Z',
+  link: '',
+});
+
+const folder = (name: string, dir: string) => ({
+  name,
+  path: dir === '/' ? `/${name}` : `${dir}/${name}`,
+});
+
+const makeReactory = (listings: Record<string, Listing>) =>
+  Object.assign(createMockReactorySDK(), {
+    getComponents: () => ({ Material }),
+    graphqlQuery: jest.fn(async (_query: unknown, variables: { path: string }) => ({
+      data: {
+        ReactoryUserFiles: {
+          path: variables.path,
+          folders: listings[variables.path]?.folders ?? [],
+          files: listings[variables.path]?.files ?? [],
+        },
+      },
+    })),
+  }) as unknown as Reactory.Client.ReactorySDK;
+
+const renderedNames = () =>
+  screen.getAllByTestId('entry-name').map(node => node.textContent).filter(name => name !== 'Home');
+
+const renderSidebar = (reactory: Reactory.Client.ReactorySDK, activeWorkspace?: string) =>
+  render(
+    <FileExplorerSidebar
+      open
+      dock="left"
+      activeWorkspace={activeWorkspace}
+      onDockChange={jest.fn()}
+      onClose={jest.fn()}
+      reactory={reactory}
+      il8n={mockIl8n}
+    />
+  );
+
+describe('FileExplorerSidebar — entry ordering', () => {
+  it('lists home folders, then files, each in natural case-insensitive order', async () => {
+    const reactory = makeReactory({
+      '/': {
+        folders: ['sierra-scripts', 'zulu-backfill', 'Charlie-gateway', 'beta-10', 'beta-2'].map(name => folder(name, '/')),
+        files: ['zebra.md', 'Alpha.md', 'middle.md'].map(name => file(name, '')),
+      },
+    });
+
+    renderSidebar(reactory);
+
+    await waitFor(() => expect(renderedNames()).toHaveLength(8));
+    expect(renderedNames()).toEqual([
+      'beta-2',
+      'beta-10',
+      'Charlie-gateway',
+      'sierra-scripts',
+      'zulu-backfill',
+      'Alpha.md',
+      'middle.md',
+      'zebra.md',
+    ]);
+  });
+
+  it('sorts a nested folder when it is expanded', async () => {
+    const reactory = makeReactory({
+      '/': { folders: [folder('Team-Engineering', '/')], files: [] },
+      '/Team-Engineering': {
+        folders: ['tango-proto-files', 'charlie-gateway', 'zulu-backfill'].map(name =>
+          folder(name, '/Team-Engineering')
+        ),
+        files: [],
+      },
+    });
+
+    renderSidebar(reactory);
+
+    fireEvent.click(await screen.findByText('Team-Engineering'));
+
+    await waitFor(() => expect(renderedNames()).toHaveLength(4));
+    expect(renderedNames()).toEqual([
+      'Team-Engineering',
+      'charlie-gateway',
+      'tango-proto-files',
+      'zulu-backfill',
+    ]);
+  });
+
+  it('keeps workspace root folders in workspace-file order but sorts their children', async () => {
+    const reactory = makeReactory({
+      '/': {
+        folders: [folder('server', '/ws'), folder('client', '/ws'), folder('docs', '/ws')],
+        files: [],
+      },
+      '/ws/client': {
+        folders: ['src', 'bin', 'assets'].map(name => folder(name, '/ws/client')),
+        files: [],
+      },
+    });
+
+    renderSidebar(reactory, '/ws/project.code-workspace');
+
+    await waitFor(() => expect(renderedNames()).toEqual(['server', 'client', 'docs']));
+
+    fireEvent.click(screen.getByText('client'));
+
+    await waitFor(() =>
+      expect(renderedNames()).toEqual(['server', 'client', 'assets', 'bin', 'src', 'docs'])
+    );
+  });
+});
