@@ -26,7 +26,7 @@ export interface TextToSpeechButtonProps {
   reactory?: Reactory.Client.ReactorySDK;
   /** Target voice ID (e.g. 'af_heart', 'am_adam') */
   voice?: string;
-  language?: string;
+  language?: string | null;
   providerId?: string;
   engine?: string;
   /** Playback speed (0.5 to 2.0, default 1.0) */
@@ -112,9 +112,9 @@ export const TextToSpeechButton: React.FC<TextToSpeechButtonProps> = ({
     } else if (isPaused) {
       await speech.resumePlayback();
     } else {
-      await speech.speakText(cleanedText, voice, speed);
+      await speech.speakText(cleanedText, voice, speed, language, { providerId, engine });
     }
-  }, [disabled, cleanedText, isPlaying, isPaused, speech, voice, speed]);
+  }, [disabled, cleanedText, isPlaying, isPaused, speech, voice, speed, language, providerId, engine]);
 
   const handleStop = React.useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
@@ -136,9 +136,9 @@ export const TextToSpeechButton: React.FC<TextToSpeechButtonProps> = ({
     setMenuAnchor(null);
     if (isPlaying) {
       // Re-synthesize with new speed
-      speech.speakText(cleanedText, voice, newSpeed);
+      speech.speakText(cleanedText, voice, newSpeed, language, { providerId, engine });
     }
-  }, [isPlaying, speech, cleanedText, voice]);
+  }, [isPlaying, speech, cleanedText, voice, language, providerId, engine]);
 
   const tooltipTitle = React.useMemo(() => {
     if (disabled) return 'Text-to-speech disabled';

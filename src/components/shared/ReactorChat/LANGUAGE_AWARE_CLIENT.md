@@ -49,3 +49,35 @@ Arbitrary phrasing for persistent language changes still needs structured intent
 integration beyond the server's bounded commands. No agent YAML files or live voices
 are changed by this client implementation. No claims of multilingual pronunciation
 quality follow from compatible catalogue metadata.
+
+## PR #146 review follow-up
+
+**Merge gate:** speech PR #14 is still required to be merged AND deployed before
+this client. Do not merge/release this PR based solely on passing client tests.
+The client cannot prove production schema deployment. No dependency was merged
+as a side effect of addressing this review.
+
+Known transport gap: recorded questions **outside voice mode** still use the legacy
+`ReactorAskQuestionAudio` operation, whose server input does not accept language.
+Its language can therefore lag the current UI selection. Fixing that contract
+requires coordinated server/client work; typed chat and dedicated voice mode do
+carry active language. This is not claimed as covered by the current rollout.
+
+Browser voice discovery now waits for `voiceschanged` with a bounded timeout;
+compatible default voices outrank local voices, then exact locale matches. Android
+underscore locale tags are normalized. No compatible voice after discovery remains
+an explicit error (no silent wrong-language fallback). Real macOS/Android/Chrome
+listening/device verification remains outstanding.
+
+Both GraphQL-mutation recovery paths preserve responseLanguage if SSE completion is
+lost. Null legacy GraphQL language falls back in the function body, not only default
+parameters. Shared external speech controls now forward language/provider/engine.
+Explicit voice-session requests are kept separately from server-resolved defaults,
+and failed/unavailable speech is surfaced in hook state. Voice-mode replies bypass
+text auto-speak to avoid double playback. Stopped playback settles its promise.
+Empty reconnect/probe messages no longer report a new UI language.
+
+Cache trade-off retained intentionally: automatically resolved voices remain
+uncached so authorization/availability/routing changes are checked by the server
+on replay. This can add repeat synthesis cost; a future short-lived automatic cache
+requires a server routing/capability revision or equivalent invalidation contract.

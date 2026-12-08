@@ -1,4 +1,4 @@
-import { activeChatLanguage, speechCacheKey, compatibleBrowserVoice } from '../language';
+import { activeChatLanguage, speechCacheKey, compatibleBrowserVoice, loadBrowserVoices } from '../language';
 import React from 'react';
 import useGraph, {
   StartVoiceSessionInput,
@@ -10,12 +10,16 @@ import useGraph, {
 } from './graphql/useGraph';
 
 export interface VoiceSession {
+  requestedVoice?: string;
+  requestedProviderId?: string;
+  requestedEngine?: string;
+  speechAvailable?: boolean;
   chatSessionId: string;
   personaId: string;
   ttsEnabled: boolean;
   sttEnabled: boolean;
   voice?: string;
-  language?: string;
+  language?: string | null;
   providerId?: string;
   engine?: string;
   sttLanguage?: string;
@@ -63,9 +67,9 @@ export interface UseSpeechServicesResult {
   /** Play a base64-encoded audio string */
   playAudio: (audioBase64: string, format?: string) => Promise<void>;
   /** Synthesize text to speech audio via Reactory speech service */
-  synthesizeText: (text: string, voice?: string, speed?: number, responseLanguage?: string) => Promise<SpeechSynthesisResult | null>;
+  synthesizeText: (text: string, voice?: string, speed?: number, responseLanguage?: string | null, routing?: { providerId?: string; engine?: string }) => Promise<SpeechSynthesisResult | null>;
   /** Synthesize and immediately play back the given text (falls back to browser Web Speech API if server fails) */
-  speakText: (text: string, voice?: string, speed?: number, responseLanguage?: string) => Promise<void>;
+  speakText: (text: string, voice?: string, speed?: number, responseLanguage?: string | null, routing?: { providerId?: string; engine?: string }) => Promise<void>;
 }
 
 interface UseSpeechServicesOptions {
@@ -74,7 +78,7 @@ interface UseSpeechServicesOptions {
   chatSessionId?: string;
   /** Explicit voice override; omitted lets the server resolve agent/language. */
   voice?: string;
-  language?: string;
+  language?: string | null;
   providerId?: string;
   engine?: string;
   /** Whether to auto-synthesize AI responses */
@@ -152,10 +156,12 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
 
   // Ref for the currently playing HTML5 audio element
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  const finishPlaybackRef = React.useRef<(() => void) | null>(null);
   // Ref to track if playback is active via Web Speech API
   const isBrowserSpeakingRef = React.useRef(false);
 
   const stopPlayback = React.useCallback(() => {
+    finishPlaybackRef.current?.();
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
@@ -229,6 +235,7 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
 
   const playAudio = React.useCallback(async (audioBase64: string, format: string = 'wav') => {
     try {
+      finishPlaybackRef.current?.();
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current = null;
@@ -242,14 +249,17 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
       setState(prev => ({ ...prev, playing: true, paused: false, playbackEngine: 'server' }));
 
       await new Promise<void>((resolve, reject) => {
+        const finish = () => { finishPlaybackRef.current = null; audio.onended = null; audio.onerror = null; resolve(); };
+        finishPlaybackRef.current = finish;
         audio.onended = () => {
           audioRef.current = null;
           setState(prev => ({ ...prev, playing: false, paused: false, currentText: null, playbackEngine: null }));
-          resolve();
+          finish();
         };
         audio.onerror = () => {
           audioRef.current = null;
           setState(prev => ({ ...prev, playing: false, paused: false, currentText: null, playbackEngine: null }));
+          finishPlaybackRef.current = null;
           reject(new Error('Audio playback failed'));
         };
         audio.play().catch(reject);
@@ -269,8 +279,10 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
   /**
    * Browser Web Speech API fallback when server-side TTS is slow or unavailable
    */
-  const speakWithBrowserSpeech = React.useCallback((text: string, speed: number = 1.0, responseLanguage = effectiveLanguage): Promise<void> => {
-    return new Promise((resolve) => {
+  const speakWithBrowserSpeech = React.useCallback(async (text: string, speed: number = 1.0, responseLanguage = effectiveLanguage): Promise<void> => {
+    const voices = typeof window !== 'undefined' && 'speechSynthesis' in window
+      ? await loadBrowserVoices(window.speechSynthesis) : [];
+    return new Promise<void>((resolve) => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
         setState(prev => ({
           ...prev,
@@ -286,13 +298,15 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
 
       try {
         window.speechSynthesis.cancel();
-        const browserVoice = compatibleBrowserVoice(window.speechSynthesis.getVoices(), responseLanguage);
+        const browserVoice = compatibleBrowserVoice(voices, responseLanguage || language || activeChatLanguage(reactory));
         if (!browserVoice) throw new Error(`No browser voice supports ${responseLanguage}`);
         const utterance = new SpeechSynthesisUtterance(text);
         utterance.lang = responseLanguage;
         utterance.voice = browserVoice;
         utterance.rate = Math.max(0.5, Math.min(2.0, speed));
 
+        const finish = () => { finishPlaybackRef.current = null; resolve(); };
+        finishPlaybackRef.current = finish;
         utterance.onend = () => {
           isBrowserSpeakingRef.current = false;
           setState(prev => ({
@@ -302,7 +316,7 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
             currentText: null,
             playbackEngine: null,
           }));
-          resolve();
+          finish();
         };
 
         utterance.onerror = (err) => {
@@ -315,7 +329,7 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
             playbackEngine: null,
             error: err?.error || 'Browser speech synthesis failed',
           }));
-          resolve();
+          finish();
         };
 
         isBrowserSpeakingRef.current = true;
@@ -347,8 +361,12 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
     textToSpeak: string,
     voiceId?: string,
     speed?: number,
-    responseLanguage = language || activeChatLanguage(reactory),
+    responseLanguage?: string | null,
+    routing?: { providerId?: string; engine?: string },
   ): Promise<SpeechSynthesisResult | null> => {
+    responseLanguage = responseLanguage || language || activeChatLanguage(reactory);
+    const requestedProviderId = routing?.providerId || providerId;
+    const requestedEngine = routing?.engine || engine;
     const cleaned = cleanTextForSpeech(textToSpeak);
     if (!cleaned) return null;
 
@@ -356,7 +374,7 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
     const chosenVoice = voiceId || voice;
     const chosenSpeed = speed ?? 1.0;
     const cacheKey = speechCacheKey(cleaned, {
-      language: responseLanguage, personaId, providerId, engine, voice: chosenVoice, speed: chosenSpeed,
+      language: responseLanguage, personaId, providerId: requestedProviderId, engine: requestedEngine, voice: chosenVoice, speed: chosenSpeed,
     });
     if (cacheKey && audioCache.has(cacheKey)) return audioCache.get(cacheKey)!;
 
@@ -369,15 +387,15 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
         speed: chosenSpeed,
         language: responseLanguage,
         personaId,
-        ...(chosenVoice && providerId ? { providerId } : {}),
-        ...(chosenVoice && engine ? { engine } : {}),
+        ...(chosenVoice && requestedProviderId ? { providerId: requestedProviderId } : {}),
+        ...(chosenVoice && requestedEngine ? { engine: requestedEngine } : {}),
       };
 
       const result = await graph.synthesizeSpeech(input);
 
       if (result && result.audioBase64) {
         // Cache only when the response confirms the fully specified identity.
-        if (requestCacheRevision === cacheRevision.current && cacheKey && result.providerId === providerId && result.engine === engine && result.voice === chosenVoice && result.language === responseLanguage) {
+        if (requestCacheRevision === cacheRevision.current && cacheKey && result.providerId === requestedProviderId && result.engine === requestedEngine && result.voice === chosenVoice && result.language === responseLanguage) {
           if (audioCache.size >= 20) audioCache.delete(audioCache.keys().next().value);
           audioCache.set(cacheKey, result);
         }
@@ -403,8 +421,10 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
     textToSpeak: string,
     voiceId?: string,
     speed: number = 1.0,
-    responseLanguage = language || activeChatLanguage(reactory),
+    responseLanguage?: string | null,
+    routing?: { providerId?: string; engine?: string },
   ) => {
+    responseLanguage = responseLanguage || language || activeChatLanguage(reactory);
     const cleaned = cleanTextForSpeech(textToSpeak);
     if (!cleaned) return;
 
@@ -427,7 +447,7 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
 
     try {
       // 1. Try server-side Reactory Speech Service first
-      const result = await synthesizeText(cleaned, voiceId, speed, responseLanguage);
+      const result = await synthesizeText(cleaned, voiceId, speed, responseLanguage, routing);
       if (result && result.audioBase64) {
         await playAudio(result.audioBase64, result.format || 'wav');
         return;
@@ -453,7 +473,9 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
         ttsEnabled: true,
         sttEnabled: true,
         voice: voiceId || voice,
-        language: activeChatLanguage(reactory),
+        ...((voiceId || voice) && providerId ? { providerId } : {}),
+        ...((voiceId || voice) && engine ? { engine } : {}),
+        language: language || activeChatLanguage(reactory),
         chatSessionId: sessionId || chatSessionId,
       };
 
@@ -478,6 +500,10 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
             ttsEnabled: result.ttsEnabled,
             sttEnabled: result.sttEnabled,
             voice: result.voice,
+            requestedVoice: voiceId || voice,
+            requestedProviderId: (voiceId || voice) ? providerId : undefined,
+            requestedEngine: (voiceId || voice) ? engine : undefined,
+            speechAvailable: result.speechAvailable,
             language: result.language,
             providerId: result.providerId,
             engine: result.engine,
@@ -486,7 +512,7 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
             sttStreamUrl: result.sttStreamUrl,
           },
           processing: false,
-          error: null,
+          error: result.speechAvailable === false ? 'No compatible server speech voice is available' : null,
         }));
       }
     } catch (error) {
@@ -496,7 +522,7 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
         error: error instanceof Error ? error.message : 'Failed to start voice session',
       }));
     }
-  }, [graph, voice, chatSessionId, reactory]);
+  }, [graph, voice, chatSessionId, reactory, language, providerId, engine]);
 
   const endVoiceSession = React.useCallback(async () => {
     stopPlayback();
@@ -549,10 +575,10 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
         chatSessionId: state.voiceSession.chatSessionId,
         personaId: state.voiceSession.personaId,
         synthesizeResponse: synthesizeResponses,
-        voice,
-        language: activeChatLanguage(reactory),
-        ...(voice && providerId ? { providerId } : {}),
-        ...(voice && engine ? { engine } : {}),
+        voice: state.voiceSession.requestedVoice || voice,
+        language: language || activeChatLanguage(reactory),
+        ...((state.voiceSession.requestedVoice || voice) && (state.voiceSession.requestedProviderId || providerId) ? { providerId: state.voiceSession.requestedProviderId || providerId } : {}),
+        ...((state.voiceSession.requestedVoice || voice) && (state.voiceSession.requestedEngine || engine) ? { engine: state.voiceSession.requestedEngine || engine } : {}),
       };
 
       const result = await graph.sendVoiceMessage(audioBlob, input);
@@ -567,7 +593,7 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
       }
 
       if (result?.__typename === 'ReactorVoiceChatMessage') {
-        setState(prev => ({ ...prev, processing: false }));
+        setState(prev => ({ ...prev, processing: false, error: result.speechError || null }));
 
         // Notify caller with the transcribed text + audio
         if (onTranscription) {
@@ -586,7 +612,7 @@ const useSpeechServices = (options: UseSpeechServicesOptions): UseSpeechServices
         error: error instanceof Error ? error.message : 'Failed to send voice message',
       }));
     }
-  }, [state.voiceSession, synthesizeResponses, graph, playAudio, voice, reactory, providerId, engine]);
+  }, [state.voiceSession, synthesizeResponses, graph, playAudio, voice, reactory, providerId, engine, language]);
 
   // Cleanup on unmount
   React.useEffect(() => {

@@ -1,3 +1,4 @@
+import { shouldAutoRead } from './language';
 import { useReactory } from "@reactory/client-core/api";
 import usePersonas from './hooks/usePersonas';
 import useChatFactory from './hooks/useChatFactory';
@@ -1646,7 +1647,7 @@ export default (props) => {
   const lastSpokenMessageIdRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
-    if (!autoSpeakEnabled || isStreaming || chatLoading) return;
+    if (!shouldAutoRead(autoSpeakEnabled, isStreaming, chatLoading, speech.state.voiceModeActive)) return;
     if (!messages || messages.length === 0) return;
 
     const lastMsg = messages[messages.length - 1];

@@ -1,3 +1,4 @@
+import { recoverAssistantMessage } from '../language';
 import React, { useEffect } from "react"
 import { isEventForSession } from './sessionRouting';
 import { IAIPersona, ChatDataInput, ChatMessage, ChatState, ChatCompletionResponseMessageStore, ToolApprovalMode, UXChatMessage, MacroComponentDefinition, MacroToolDefinition, NetworkStatus, WaitingClientToolCall } from "../types"
@@ -1358,9 +1359,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
                         });
                         const updatedHistory = [...history];
                         updatedHistory[lastIndex] = {
-                          ...updatedHistory[lastIndex],
-                          content: (msg as any).content,
-                          thinking: (msg as any).thinking || updatedHistory[lastIndex].thinking || undefined,
+                          ...recoverAssistantMessage(updatedHistory[lastIndex], msg as any),
                           timestamp: new Date(),
                         };
                         return { ...prevState, history: updatedHistory };
@@ -1413,9 +1412,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
                     incomingContentLength: (msg as any).content?.length,
                   });
                   history[lastIndex] = {
-                    ...history[lastIndex],
-                    content: (msg as any).content,
-                    thinking: (msg as any).thinking || history[lastIndex].thinking || undefined,
+                    ...recoverAssistantMessage(history[lastIndex], msg as any),
                     timestamp: new Date(),
                   };
                   return { ...prevState, history };
