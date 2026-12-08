@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo } from 'react';
+import { sortByName } from '@reactory/client-core/utils/compareNames';
 import { FolderItem, HierarchicalFolderItem } from '../types';
 
 interface UseFolderStateReturn {
@@ -36,8 +37,12 @@ export const useFolderState = (rootPath: string = '/'): UseFolderStateReturn => 
     const tree: HierarchicalFolderItem[] = [];
     const pathMap = new Map<string, HierarchicalFolderItem>();
 
+    // Both passes walk this sorted list, so every children array and the root
+    // list are built already in name order.
+    const sortedFolders = sortByName(flatFolders);
+
     // First pass: create all folder items
-    flatFolders.forEach(folder => {
+    sortedFolders.forEach(folder => {
       const hierarchicalFolder: HierarchicalFolderItem = {
         ...folder,
         expanded: expandedFolders.has(folder.path),
@@ -55,7 +60,7 @@ export const useFolderState = (rootPath: string = '/'): UseFolderStateReturn => 
     });
 
     // Second pass: build parent-child relationships
-    flatFolders.forEach(folder => {
+    sortedFolders.forEach(folder => {
       const hierarchicalFolder = pathMap.get(folder.path)!;
       if (hierarchicalFolder.parentPath && hierarchicalFolder.parentPath !== '/') {
         const parent = pathMap.get(hierarchicalFolder.parentPath);
@@ -79,7 +84,6 @@ export const useFolderState = (rootPath: string = '/'): UseFolderStateReturn => 
       }
     });
 
-    console.log('Final folder tree:', tree);
     return tree;
   }, [expandedFolders]);
 
@@ -170,7 +174,7 @@ export const useFolderState = (rootPath: string = '/'): UseFolderStateReturn => 
   }, [folderTree]);
 
   const getSubfolders = useCallback((parentPath: string) => {
-    return Array.from(folderTree.values()).filter(folder => {
+    const matches = Array.from(folderTree.values()).filter(folder => {
       const folderPath = folder.path;
       const parentPathParts = parentPath.split('/').filter(Boolean);
       const folderPathParts = folderPath.split('/').filter(Boolean);
@@ -184,6 +188,8 @@ export const useFolderState = (rootPath: string = '/'): UseFolderStateReturn => 
       return folderPathParts.length === parentPathParts.length + 1 && 
              folderPath.startsWith(parentPath + '/');
     });
+
+    return sortByName(matches);
   }, [folderTree]);
 
   return {
