@@ -6,6 +6,7 @@ mutation ReactorExecuteTool($tool: String!, $personaId: String!, $chatSessionId:
       id
       role
       content
+      responseLanguage
       thinking
       timestamp
       images

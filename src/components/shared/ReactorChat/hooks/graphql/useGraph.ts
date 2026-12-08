@@ -1,3 +1,4 @@
+import { activeChatLanguage, withUserLanguage, ChatLanguagePreference } from '../../language';
 import { gql } from "@apollo/client";
 import Reactory from "@reactorynet/reactory-core";
 import {
@@ -69,6 +70,8 @@ export interface ReactorConversationFilterInput {
 }
 
 export interface ReactorInitSessionInput {
+  language?: string;
+  languagePreference?: ChatLanguagePreference;
   personaId: string;
   message?: string;
   systemPrompt?: string;
@@ -155,6 +158,8 @@ export interface ReactorProviderAuthOverrideInput {
 }
 
 export interface ReactorSendMessageInput {
+  language?: string;
+  languagePreference?: ChatLanguagePreference;
   personaId: string;
   chatSessionId?: string;
   message: string;
@@ -177,6 +182,9 @@ export interface ReactorSendMessageInput {
 // --- Voice session types ---
 
 export interface StartVoiceSessionInput {
+  language?: string;
+  providerId?: string;
+  engine?: string;
   personaId: string;
   message?: string;
   ttsEnabled?: boolean;
@@ -187,6 +195,9 @@ export interface StartVoiceSessionInput {
 }
 
 export interface VoiceMessageInput {
+  language?: string;
+  providerId?: string;
+  engine?: string;
   chatSessionId: string;
   personaId: string;
   synthesizeResponse?: boolean;
@@ -194,12 +205,20 @@ export interface VoiceMessageInput {
 }
 
 export interface SpeechSynthesizeInput {
+  personaId?: string;
+  language?: string;
+  providerId?: string;
+  engine?: string;
   text: string;
   voice?: string;
   speed?: number;
 }
 
 export interface SpeechSynthesisResult {
+  voice?: string;
+  language?: string;
+  providerId?: string;
+  engine?: string;
   audioBase64: string;
   duration?: number;
   format: string;
@@ -210,6 +229,10 @@ export type VoiceSessionResult =
   | ({ __typename: "ReactorVoiceSession" } & {
       chatSessionId: string;
       personaId: string;
+      language?: string;
+      providerId?: string;
+      engine?: string;
+      speechAvailable?: boolean;
       ttsEnabled: boolean;
       sttEnabled: boolean;
       voice?: string;
@@ -235,6 +258,11 @@ export type VoiceChatResult =
       audioBase64?: string;
       audioFormat?: string;
       audioDuration?: number;
+      voice?: string;
+      language?: string;
+      providerId?: string;
+      engine?: string;
+      speechError?: string;
       timestamp?: Date;
     })
   | ({ __typename: "ReactorErrorResponse" } & {
@@ -259,7 +287,7 @@ const useGraph = ({ reactory }: UseGraphOptions) => {
     const response = await reactory.graphqlMutation<
       { ReactorStartChatSession: ReactorInitChatResponse },
       { initSession: ReactorInitSessionInput }
-    >(REACTOR_START_CHAT_SESSION as any, { initSession });
+    >(REACTOR_START_CHAT_SESSION as any, { initSession: { ...initSession, language: initSession.language || activeChatLanguage(reactory) } });
 
     return response?.data?.ReactorStartChatSession as ReactorInitChatResponse;
   };
@@ -270,7 +298,7 @@ const useGraph = ({ reactory }: UseGraphOptions) => {
     const response = await reactory.graphqlMutation<
       { ReactorSendMessage: ReactorChatResponse },
       { message: ReactorSendMessageInput }
-    >(REACTOR_SEND_MESSAGE as any, { message });
+    >(REACTOR_SEND_MESSAGE as any, { message: withUserLanguage(reactory, message) });
     return response?.data?.ReactorSendMessage as ReactorChatResponse;
   };
 

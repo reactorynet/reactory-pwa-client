@@ -68,7 +68,7 @@ describe('TextToSpeechButton', () => {
     const button = container.querySelector('button')!;
     fireEvent.click(button);
 
-    expect(mockSpeakText).toHaveBeenCalledWith('Test message', 'af_heart', 1.0);
+    expect(mockSpeakText).toHaveBeenCalledWith('Test message', 'af_heart', 1.0, undefined, { providerId: undefined, engine: undefined });
   });
 
   it('triggers pausePlayback on click when currently playing', () => {
@@ -178,4 +178,22 @@ describe('TextToSpeechButton', () => {
 
     expect(onPlayStateChange).toHaveBeenCalledWith('playing');
   });
+});
+
+it('passes historical language and routing to a shared external service on read-aloud', () => {
+  mockSpeakText.mockClear();
+  const service = createMockSpeechService();
+  const { container } = render(<TextToSpeechButton text="Hola" language="es" voice="ef_dora" providerId="local" engine="kokoro" speechService={service as any} />);
+  fireEvent.click(container.querySelector('button')!);
+  expect(mockSpeakText).toHaveBeenCalledWith('Hola', 'ef_dora', 1, 'es', { providerId: 'local', engine: 'kokoro' });
+});
+
+it('forwards language and engine when changing speed on an external service', () => {
+  mockSpeakText.mockClear();
+  const service = createMockSpeechService({ playing: true, currentText: 'Hola' });
+  const { container } = render(<TextToSpeechButton text="Hola" language="es" voice="ef_dora" providerId="local" engine="kokoro" speechService={service as any} />);
+  fireEvent.contextMenu(container.querySelector('button')!);
+  const option = screen.getByText('1.5x');
+  fireEvent.click(option);
+  expect(mockSpeakText).toHaveBeenCalledWith('Hola', 'ef_dora', 1.5, 'es', { providerId: 'local', engine: 'kokoro' });
 });

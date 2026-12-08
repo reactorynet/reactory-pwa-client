@@ -218,3 +218,24 @@ describe('useGraph', () => {
   });
 });
 
+
+describe('active language request propagation', () => {
+  it('reads current selection for each user send and session init, not a stale closure', async () => {
+    let language = 'es';
+    const reactory: any = { ...mockReactory(), getLanguage: () => language };
+    const graph = useGraph({ reactory });
+    await graph.startChatSession({ personaId: 'p1' });
+    expect(reactory.graphqlMutation.mock.calls[0][1].initSession.language).toBe('es');
+    language = 'fr';
+    await graph.sendMessage({ personaId: 'p1', message: 'hello' });
+    expect(reactory.graphqlMutation.mock.calls[1][1].message.language).toBe('fr');
+    await graph.sendMessage({ personaId: 'p1', message: 'tool result', role: 'tool', continueAfterTools: true });
+    expect(reactory.graphqlMutation.mock.calls[2][1].message).not.toHaveProperty('language');
+  });
+  it('retains structured explicit preference and explicit language for integrations', async () => {
+    const reactory: any = { ...mockReactory(), getLanguage: () => 'es' };
+    const graph = useGraph({ reactory });
+    await graph.sendMessage({ personaId: 'p1', message: 'hello', language: 'de', languagePreference: { language: 'fr', scope: 'conversation' } });
+    expect(reactory.graphqlMutation.mock.calls[0][1].message).toMatchObject({ language: 'de', languagePreference: { language: 'fr', scope: 'conversation' } });
+  });
+});

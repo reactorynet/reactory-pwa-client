@@ -8,6 +8,11 @@ mutation ReactorSendVoiceMessage($audio: Upload!, $input: ReactorVoiceMessageInp
       audioBase64
       audioFormat
       audioDuration
+      voice
+      providerId
+      engine
+      language
+      speechError
       timestamp
     }
     ... on ReactorErrorResponse {

@@ -4,5 +4,9 @@ mutation ReactorSpeechSynthesize($input: SpeechSynthesizeInput!) {
     duration
     format
     sampleRate
+    providerId
+    engine
+    voice
+    language
   }
 }

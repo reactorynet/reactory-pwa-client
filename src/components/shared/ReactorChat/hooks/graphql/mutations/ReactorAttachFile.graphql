@@ -6,6 +6,7 @@ mutation ReactorAttachFile($file: Upload!, $chatSessionId: String!) {
       id
       role
       content
+      responseLanguage
       thinking
       rating
       timestamp
