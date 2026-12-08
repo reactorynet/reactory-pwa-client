@@ -8,6 +8,27 @@ import {
 import PropertyForm from './PropertyForm';
 import ValidationSummary from './ValidationSummary';
 
+// Copies each container on the path so the step's previous config stays intact:
+// designer history keeps references to earlier definitions.
+function setAtPath(
+  source: Record<string, unknown> | undefined,
+  path: string[],
+  value: unknown
+): Record<string, unknown> {
+  const root: Record<string, unknown> = { ...(source || {}) };
+  let target = root;
+  for (let i = 0; i < path.length - 1; i++) {
+    const child = target[path[i]];
+    const copy = Array.isArray(child)
+      ? [...child]
+      : (child && typeof child === 'object' ? { ...(child as Record<string, unknown>) } : {});
+    target[path[i]] = copy;
+    target = copy as Record<string, unknown>;
+  }
+  target[path[path.length - 1]] = value;
+  return root;
+}
+
 export default function PropertiesPanel(props: PropertiesPanelProps) {
   const {
     selectedSteps,
@@ -96,43 +117,11 @@ export default function PropertiesPanel(props: PropertiesPanelProps) {
       // Update step-level field directly
       (updatedStep as any)[rootField] = value;
     } else if (activeTab === 'inputs') {
-      // Write to step.inputs
-      if (!updatedStep.inputs) {
-        updatedStep.inputs = {};
-      }
-      let target: Record<string, unknown> = updatedStep.inputs;
-      for (let i = 0; i < pathParts.length - 1; i++) {
-        if (!target[pathParts[i]]) {
-          target[pathParts[i]] = {};
-        }
-        target = target[pathParts[i]] as Record<string, unknown>;
-      }
-      target[pathParts[pathParts.length - 1]] = value;
+      updatedStep.inputs = setAtPath(updatedStep.inputs, pathParts, value);
     } else {
-      // Write to step.config (and mirror to properties for backward compat)
-      if (!updatedStep.config) {
-        updatedStep.config = {};
-      }
-      if (!updatedStep.properties) {
-        updatedStep.properties = {};
-      }
-      
-      let configTarget: Record<string, unknown> = updatedStep.config;
-      let propsTarget: Record<string, unknown> = updatedStep.properties;
-      
-      for (let i = 0; i < pathParts.length - 1; i++) {
-        if (!configTarget[pathParts[i]]) {
-          configTarget[pathParts[i]] = {};
-        }
-        configTarget = configTarget[pathParts[i]] as Record<string, unknown>;
-        if (!propsTarget[pathParts[i]]) {
-          propsTarget[pathParts[i]] = {};
-        }
-        propsTarget = propsTarget[pathParts[i]] as Record<string, unknown>;
-      }
-      
-      configTarget[pathParts[pathParts.length - 1]] = value;
-      propsTarget[pathParts[pathParts.length - 1]] = value;
+      // Mirror to properties for backward compat
+      updatedStep.config = setAtPath(updatedStep.config, pathParts, value);
+      updatedStep.properties = setAtPath(updatedStep.properties, pathParts, value);
     }
 
     onStepUpdate(updatedStep);

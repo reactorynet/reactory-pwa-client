@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { 
-  WorkflowDefinition, 
+import {
+  WorkflowDefinition,
   WorkflowStepDefinition,
   WorkflowConnection,
   CanvasViewport,
@@ -10,17 +10,11 @@ import {
   HistoryState,
   HistoryAction,
   UseWorkflowDesignerReturn,
-  Point,
-  Size,
   DragType
 } from '../types';
-import { 
-  generateId, 
-  generateStepId, 
-  generateConnectionId,
-  validateWorkflow,
-  cloneDefinition,
-  definitionsEqual 
+import {
+  generateId,
+  validateWorkflow
 } from '../utils';
 import { CANVAS_DEFAULTS } from '../constants';
 
@@ -35,6 +29,22 @@ interface UseWorkflowDesignerOptions {
   onValidationChange?: (result: ValidationResult) => void;
 }
 
+interface HistoryStore {
+  entries: HistoryAction[];
+  index: number;
+}
+
+type HistoryLabel = Pick<HistoryAction, 'type' | 'description'>;
+
+/**
+ * Designer state is immutable with structural sharing: an edit copies only the
+ * arrays and objects on the path to the change, and every other step keeps its
+ * identity. History entries therefore hold references to whole definitions
+ * without copying them, and "dirty" is a reference comparison. Large YAML
+ * workflows produce multi-megabyte definitions, so deep copies or
+ * serialisation per edit (or per mouse move) are not affordable here.
+ * Callers must never mutate a definition, step or connection in place.
+ */
 export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWorkflowDesignerReturn {
   const {
     workflowId,
@@ -47,7 +57,6 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
     onValidationChange
   } = options;
 
-  // Create default workflow definition
   const createDefaultDefinition = useCallback((): WorkflowDefinition => ({
     id: workflowId || generateId(),
     name: 'Untitled Workflow',
@@ -78,10 +87,11 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
     }
   }), [workflowId]);
 
-  // State management
   const [definition, setDefinition] = useState<WorkflowDefinition>(
-    initialDefinition || createDefaultDefinition()
+    () => initialDefinition || createDefaultDefinition()
   );
+  const [savedDefinition, setSavedDefinition] = useState<WorkflowDefinition>(definition);
+  const isDirty = definition !== savedDefinition;
 
   const [viewport, setViewport] = useState<CanvasViewport>({
     zoom: definition.metadata?.canvas?.zoom || CANVAS_DEFAULTS.ZOOM_DEFAULT,
@@ -107,12 +117,12 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
     infos: []
   });
 
-  const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  // History management
-  const [history, setHistory] = useState<HistoryAction[]>([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
+  // History lives in a ref so that several edits in one event handler (e.g.
+  // deleting a multi-selection) see each other's entries instead of a stale
+  // index captured by a render closure.
+  const historyRef = useRef<HistoryStore>({ entries: [], index: -1 });
   const [historyState, setHistoryState] = useState<HistoryState>({
     canUndo: false,
     canRedo: false,
@@ -120,19 +130,15 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
     maxHistorySize
   });
 
-  // Refs for avoiding stale closures
   const definitionRef = useRef(definition);
   const viewportRef = useRef(viewport);
   const selectionRef = useRef(selection);
   const autoSaveTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
-  const lastSavedDefinitionRef = useRef<WorkflowDefinition>(cloneDefinition(definition));
 
-  // Update refs when definition changes
   useEffect(() => {
     definitionRef.current = definition;
   }, [definition]);
 
-  // Validation effect
   useEffect(() => {
     const errors = validateWorkflow(definition);
     const result: ValidationResult = {
@@ -141,30 +147,11 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
       warnings: errors.filter(e => e.severity === 'warning'),
       infos: errors.filter(e => e.severity === 'info')
     };
-    
+
     setValidationResult(result);
     onValidationChange?.(result);
   }, [definition, onValidationChange]);
 
-  // Dirty state tracking
-  useEffect(() => {
-    const isCurrentlyDirty = !definitionsEqual(definition, lastSavedDefinitionRef.current);
-    if (isCurrentlyDirty !== isDirty) {
-      setIsDirty(isCurrentlyDirty);
-    }
-  }, [definition, isDirty]);
-
-  // History state updates
-  useEffect(() => {
-    setHistoryState({
-      canUndo: historyIndex >= 0,
-      canRedo: historyIndex < history.length - 1,
-      currentIndex: historyIndex,
-      maxHistorySize
-    });
-  }, [historyIndex, history.length, maxHistorySize]);
-
-  // Auto-save effect
   useEffect(() => {
     if (!autoSave || !isDirty || !onSave) return;
 
@@ -183,227 +170,165 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
     };
   }, [autoSave, isDirty, autoSaveInterval]);
 
-  // History management functions
+  const publishHistory = useCallback(() => {
+    const { entries, index } = historyRef.current;
+    const canUndo = index >= 0;
+    const canRedo = index < entries.length - 1;
+    setHistoryState(prev => (
+      prev.canUndo === canUndo &&
+      prev.canRedo === canRedo &&
+      prev.currentIndex === index &&
+      prev.maxHistorySize === maxHistorySize
+        ? prev
+        : { canUndo, canRedo, currentIndex: index, maxHistorySize }
+    ));
+  }, [maxHistorySize]);
+
+  const clearHistory = useCallback(() => {
+    historyRef.current = { entries: [], index: -1 };
+    publishHistory();
+  }, [publishHistory]);
+
   const addToHistory = useCallback((action: Omit<HistoryAction, 'timestamp'>) => {
-    const historyAction: HistoryAction = {
-      ...action,
-      timestamp: new Date()
-    };
+    const { entries, index } = historyRef.current;
+    const next = entries.slice(0, index + 1);
+    next.push({ ...action, timestamp: new Date() });
+    if (next.length > maxHistorySize) {
+      next.splice(0, next.length - maxHistorySize);
+    }
+    historyRef.current = { entries: next, index: next.length - 1 };
+    publishHistory();
+  }, [maxHistorySize, publishHistory]);
 
-    setHistory(prev => {
-      // Remove any redo history if we're not at the end
-      const newHistory = prev.slice(0, historyIndex + 1);
-      newHistory.push(historyAction);
-      
-      // Trim history if it exceeds max size
-      if (newHistory.length > maxHistorySize) {
-        return newHistory.slice(-maxHistorySize);
-      }
-      
-      return newHistory;
-    });
+  const applyDefinition = useCallback((next: WorkflowDefinition) => {
+    definitionRef.current = next;
+    setDefinition(next);
+  }, []);
 
-    setHistoryIndex(prev => Math.min(prev + 1, maxHistorySize - 1));
-  }, [historyIndex, maxHistorySize]);
+  const commit = useCallback((next: WorkflowDefinition, label: HistoryLabel) => {
+    const previous = definitionRef.current;
+    if (next === previous) return;
+    applyDefinition(next);
+    addToHistory({ ...label, undoData: previous, redoData: next });
+  }, [applyDefinition, addToHistory]);
 
-  // Core workflow operations
   const updateDefinition = useCallback((updater: WorkflowDefinition | ((prev: WorkflowDefinition) => WorkflowDefinition)) => {
-    const oldDefinition = cloneDefinition(definitionRef.current);
-    const newDefinition = typeof updater === 'function' ? updater(definitionRef.current) : updater;
-    
-    setDefinition(newDefinition);
-    definitionRef.current = newDefinition; // Sync immediately to prevent stale closure bugs
-    
-    addToHistory({
-      type: 'update_definition',
-      description: 'Update workflow definition',
-      undoData: oldDefinition,
-      redoData: newDefinition
-    });
-  }, [addToHistory]);
+    const next = typeof updater === 'function' ? updater(definitionRef.current) : updater;
+    commit(next, { type: 'update_definition', description: 'Update workflow definition' });
+  }, [commit]);
 
   const updateStep = useCallback((stepId: string, updates: Partial<WorkflowStepDefinition>) => {
-    const oldDefinition = cloneDefinition(definitionRef.current);
-    const stepIndex = oldDefinition.steps.findIndex(s => s.id === stepId);
-    
+    const current = definitionRef.current;
+    const stepIndex = current.steps.findIndex(s => s.id === stepId);
     if (stepIndex === -1) return;
 
-    const oldStep = oldDefinition.steps[stepIndex];
-    const newDefinition = cloneDefinition(oldDefinition);
-    newDefinition.steps[stepIndex] = { ...oldStep, ...updates };
+    const oldStep = current.steps[stepIndex];
+    const steps = current.steps.slice();
+    steps[stepIndex] = { ...oldStep, ...updates };
 
-    setDefinition(newDefinition);
-    definitionRef.current = newDefinition; // Sync immediately to prevent stale closure bugs
-    
-    addToHistory({
-      type: 'update_step',
-      description: `Update step "${oldStep.name}"`,
-      undoData: oldDefinition,
-      redoData: newDefinition
-    });
-  }, [addToHistory]);
+    commit({ ...current, steps }, { type: 'update_step', description: `Update step "${oldStep.name}"` });
+  }, [commit]);
 
   const addStep = useCallback((step: WorkflowStepDefinition) => {
-    console.log('📝 addStep called with step:', step);
-    
-    // Use functional state update to ensure we have the latest definition
-    setDefinition(currentDefinition => {
-      console.log('📝 Current definition in functional update - steps.length:', currentDefinition.steps.length);
-      const oldDefinition = cloneDefinition(currentDefinition);
-      const newDefinition = cloneDefinition(oldDefinition);
-      newDefinition.steps.push(step);
-      console.log('📝 newDefinition.steps.length:', newDefinition.steps.length);
-      
-      // Update the ref immediately to prevent race conditions
-      definitionRef.current = newDefinition;
-      
-      // Add to history
-      addToHistory({
-        type: 'add_step',
-        description: `Add step "${step.name}"`,
-        undoData: oldDefinition,
-        redoData: newDefinition
-      });
-      
-      return newDefinition;
-    });
-  }, [addToHistory]);
+    const current = definitionRef.current;
+    commit(
+      { ...current, steps: [...current.steps, step] },
+      { type: 'add_step', description: `Add step "${step.name}"` }
+    );
+  }, [commit]);
 
   const removeStep = useCallback((stepId: string) => {
-    const oldDefinition = cloneDefinition(definitionRef.current);
-    const stepIndex = oldDefinition.steps.findIndex(s => s.id === stepId);
-    
-    if (stepIndex === -1) return;
+    const current = definitionRef.current;
+    const removedStep = current.steps.find(s => s.id === stepId);
+    if (!removedStep) return;
 
-    const removedStep = oldDefinition.steps[stepIndex];
-    const newDefinition = cloneDefinition(oldDefinition);
-    
-    // Remove the step
-    newDefinition.steps.splice(stepIndex, 1);
-    
-    // Remove associated connections
-    newDefinition.connections = newDefinition.connections.filter(
-      conn => conn.sourceStepId !== stepId && conn.targetStepId !== stepId
-    );
+    commit({
+      ...current,
+      steps: current.steps.filter(s => s.id !== stepId),
+      connections: current.connections.filter(
+        conn => conn.sourceStepId !== stepId && conn.targetStepId !== stepId
+      )
+    }, { type: 'remove_step', description: `Remove step "${removedStep.name}"` });
 
-    setDefinition(newDefinition);
-    definitionRef.current = newDefinition; // Sync immediately to prevent stale closure bugs
-    
-    // Update selection
     setSelection(prev => ({
       ...prev,
       selectedSteps: new Set([...prev.selectedSteps].filter(id => id !== stepId))
     }));
-    
-    addToHistory({
-      type: 'remove_step',
-      description: `Remove step "${removedStep.name}"`,
-      undoData: oldDefinition,
-      redoData: newDefinition
-    });
-  }, [addToHistory]);
+  }, [commit]);
 
   const addConnection = useCallback((connection: WorkflowConnection) => {
-    const oldDefinition = cloneDefinition(definitionRef.current);
-    const newDefinition = cloneDefinition(oldDefinition);
-    newDefinition.connections.push(connection);
-
-    setDefinition(newDefinition);
-    definitionRef.current = newDefinition; // Sync immediately to prevent stale closure bugs
-    
-    addToHistory({
-      type: 'add_connection',
-      description: 'Add connection',
-      undoData: oldDefinition,
-      redoData: newDefinition
-    });
-  }, [addToHistory]);
+    const current = definitionRef.current;
+    commit(
+      { ...current, connections: [...current.connections, connection] },
+      { type: 'add_connection', description: 'Add connection' }
+    );
+  }, [commit]);
 
   const removeConnection = useCallback((connectionId: string) => {
-    const oldDefinition = cloneDefinition(definitionRef.current);
-    const connectionIndex = oldDefinition.connections.findIndex(c => c.id === connectionId);
-    
-    if (connectionIndex === -1) return;
+    const current = definitionRef.current;
+    if (!current.connections.some(c => c.id === connectionId)) return;
 
-    const newDefinition = cloneDefinition(oldDefinition);
-    newDefinition.connections.splice(connectionIndex, 1);
+    commit(
+      { ...current, connections: current.connections.filter(c => c.id !== connectionId) },
+      { type: 'remove_connection', description: 'Remove connection' }
+    );
 
-    setDefinition(newDefinition);
-    definitionRef.current = newDefinition; // Sync immediately to prevent stale closure bugs
-    
-    // Update selection
     setSelection(prev => ({
       ...prev,
       selectedConnections: new Set([...prev.selectedConnections].filter(id => id !== connectionId))
     }));
-    
-    addToHistory({
-      type: 'remove_connection',
-      description: 'Remove connection',
-      undoData: oldDefinition,
-      redoData: newDefinition
-    });
-  }, [addToHistory]);
+  }, [commit]);
 
-  // Viewport operations -- only update viewport state (no definition clone/update).
   // Viewport metadata is synced into the definition lazily before save.
   const setViewportState = useCallback((newViewport: CanvasViewport) => {
     setViewport(newViewport);
     viewportRef.current = newViewport;
   }, []);
 
-  // Selection operations -- same lazy-sync approach as viewport.
   const setSelectionState = useCallback((newSelection: SelectionState) => {
     setSelection(newSelection);
     selectionRef.current = newSelection;
   }, []);
 
-  // Flush viewport and selection metadata into the definition object.
-  // Called right before save so we don't lose canvas position / selection.
-  const syncMetadataToDefinition = useCallback(() => {
+  const syncMetadataToDefinition = useCallback((): WorkflowDefinition => {
     const def = definitionRef.current;
-    if (!def.metadata) def.metadata = {};
-    if (!def.metadata.canvas) def.metadata.canvas = {};
-    if (!def.metadata.ui) def.metadata.ui = {};
-
+    const canvas = def.metadata?.canvas ?? {};
+    const ui = def.metadata?.ui ?? {};
     const v = viewportRef.current;
-    const s = selectionRef.current;
+    const selectedItems = [...selectionRef.current.selectedSteps];
 
     const canvasChanged =
-      def.metadata.canvas.zoom !== v.zoom ||
-      def.metadata.canvas.panX !== v.panX ||
-      def.metadata.canvas.panY !== v.panY;
+      canvas.zoom !== v.zoom ||
+      canvas.panX !== v.panX ||
+      canvas.panY !== v.panY;
 
+    const previousItems = ui.selectedItems ?? [];
     const selectionChanged =
-      JSON.stringify(def.metadata.ui.selectedItems ?? []) !==
-      JSON.stringify([...s.selectedSteps]);
+      previousItems.length !== selectedItems.length ||
+      previousItems.some((id, i) => id !== selectedItems[i]);
 
-    if (canvasChanged || selectionChanged) {
-      const updated = cloneDefinition(def);
-      if (!updated.metadata) updated.metadata = {};
-      if (!updated.metadata.canvas) updated.metadata.canvas = {};
-      if (!updated.metadata.ui) updated.metadata.ui = {};
+    if (!canvasChanged && !selectionChanged) return def;
 
-      updated.metadata.canvas.zoom = v.zoom;
-      updated.metadata.canvas.panX = v.panX;
-      updated.metadata.canvas.panY = v.panY;
-      updated.metadata.ui.selectedItems = [...s.selectedSteps];
+    const updated: WorkflowDefinition = {
+      ...def,
+      metadata: {
+        ...def.metadata,
+        canvas: { ...canvas, zoom: v.zoom, panX: v.panX, panY: v.panY },
+        ui: { ...ui, selectedItems }
+      }
+    };
+    applyDefinition(updated);
+    return updated;
+  }, [applyDefinition]);
 
-      setDefinition(updated);
-      definitionRef.current = updated;
-    }
-  }, []);
-
-  // Save and load operations
   const save = useCallback(async () => {
     if (!onSave) return;
-    
+
     try {
       setIsSaving(true);
-      syncMetadataToDefinition();
-      await onSave(definitionRef.current);
-      lastSavedDefinitionRef.current = cloneDefinition(definitionRef.current);
-      setIsDirty(false);
+      const toSave = syncMetadataToDefinition();
+      await onSave(toSave);
+      setSavedDefinition(toSave);
     } catch (error) {
       console.error('Failed to save workflow:', error);
       throw error;
@@ -414,19 +339,13 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
 
   const load = useCallback(async (loadWorkflowId: string) => {
     if (!onLoad) return;
-    
+
     try {
       const loadedDefinition = await onLoad(loadWorkflowId);
-      setDefinition(loadedDefinition);
-      definitionRef.current = loadedDefinition; // Sync immediately to prevent stale closure bugs
-      lastSavedDefinitionRef.current = cloneDefinition(loadedDefinition);
-      setIsDirty(false);
-      
-      // Reset history
-      setHistory([]);
-      setHistoryIndex(-1);
-      
-      // Update viewport from loaded definition
+      applyDefinition(loadedDefinition);
+      setSavedDefinition(loadedDefinition);
+      clearHistory();
+
       if (loadedDefinition.metadata?.canvas) {
         setViewport(prev => ({
           ...prev,
@@ -435,8 +354,7 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
           panY: loadedDefinition.metadata!.canvas!.panY || 0
         }));
       }
-      
-      // Update selection from loaded definition
+
       if (loadedDefinition.metadata?.ui?.selectedItems) {
         setSelection(prev => ({
           ...prev,
@@ -447,39 +365,34 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
       console.error('Failed to load workflow:', error);
       throw error;
     }
-  }, [onLoad]);
+  }, [onLoad, applyDefinition, clearHistory]);
 
-  // Undo/Redo operations
   const undo = useCallback(() => {
-    if (historyIndex < 0) return;
-    
-    const action = history[historyIndex];
-    const newDefinition = action.undoData as WorkflowDefinition;
-    setDefinition(newDefinition);
-    definitionRef.current = newDefinition; // Sync immediately to prevent stale closure bugs
-    setHistoryIndex(prev => prev - 1);
-  }, [history, historyIndex]);
+    const { entries, index } = historyRef.current;
+    if (index < 0) return;
+
+    historyRef.current = { entries, index: index - 1 };
+    applyDefinition(entries[index].undoData as WorkflowDefinition);
+    publishHistory();
+  }, [applyDefinition, publishHistory]);
 
   const redo = useCallback(() => {
-    if (historyIndex >= history.length - 1) return;
-    
-    const action = history[historyIndex + 1];
-    const newDefinition = action.redoData as WorkflowDefinition;
-    setDefinition(newDefinition);
-    definitionRef.current = newDefinition; // Sync immediately to prevent stale closure bugs
-    setHistoryIndex(prev => prev + 1);
-  }, [history, historyIndex]);
+    const { entries, index } = historyRef.current;
+    if (index >= entries.length - 1) return;
 
-  // Validation
+    historyRef.current = { entries, index: index + 1 };
+    applyDefinition(entries[index + 1].redoData as WorkflowDefinition);
+    publishHistory();
+  }, [applyDefinition, publishHistory]);
+
   const validate = useCallback(() => {
     return validationResult;
   }, [validationResult]);
 
-  // Reset
   const reset = useCallback(() => {
     const defaultDef = createDefaultDefinition();
-    setDefinition(defaultDef);
-    definitionRef.current = defaultDef; // Sync immediately to prevent stale closure bugs
+    applyDefinition(defaultDef);
+    setSavedDefinition(defaultDef);
     setViewport({
       zoom: CANVAS_DEFAULTS.ZOOM_DEFAULT,
       panX: 0,
@@ -494,11 +407,8 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
       isDragging: false,
       dragType: DragType.NONE
     });
-    setHistory([]);
-    setHistoryIndex(-1);
-    setIsDirty(false);
-    lastSavedDefinitionRef.current = cloneDefinition(defaultDef);
-  }, [createDefaultDefinition]);
+    clearHistory();
+  }, [createDefaultDefinition, applyDefinition, clearHistory]);
 
   return {
     definition,

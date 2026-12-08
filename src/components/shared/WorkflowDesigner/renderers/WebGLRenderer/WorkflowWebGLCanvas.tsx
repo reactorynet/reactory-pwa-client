@@ -128,6 +128,29 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
   // Ref for step drag offset (absolute drag calculation to prevent stickiness/drifting)
   const stepDragOffsetRef = useRef<Point | null>(null);
 
+  // While a step is dragged its position lives here and is drawn straight into
+  // the scene; designer state (and undo history) receives one move on drop.
+  // Committing on every mouse move re-rendered the whole designer per event.
+  const dragPreviewRef = useRef<{ stepId: string; position: Point; originalPosition: Point } | null>(null);
+  const previewFrameRef = useRef<number | null>(null);
+  const latestWorkflowRef = useRef({ definition, stepLibrary });
+  latestWorkflowRef.current = { definition, stepLibrary };
+
+  const withDragPreview = useCallback((steps: typeof definition.steps) => {
+    const preview = dragPreviewRef.current;
+    if (!preview) return steps;
+    return steps.map(step => (
+      step.id === preview.stepId ? { ...step, position: preview.position } : step
+    ));
+  }, []);
+
+  const cancelPreviewFrame = useCallback(() => {
+    if (previewFrameRef.current !== null) {
+      cancelAnimationFrame(previewFrameRef.current);
+      previewFrameRef.current = null;
+    }
+  }, []);
+
   // Helper to mark interaction start - hides labels immediately
   const markInteractionStart = useCallback(() => {
     // Clear any pending "end interaction" timer
@@ -167,6 +190,7 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
       if (interactionTimeoutRef.current) {
         clearTimeout(interactionTimeoutRef.current);
       }
+      cancelPreviewFrame();
       dispose();
     };
   }, []);
@@ -174,7 +198,7 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
   // Update workflow data when definition changes
   useEffect(() => {
     if (isInitialized) {
-      updateWorkflow(definition.steps, definition.connections, stepLibrary);
+      updateWorkflow(withDragPreview(definition.steps), definition.connections, stepLibrary);
     }
   }, [definition.steps, definition.connections, stepLibrary, isInitialized]);
 
@@ -257,14 +281,19 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
         x: position.x - step.position.x,
         y: position.y - step.position.y
       };
+      dragPreviewRef.current = {
+        stepId,
+        position: step.position,
+        originalPosition: step.position
+      };
     }
   }, [readonly, definition.steps, onStepSelect, markInteractionStart]);
 
   const handleStepDrag = useCallback((stepId: string, position: Point, delta: Point) => {
     if (readonly) return;
-    
-    const step = definition.steps.find(s => s.id === stepId);
-    if (step && stepDragOffsetRef.current) {
+
+    const preview = dragPreviewRef.current;
+    if (preview && preview.stepId === stepId && stepDragOffsetRef.current) {
       let newPosition = {
         x: position.x - stepDragOffsetRef.current.x,
         y: position.y - stepDragOffsetRef.current.y
@@ -278,14 +307,33 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
         };
       }
 
-      onStepMove(stepId, newPosition);
+      if (newPosition.x === preview.position.x && newPosition.y === preview.position.y) return;
+      preview.position = newPosition;
+
+      if (previewFrameRef.current === null) {
+        previewFrameRef.current = requestAnimationFrame(() => {
+          previewFrameRef.current = null;
+          const { definition: latest, stepLibrary: library } = latestWorkflowRef.current;
+          updateWorkflow(withDragPreview(latest.steps), latest.connections, library);
+        });
+      }
     }
-  }, [readonly, definition.steps, snapToGrid, onStepMove]);
+  }, [readonly, snapToGrid, updateWorkflow, withDragPreview]);
 
   const handleStepDragEnd = useCallback((stepId: string, position: Point) => {
+    cancelPreviewFrame();
+    const preview = dragPreviewRef.current;
+    dragPreviewRef.current = null;
     stepDragOffsetRef.current = null;
+
+    if (preview && (
+      preview.position.x !== preview.originalPosition.x ||
+      preview.position.y !== preview.originalPosition.y
+    )) {
+      onStepMove(preview.stepId, preview.position);
+    }
     markInteractionEnd();
-  }, [markInteractionEnd]);
+  }, [markInteractionEnd, cancelPreviewFrame, onStepMove]);
 
   // Handle connection click
   const handleConnectionClick = useCallback((connectionId: string, event: WebGLInteractionEvent) => {
