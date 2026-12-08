@@ -8,6 +8,35 @@ import {
 import PropertyForm from './PropertyForm';
 import ValidationSummary from './ValidationSummary';
 
+/**
+ * Keys that would reach Object.prototype (or a constructor) when used as a
+ * property name, so a property path containing one is never written.
+ */
+const isUnsafePathKey = (key: string): boolean =>
+  key === '__proto__' || key === 'constructor' || key === 'prototype';
+
+/**
+ * Writes `value` at the dotted `pathParts` under `root`, creating missing
+ * intermediate objects. Returns false, and writes nothing further, when a
+ * key is unsafe.
+ */
+export const setAtPath = (root: Record<string, unknown>, pathParts: string[], value: unknown): boolean => {
+  let target = root;
+  for (let i = 0; i < pathParts.length - 1; i++) {
+    const key = pathParts[i];
+    // Compared inline (not via isUnsafePathKey) so static analysis sees the guard.
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') return false;
+    if (!target[key]) {
+      target[key] = {};
+    }
+    target = target[key] as Record<string, unknown>;
+  }
+  const leaf = pathParts[pathParts.length - 1];
+  if (leaf === '__proto__' || leaf === 'constructor' || leaf === 'prototype') return false;
+  target[leaf] = value;
+  return true;
+};
+
 export default function PropertiesPanel(props: PropertiesPanelProps) {
   const {
     selectedSteps,
@@ -90,6 +119,7 @@ export default function PropertiesPanel(props: PropertiesPanelProps) {
     const stepLevelFields = ['name'];
     
     const pathParts = propertyPath.split('.');
+    if (pathParts.some(isUnsafePathKey)) return;
     const rootField = pathParts[0];
     
     if (stepLevelFields.includes(rootField) && pathParts.length === 1) {
@@ -100,14 +130,7 @@ export default function PropertiesPanel(props: PropertiesPanelProps) {
       if (!updatedStep.inputs) {
         updatedStep.inputs = {};
       }
-      let target: Record<string, unknown> = updatedStep.inputs;
-      for (let i = 0; i < pathParts.length - 1; i++) {
-        if (!target[pathParts[i]]) {
-          target[pathParts[i]] = {};
-        }
-        target = target[pathParts[i]] as Record<string, unknown>;
-      }
-      target[pathParts[pathParts.length - 1]] = value;
+      setAtPath(updatedStep.inputs, pathParts, value);
     } else {
       // Write to step.config (and mirror to properties for backward compat)
       if (!updatedStep.config) {
@@ -116,23 +139,9 @@ export default function PropertiesPanel(props: PropertiesPanelProps) {
       if (!updatedStep.properties) {
         updatedStep.properties = {};
       }
-      
-      let configTarget: Record<string, unknown> = updatedStep.config;
-      let propsTarget: Record<string, unknown> = updatedStep.properties;
-      
-      for (let i = 0; i < pathParts.length - 1; i++) {
-        if (!configTarget[pathParts[i]]) {
-          configTarget[pathParts[i]] = {};
-        }
-        configTarget = configTarget[pathParts[i]] as Record<string, unknown>;
-        if (!propsTarget[pathParts[i]]) {
-          propsTarget[pathParts[i]] = {};
-        }
-        propsTarget = propsTarget[pathParts[i]] as Record<string, unknown>;
-      }
-      
-      configTarget[pathParts[pathParts.length - 1]] = value;
-      propsTarget[pathParts[pathParts.length - 1]] = value;
+
+      setAtPath(updatedStep.config, pathParts, value);
+      setAtPath(updatedStep.properties, pathParts, value);
     }
 
     onStepUpdate(updatedStep);

@@ -120,10 +120,12 @@ export const tablesToEditorHtml = (html: string): string => {
 export const tablesToContentHtml = (html: string): string => {
   if (!html || html.indexOf(TABLE_EMBED_CLASS) < 0) return html || '';
 
-  if (typeof document === 'undefined') return html;
+  if (typeof document === 'undefined' || typeof DOMParser === 'undefined') return html;
 
-  const container = document.createElement('div');
-  container.innerHTML = html;
+  // Parse into an inert document: unlike a detached element of the live page,
+  // it loads no images and runs no event handlers found in the markup.
+  const parser = new DOMParser();
+  const container = parser.parseFromString(html, 'text/html').body;
 
   container.querySelectorAll(`.${TABLE_EMBED_CLASS}`).forEach((node) => {
     const table = node.querySelector('table');
@@ -139,9 +141,7 @@ export const tablesToContentHtml = (html: string): string => {
       });
       node.replaceWith(clone);
     } else if (stored) {
-      const temp = document.createElement('div');
-      temp.innerHTML = stored;
-      const cleanTable = temp.querySelector('table');
+      const cleanTable = parser.parseFromString(stored, 'text/html').body.querySelector('table');
       if (cleanTable) {
         node.replaceWith(cleanTable);
       } else {

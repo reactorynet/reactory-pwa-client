@@ -43,6 +43,10 @@ on:
 env:
   SUBMODULE_APP_CLIENT_ID: ${{ secrets.SUBMODULE_APP_CLIENT_ID }}
 
+# The job only checks out code and builds images locally.
+permissions:
+  contents: read
+
 jobs:
   build-static:
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
