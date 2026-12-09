@@ -38,7 +38,15 @@ fi
 echo "Building Reactory Web Client key: [$REACTORY_CONFIG_ID] target: $REACTORY_ENV_ID"
 bash ./bin/generate.sh "$REACTORY_CONFIG_ID" "$REACTORY_ENV_ID" || { echo "❌ Error: generate.sh failed" >&2; exit 1; }
 
-NODE_PATH=./src env-cmd -f "$ENV_FILE" npx babel-node scripts/build.ts --presets @babel/env --extensions ".js,.ts" --max_old_space_size=2000000 || { echo "❌ Error: the client build failed" >&2; exit 1; }
+# The webpack heap limit in MB. A bounded heap makes V8 collect garbage instead of growing
+# until the machine (or a CI runner's memory limit) runs out. Raise it for a larger app with
+# REACTORY_BUILD_MAX_OLD_SPACE_MB.
+BUILD_MAX_OLD_SPACE_MB=${REACTORY_BUILD_MAX_OLD_SPACE_MB:-4096}
+case "$BUILD_MAX_OLD_SPACE_MB" in
+  ''|*[!0-9]*) echo "❌ Error: REACTORY_BUILD_MAX_OLD_SPACE_MB must be a whole number of MB" >&2; exit 1 ;;
+esac
+
+NODE_PATH=./src env-cmd -f "$ENV_FILE" npx babel-node scripts/build.ts --presets @babel/env --extensions ".js,.ts" --max_old_space_size="$BUILD_MAX_OLD_SPACE_MB" || { echo "❌ Error: the client build failed" >&2; exit 1; }
 
 BUILD_DIR="./build/$REACTORY_CONFIG_ID/$REACTORY_ENV_ID"
 if [ ! -f "$BUILD_DIR/index.html" ]; then

@@ -29,6 +29,9 @@ This script sets the environment variable NODE_PATH to the ./src directory, then
 env-cmd -f sets the environment variables to the ones specified in the .env.${2:-local} file in the ./config/env/${1:-reactory}/ directory.
 node runs the build.js file using Node.js.
 --max_old_space_size=4096 sets the maximum heap size for the Node.js process.
+The heap limit is 4096 MB unless `REACTORY_BUILD_MAX_OLD_SPACE_MB` sets another. A bounded heap makes V8 collect garbage instead of growing until the machine, or a CI runner's memory limit, runs out.
+Terser minifies in worker threads inside the same process, outside that heap limit. `REACTORY_BUILD_TERSER_PARALLEL` sets how many (default 4; 0 or 1 minifies on the main thread). Its upstream default of one per CPU counts the host's CPUs inside a container, which can run a container with a memory limit out of memory.
+The build also type-checks in a separate process with its own 2 GB heap. `REACTORY_BUILD_TYPECHECK=false` leaves that out, for a pipeline that runs `yarn typecheck` on its own.
 The :${1:-reactory} and ${2:-local} syntax sets default values of reactory and local respectively if no arguments are passed to the script.
 
 ## deploy.sh
