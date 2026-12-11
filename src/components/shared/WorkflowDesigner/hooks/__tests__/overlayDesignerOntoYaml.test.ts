@@ -28,6 +28,11 @@ const SOURCE = {
         steps: [{ id: 'tick', type: 'set_variable', config: { name: 'n', value: 'next' } }],
       },
     },
+    {
+      id: 'order',
+      type: 'saga',
+      config: { steps: [{ id: 'reserve', type: 'log', config: { message: 'reserve stock' } }] },
+    },
   ],
 };
 
@@ -103,10 +108,13 @@ describe('overlayDesignerOntoYaml', () => {
   });
 
   it('keeps steps the designer never loaded and does not add its Start and End markers', () => {
-    const saved = overlayDesignerOntoYaml(load());
+    const definition = load();
+    expect(definition.steps.map(step => step.id)).not.toContain('reserve');
+
+    const saved = overlayDesignerOntoYaml(definition);
     const ids = allSteps(saved.steps).map(step => step.id);
 
-    expect(ids).toContain('tick');
+    expect(ids).toContain('reserve');
     expect(ids).not.toContain('__start__');
     expect(ids).not.toContain('__end__');
   });
@@ -187,9 +195,14 @@ describe('overlayDesignerOntoYaml', () => {
     expect(findStep(withoutNo, 'no')).toBeUndefined();
     expect(findStep(withoutNo, 'tick')).toBeDefined();
 
+    const withoutTick = overlayDesignerOntoYaml(removeStep(load(), 'tick'));
+    expect(findStep(withoutTick, 'tick')).toBeUndefined();
+    expect(findStep(withoutTick, 'poll').config.steps).toEqual([]);
+
     const withoutLoop = overlayDesignerOntoYaml(removeStep(load(), 'poll'));
     expect(findStep(withoutLoop, 'poll')).toBeUndefined();
     expect(findStep(withoutLoop, 'tick')).toBeUndefined();
+    expect(findStep(withoutLoop, 'reserve')).toBeDefined();
   });
 
   it('adds a step created in the designer', () => {
