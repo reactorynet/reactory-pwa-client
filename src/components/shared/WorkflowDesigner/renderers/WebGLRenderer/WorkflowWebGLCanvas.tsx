@@ -34,7 +34,7 @@ function hexToNumber(hex: string): number {
   return Number.parseInt(hex.replace('#', ''), 16);
 }
 
-export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
+function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
   const {
     definition,
     stepLibrary,
@@ -151,6 +151,35 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
     }
   }, []);
 
+  // Pan and wheel zoom move the camera straight away and hand the designer at
+  // most one viewport per frame: a designer render for every mouse event was
+  // the main cost of panning.
+  const liveViewportRef = useRef(viewport);
+  const appliedViewportRef = useRef<typeof viewport | null>(null);
+  const sentViewportRef = useRef<typeof viewport | null>(null);
+  const viewportFrameRef = useRef<number | null>(null);
+
+  const cancelViewportFrame = useCallback(() => {
+    if (viewportFrameRef.current !== null) {
+      cancelAnimationFrame(viewportFrameRef.current);
+      viewportFrameRef.current = null;
+    }
+  }, []);
+
+  const moveViewport = useCallback((next: typeof viewport) => {
+    liveViewportRef.current = next;
+    appliedViewportRef.current = next;
+    updateViewport(next);
+
+    if (viewportFrameRef.current === null) {
+      viewportFrameRef.current = requestAnimationFrame(() => {
+        viewportFrameRef.current = null;
+        sentViewportRef.current = liveViewportRef.current;
+        onViewportChange(liveViewportRef.current);
+      });
+    }
+  }, [updateViewport, onViewportChange]);
+
   // Helper to mark interaction start - hides labels immediately
   const markInteractionStart = useCallback(() => {
     // Clear any pending "end interaction" timer
@@ -191,6 +220,7 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
         clearTimeout(interactionTimeoutRef.current);
       }
       cancelPreviewFrame();
+      cancelViewportFrame();
       dispose();
     };
   }, []);
@@ -202,11 +232,16 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
     }
   }, [definition.steps, definition.connections, stepLibrary, isInitialized]);
 
-  // Update viewport
+  // Update viewport. A viewport this canvas sent (or already applied) is skipped;
+  // any other one, such as the toolbar's zoom buttons, wins over a pending pan.
   useEffect(() => {
-    if (isInitialized) {
-      updateViewport(viewport);
-    }
+    if (!isInitialized) return;
+    if (viewport === sentViewportRef.current || viewport === appliedViewportRef.current) return;
+
+    cancelViewportFrame();
+    liveViewportRef.current = viewport;
+    appliedViewportRef.current = viewport;
+    updateViewport(viewport);
   }, [viewport, isInitialized]);
 
   // Update selection
@@ -490,41 +525,42 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
   const handleCanvasDrag = useCallback((delta: Point) => {
     // Hide labels during pan to prevent visual glitches
     markInteractionStart();
-    
+
     // Pan the viewport
-    const newViewport = {
-      ...viewport,
-      panX: viewport.panX + delta.x,
-      panY: viewport.panY + delta.y
-    };
-    onViewportChange(newViewport);
-    
+    const current = liveViewportRef.current;
+    moveViewport({
+      ...current,
+      panX: current.panX + delta.x,
+      panY: current.panY + delta.y
+    });
+
     // Schedule showing labels after pan stops (debounced)
     markInteractionEnd();
-  }, [viewport, onViewportChange, markInteractionStart, markInteractionEnd]);
+  }, [moveViewport, markInteractionStart, markInteractionEnd]);
 
   // Handle zoom
   const handleZoom = useCallback((zoomDelta: number, center: Point) => {
     // Hide labels during zoom to prevent visual glitches
     markInteractionStart();
-    
-    const newZoom = Math.max(0.1, Math.min(3, viewport.zoom * (1 + zoomDelta)));
-    
-    // Zoom toward mouse position
-    const zoomRatio = newZoom / viewport.zoom;
-    const newPanX = center.x - (center.x - viewport.panX) * zoomRatio;
-    const newPanY = center.y - (center.y - viewport.panY) * zoomRatio;
 
-    onViewportChange({
-      ...viewport,
+    const current = liveViewportRef.current;
+    const newZoom = Math.max(0.1, Math.min(3, current.zoom * (1 + zoomDelta)));
+
+    // Zoom toward mouse position
+    const zoomRatio = newZoom / current.zoom;
+    const newPanX = center.x - (center.x - current.panX) * zoomRatio;
+    const newPanY = center.y - (center.y - current.panY) * zoomRatio;
+
+    moveViewport({
+      ...current,
       zoom: newZoom,
       panX: newPanX,
       panY: newPanY
     });
-    
+
     // Schedule showing labels after zoom stops (debounced)
     markInteractionEnd();
-  }, [viewport, onViewportChange, markInteractionStart, markInteractionEnd]);
+  }, [moveViewport, markInteractionStart, markInteractionEnd]);
 
   // Handle context menu
   const handleStepContextMenu = useCallback((stepId: string, event: WebGLInteractionEvent) => {
@@ -846,3 +882,6 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
     </Box>
   );
 }
+
+// Skips designer renders that leave its props unchanged, such as panel resizing.
+export default React.memo(WorkflowWebGLCanvas);

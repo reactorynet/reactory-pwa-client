@@ -22,7 +22,12 @@ export default function PropertyForm(props: Readonly<PropertyFormProps>) {
     React: Reactory.React
   }>(["react.React"]);
 
-  const { useMemo: useMemoReact, useCallback: useCallbackReact } = React;
+  const { useMemo: useMemoReact, useCallback: useCallbackReact, useRef: useRefReact } = React;
+
+  // A moved step is a new object with the same config, inputs and name; the
+  // form only depends on those, so it reads the rest of the step from here.
+  const stepRef = useRefReact(step);
+  stepRef.current = step;
 
   // Build form schema from step definition based on mode
   const formSchema = useMemoReact(() => {
@@ -67,7 +72,7 @@ export default function PropertyForm(props: Readonly<PropertyFormProps>) {
       env,
       environment: env,
     };
-  }, [step, mode]);
+  }, [step.inputs, step.config, step.name, mode]);
 
   // Build the form definition — kept in sync with step.type so switching steps
   // picks up the new schema and uiSchema.
@@ -87,6 +92,7 @@ export default function PropertyForm(props: Readonly<PropertyFormProps>) {
   // Handle form submission — rebuilds the full step from submitted formData
   // and propagates it up via onStepUpdate so the designer state is updated.
   const handleFormSubmit = useCallbackReact((submitData: any) => {
+    const step = stepRef.current;
     if (!step || readonly || !onStepUpdate) return;
 
     const submittedFormData: Record<string, unknown> =
@@ -112,13 +118,14 @@ export default function PropertyForm(props: Readonly<PropertyFormProps>) {
 
       onStepUpdate(updatedStep);
     }
-  }, [step, readonly, onStepUpdate, mode]);
+  }, [readonly, onStepUpdate, mode]);
 
   // Live onChange — calls onPropertyChange for each field that has changed.
   // Only used when a caller supplies onPropertyChange for field-level reactivity.
   const handleFormChange = useCallbackReact((data: { formData: Record<string, unknown> }) => {
     if (!data?.formData) return;
 
+    const step = stepRef.current;
     const newData = data.formData;
     const dataBag = mode === 'inputs' ? (step.inputs || {}) : (step.config || {});
 
@@ -128,7 +135,7 @@ export default function PropertyForm(props: Readonly<PropertyFormProps>) {
         onPropertyChange(key, value);
       }
     });
-  }, [step, mode, onPropertyChange]);
+  }, [mode, onPropertyChange]);
 
   // Transform validation errors to the format expected by ReactoryForm
   const formErrors = useMemoReact(() => {
@@ -145,6 +152,20 @@ export default function PropertyForm(props: Readonly<PropertyFormProps>) {
 
     return formErrorList.length > 0 ? formErrorList : undefined;
   }, [errors]);
+
+  // Re-rendering ReactoryForm is the costly part of the panel. Reusing the
+  // element lets React skip it when the panel re-renders for other reasons,
+  // such as the step being moved on the canvas.
+  // key={step.id} forces React to unmount/remount the form when the selected
+  // step changes, ensuring the new schema and uiSchema are applied correctly.
+  const form = useMemoReact(() => (formDefinition ? (
+    <ReactoryForm
+      key={`${step.id}_${mode}`}
+      formDef={formDefinition}
+      data={formData}
+      onSubmit={handleFormSubmit}
+    />
+  ) : null), [step.id, mode, formDefinition, formData, handleFormSubmit]);
 
   // All hooks must be called before any conditional return.
 
@@ -176,16 +197,7 @@ export default function PropertyForm(props: Readonly<PropertyFormProps>) {
   
   return (
     <div style={{ padding: '0 16px' }}>
-      {/*
-        key={step.id} forces React to unmount/remount the form when the selected
-        step changes, ensuring the new schema and uiSchema are applied correctly.
-      */}
-      <ReactoryForm
-        key={`${step.id}_${mode}`}
-        formDef={formDefinition}
-        data={formData}
-        onSubmit={handleFormSubmit}
-      />
+      {form}
 
       {/* Show warnings if any */}
       {warnings && warnings.length > 0 && (

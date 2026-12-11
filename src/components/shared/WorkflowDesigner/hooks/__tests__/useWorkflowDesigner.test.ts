@@ -168,6 +168,28 @@ describe('useWorkflowDesigner', () => {
     expect(result.current.isDirty).toBe(false);
   });
 
+  it('keeps the validation result when an edit leaves the findings unchanged', () => {
+    const initial = makeDefinition(3);
+    initial.steps[2] = { ...initial.steps[2], name: initial.steps[1].name };
+    const onValidationChange = jest.fn();
+    const { result } = setup(initial, { onValidationChange });
+    const flagged = result.current.validationResult;
+    const validate = result.current.validate;
+    expect(flagged.errors.map(e => e.stepId)).toEqual(['s1', 's2']);
+
+    act(() => { result.current.updateStep('s0', { position: { x: 900, y: 0 } }); });
+    expect(result.current.validationResult).toBe(flagged);
+    expect(onValidationChange).toHaveBeenLastCalledWith(flagged);
+
+    act(() => { result.current.updateStep('s2', { name: 'Unique' }); });
+    expect(result.current.validationResult).not.toBe(flagged);
+    expect(result.current.validationResult.errors).toEqual([]);
+    expect(onValidationChange).toHaveBeenLastCalledWith(result.current.validationResult);
+
+    expect(result.current.validate).toBe(validate);
+    expect(result.current.validate()).toBe(result.current.validationResult);
+  });
+
   it('ignores updates for unknown steps and connections without adding history', () => {
     const initial = makeDefinition(2);
     const { result } = setup(initial);

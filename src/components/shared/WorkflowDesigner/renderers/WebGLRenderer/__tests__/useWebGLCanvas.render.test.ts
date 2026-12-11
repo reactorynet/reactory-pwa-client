@@ -9,7 +9,10 @@ import {
 } from '../../../types';
 
 const mockRender = jest.fn();
-const mockScene: { resize?: (width: number, height: number) => void } = {};
+const mockScene: {
+  resize?: (width: number, height: number) => void;
+  viewports: Array<{ bounds: { width: number; height: number } }>;
+} = { viewports: [] };
 const mockLabels: {
   options?: { onChange?: () => void };
   updateLabel: jest.Mock;
@@ -30,7 +33,9 @@ jest.mock('../SceneManager', () => {
       getContainer() { return this.container; }
       setPostRenderCallback() {}
       setResizeCallback(callback: (width: number, height: number) => void) { mockScene.resize = callback; }
-      setViewport() {}
+      private readonly bounds = { x: 0, y: 0, width: 760, height: 814 };
+      getViewport() { return { zoom: 1, panX: 0, panY: 0, bounds: this.bounds }; }
+      setViewport(viewport: { bounds: { width: number; height: number } }) { mockScene.viewports.push(viewport); }
       render() { mockRender(); }
       getMetrics() { return null; }
       dispose() {}
@@ -171,6 +176,21 @@ describe('useWebGLCanvas rendering', () => {
     act(() => { result.current.updateWorkflow([steps[0], makeStep('b', 40, 200)], [], library); });
     expect(mockLabels.updateLabel).toHaveBeenCalledTimes(3);
     expect(mockLabels.updateLabel.mock.calls[2][0]).toBe('b');
+  });
+
+  it('keeps the canvas size when the designer viewport carries placeholder bounds', () => {
+    const { result } = setup();
+
+    act(() => {
+      result.current.updateViewport({ zoom: 0.5, panX: 10, panY: 20, bounds: { x: 0, y: 0, width: 0, height: 0 } });
+    });
+
+    expect(mockScene.viewports[mockScene.viewports.length - 1]).toMatchObject({
+      zoom: 0.5,
+      panX: 10,
+      panY: 20,
+      bounds: { width: 760, height: 814 },
+    });
   });
 
   it('keeps step descriptions when only the selection changes', () => {

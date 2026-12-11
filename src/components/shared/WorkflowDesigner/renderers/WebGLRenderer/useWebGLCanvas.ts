@@ -638,8 +638,14 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
   /**
    * Update viewport
    */
-  const updateViewport = useCallback((viewport: CanvasViewport) => {
+  const updateViewport = useCallback((next: CanvasViewport) => {
     if (!isInitializedRef.current) return;
+
+    // The designer's viewport carries placeholder bounds; the canvas size belongs
+    // to the scene manager, which keeps it current on resize. Taking the
+    // designer's bounds collapsed the camera until the next resize.
+    const sceneBounds = sceneManagerRef.current?.getViewport().bounds;
+    const viewport = sceneBounds ? { ...next, bounds: sceneBounds } : next;
 
     sceneManagerRef.current?.setViewport(viewport);
     gridRendererRef.current?.update(viewport);

@@ -59,6 +59,29 @@ interface ServerValidationError {
 
 type YamlLoadStatus = 'SUCCESS' | 'PARTIAL' | 'NOT_FOUND' | 'IO_ERROR' | 'PARSE_ERROR' | 'REGISTRY_ERROR' | null;
 
+// The designer re-renders on every viewport and selection change; the closed
+// file dialogs have no reason to follow it.
+const MemoUserHomeFolder = React.memo(UserHomeFolder);
+const MemoServerFileExplorer = React.memo(ServerFileExplorer);
+
+const WORKFLOW_FILE_TYPES = [
+  '.json',
+  '.yaml',
+  '.yml',
+  'application/json',
+  'application/x-yaml',
+  'text/yaml',
+  'text/x-yaml'
+];
+
+function sameIds(a: Set<string>, b: Set<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const id of a) {
+    if (!b.has(id)) return false;
+  }
+  return true;
+}
+
 /**
  * Custom hook for loading YAML workflow definitions from the server.
  * Always returns a result object — check loadStatus and errors for failure details.
@@ -825,22 +848,22 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
     return definition.connections.filter(connection => selection.selectedConnections.has(connection.id));
   }, [definition.connections, selection.selectedConnections]);
 
-  // Handle step property updates
+  // The properties panel never edits layout, and its copy of a step may predate
+  // the latest move, so its updates must not carry position or size.
   const handleStepUpdate = useCallback((updatedStep: WorkflowStepDefinition) => {
-    updateStep(updatedStep.id, updatedStep);
+    const { position: _position, size: _size, ...changes } = updatedStep;
+    updateStep(updatedStep.id, changes);
   }, [updateStep]);
 
   // Handle connection updates
   const handleConnectionUpdate = useCallback((updatedConnection: WorkflowConnection) => {
-    // Update connection in definition
-    const newDefinition = {
-      ...definition,
-      connections: definition.connections.map(conn =>
+    updateDefinition(current => ({
+      ...current,
+      connections: current.connections.map(conn =>
         conn.id === updatedConnection.id ? updatedConnection : conn
       )
-    };
-    updateDefinition(newDefinition);
-  }, [updateDefinition, definition]);
+    }));
+  }, [updateDefinition]);
 
   // Handle manual validation trigger
   const handleValidate = useCallback(() => {
@@ -1115,8 +1138,23 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
     updateStep(stepId, { size });
   }, [updateStep]);
 
+  // The canvas registers these handlers once; reading the selection through a ref
+  // keeps them stable instead of re-registering on every selection change.
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+
+  const applySelection = useCallback((next: SelectionState) => {
+    const current = selectionRef.current;
+    if (sameIds(current.selectedSteps, next.selectedSteps) && sameIds(current.selectedConnections, next.selectedConnections)) {
+      return;
+    }
+    selectionRef.current = next;
+    setSelection(next);
+  }, [setSelection]);
+
   const handleCanvasStepSelect = useCallback((stepId: string, multi: boolean) => {
-    const newSelectedSteps: Set<string> = new Set(multi ? selection.selectedSteps : []);
+    const current = selectionRef.current;
+    const newSelectedSteps: Set<string> = new Set(multi ? current.selectedSteps : []);
 
     if (newSelectedSteps.has(stepId)) {
       newSelectedSteps.delete(stepId);
@@ -1124,12 +1162,12 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
       newSelectedSteps.add(stepId);
     }
 
-    setSelection({
+    applySelection({
       selectedSteps: newSelectedSteps,
-      selectedConnections: multi ? selection.selectedConnections : new Set<string>(),
+      selectedConnections: multi ? current.selectedConnections : new Set<string>(),
       selectionBounds: undefined
     });
-  }, [selection, setSelection]);
+  }, [applySelection]);
 
   const handleCanvasStepDoubleClick = useCallback((_stepId: string) => {
     setPropertiesPanelOpen(true);
@@ -1142,7 +1180,8 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
   }, [handleConnectionCreate]);
 
   const handleCanvasConnectionSelect = useCallback((connectionId: string, multi: boolean) => {
-    const newSelectedConnections: Set<string> = new Set(multi ? selection.selectedConnections : []);
+    const current = selectionRef.current;
+    const newSelectedConnections: Set<string> = new Set(multi ? current.selectedConnections : []);
 
     if (newSelectedConnections.has(connectionId)) {
       newSelectedConnections.delete(connectionId);
@@ -1150,22 +1189,22 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
       newSelectedConnections.add(connectionId);
     }
 
-    setSelection({
+    applySelection({
       selectedConnections: newSelectedConnections,
-      selectedSteps: multi ? selection.selectedSteps : new Set<string>(),
+      selectedSteps: multi ? current.selectedSteps : new Set<string>(),
       selectionBounds: undefined
     });
-  }, [selection, setSelection]);
+  }, [applySelection]);
 
   const handleCanvasClick = useCallback((_position: Point, modifiers: InteractionModifiers) => {
     if (!modifiers.ctrl && !modifiers.meta) {
-      setSelection({
+      applySelection({
         selectedSteps: new Set<string>(),
         selectedConnections: new Set<string>(),
         selectionBounds: undefined
       });
     }
-  }, [setSelection]);
+  }, [applySelection]);
 
   const handleStepLibraryStepDragStart = useCallback((_step: unknown) => {
     // Step drag start handled by StepItem
@@ -1737,7 +1776,7 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
       </Menu>
 
       {/* Load Workflow Dialog - User Workspace */}
-      <UserHomeFolder
+      <MemoUserHomeFolder
         open={showUserHomeFolderDialog}
         onClose={handleLoadDialogClose}
         reactory={reactory}
@@ -1748,22 +1787,14 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
       />
 
       {/* Load Workflow Dialog - Server Workspace */}
-      <ServerFileExplorer
+      <MemoServerFileExplorer
         open={showServerFileExplorerDialog}
         onClose={handleServerFileExplorerClose}
         reactory={reactory}
         serverPath="${APP_DATA_ROOT}/workflows"
         onFileSelection={handleServerFileSelection}
         selectionMode="single"
-        allowedFileTypes={[
-          '.json',
-          '.yaml',
-          '.yml',
-          'application/json',
-          'application/x-yaml',
-          'text/yaml',
-          'text/x-yaml'
-        ]}
+        allowedFileTypes={WORKFLOW_FILE_TYPES}
         title="Load Workflow from Server"
         readonly={true}
         il8n={undefined}

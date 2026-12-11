@@ -36,6 +36,30 @@ interface HistoryStore {
 
 type HistoryLabel = Pick<HistoryAction, 'type' | 'description'>;
 
+type ValidationFinding = ValidationResult['errors'][number];
+
+// Findings get a fresh random id on every validation run, so compare what they say.
+function sameFindings(a: ValidationFinding[], b: ValidationFinding[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((finding, i) => {
+    const other = b[i];
+    return finding.type === other.type
+      && finding.severity === other.severity
+      && finding.message === other.message
+      && finding.stepId === other.stepId
+      && finding.connectionId === other.connectionId
+      && finding.path === other.path
+      && finding.propertyPath === other.propertyPath;
+  });
+}
+
+function sameValidationResult(a: ValidationResult, b: ValidationResult): boolean {
+  return a.isValid === b.isValid
+    && sameFindings(a.errors, b.errors)
+    && sameFindings(a.warnings, b.warnings)
+    && sameFindings(a.infos ?? [], b.infos ?? []);
+}
+
 /**
  * Designer state is immutable with structural sharing: an edit copies only the
  * arrays and objects on the path to the change, and every other step keeps its
@@ -139,6 +163,8 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
     definitionRef.current = definition;
   }, [definition]);
 
+  const validationResultRef = useRef(validationResult);
+
   useEffect(() => {
     const errors = validateWorkflow(definition);
     const result: ValidationResult = {
@@ -148,8 +174,13 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
       infos: errors.filter(e => e.severity === 'info')
     };
 
-    setValidationResult(result);
-    onValidationChange?.(result);
+    // Most edits (a moved step, a changed property) leave the findings as they
+    // were; keeping the previous result avoids a second full designer render.
+    if (!sameValidationResult(validationResultRef.current, result)) {
+      validationResultRef.current = result;
+      setValidationResult(result);
+    }
+    onValidationChange?.(validationResultRef.current);
   }, [definition, onValidationChange]);
 
   useEffect(() => {
@@ -385,9 +416,7 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
     publishHistory();
   }, [applyDefinition, publishHistory]);
 
-  const validate = useCallback(() => {
-    return validationResult;
-  }, [validationResult]);
+  const validate = useCallback(() => validationResultRef.current, []);
 
   const reset = useCallback(() => {
     const defaultDef = createDefaultDefinition();

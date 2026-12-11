@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { useReactory } from "@reactory/client-core/api";
 import {
   WorkflowStepDefinition,
@@ -29,7 +30,7 @@ function setAtPath(
   return root;
 }
 
-export default function PropertiesPanel(props: PropertiesPanelProps) {
+function PropertiesPanel(props: PropertiesPanelProps) {
   const {
     selectedSteps,
     selectedConnections,
@@ -996,3 +997,7 @@ export default function PropertiesPanel(props: PropertiesPanelProps) {
     </Box>
   );
 }
+
+// The designer re-renders on every viewport change; this panel only needs to
+// follow the selection, the definition and validation.
+export default memo(PropertiesPanel);
