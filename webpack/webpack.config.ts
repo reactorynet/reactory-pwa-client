@@ -27,12 +27,30 @@ const ModuleNotFoundPlugin = require('react-dev-utils/ModuleNotFoundPlugin');
 const ForkTsCheckerWebpackPlugin = require('react-dev-utils/ForkTsCheckerWebpackPlugin');
 // Source maps are resource heavy and can cause out of memory issue for large source files.
 const shouldUseSourceMap = process.env.GENERATE_SOURCEMAP !== 'false';
+
+// Terser minifies in worker threads inside the build process, so their memory is not
+// bounded by the build's heap limit. Its default of one thread per CPU less one counts
+// every CPU of the host: inside a container with a CPU limit, that can be dozens of
+// threads and run the container out of memory. REACTORY_BUILD_TERSER_PARALLEL sets the
+// number of threads (0 or 1 minifies on the build's main thread); the default is 4.
+const terserParallel = (() => {
+  const configured = process.env.REACTORY_BUILD_TERSER_PARALLEL;
+  if (configured === undefined || configured === '') return 4;
+  if (!/^\d+$/.test(configured)) {
+    throw new Error(`REACTORY_BUILD_TERSER_PARALLEL must be a whole number, not "${configured}"`);
+  }
+  return Number(configured);
+})();
 // Some apps do not need the benefits of saving a web request, so not inlining the chunk
 // makes for a smoother build process.
 const shouldInlineRuntimeChunk = process.env.INLINE_RUNTIME_CHUNK !== 'false';
 
 // Check if TypeScript is setup
 const useTypeScript = fs.existsSync(paths.appTsConfig);
+// The type checker runs in its own process (with its own 2 GB heap) for the whole of the
+// build. REACTORY_BUILD_TYPECHECK=false leaves it out, for a build machine short of memory
+// whose pipeline already runs `yarn typecheck` separately.
+const shouldTypeCheck = useTypeScript && process.env.REACTORY_BUILD_TYPECHECK !== 'false';
 
 // style files regexes
 const cssRegex = /\.css$/;
@@ -240,11 +258,11 @@ export default function(webpackEnv): WebpackConfiguration {
               ascii_only: true,
             },
           },
-          // Use multi-process parallel running to improve the build speed
-          // Default number of concurrent runs: os.cpus().length - 1
+          // Parallel minification in worker threads, at most terserParallel of them (see
+          // above; Terser also caps it at os.cpus().length - 1).
           // Disabled on WSL (Windows Subsystem for Linux) due to an issue with Terser
           // https://github.com/webpack-contrib/terser-webpack-plugin/issues/21
-          parallel: !isWsl,                              
+          parallel: isWsl || terserParallel < 2 ? false : terserParallel,
         }),
         // This is only used in production mode
         // new OptimizeCSSAssetsPlugin({
@@ -605,7 +623,7 @@ export default function(webpackEnv): WebpackConfiguration {
         exclude: [/\.map$/, /asset-manifest\.json$/], // Exclude specific files from being precached
       }),
       // TypeScript type checking
-      useTypeScript &&
+      shouldTypeCheck &&
         new ForkTsCheckerWebpackPlugin({
           typescript: {
             typescriptPath: require.resolve('typescript')

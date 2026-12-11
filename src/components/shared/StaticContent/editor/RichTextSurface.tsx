@@ -83,11 +83,12 @@ const RichTextSurface = forwardRef<RichTextSurfaceHandle, RichTextSurfaceProps>(
     registerAllCustomBlots();
 
     // Value synchronization:
-    // When editing inside Quill, Quill emits innerHTML via handleChange.
-    // We convert it to semantic HTML and emit it to the host via onChange(content).
-    // When the host re-renders and passes that content back as `value`,
-    // we must pass `editorHtmlRef.current` back into ReactQuill, matching
-    // this.editor.root.innerHTML byte-for-byte. This prevents ReactQuill
+    // ReactQuill hands handleChange Quill's semantic HTML (getSemanticHTML,
+    // its default), never the raw editor markup with `<ol data-list>` bullets
+    // and `<div>` code lines. We convert the embeds and emit the result to the
+    // host via onChange(content). When the host re-renders and passes that
+    // content back as `value`, we must pass `editorHtmlRef.current` back into
+    // ReactQuill, matching its own copy byte-for-byte. This prevents ReactQuill
     // from triggering an unnecessary setEditorContents on every keystroke
     // or update pass, resolving the maximum update depth exceeded loop.
     const editorHtmlRef = useRef<string>(fullToEditorHtml(value));
@@ -153,11 +154,11 @@ const RichTextSurface = forwardRef<RichTextSurfaceHandle, RichTextSurfaceProps>(
             const parsed = parseReactoryTag(newTag);
             if (parsed) {
               target.setAttribute('data-reactory-fqn', parsed.fqn);
-              target.setAttribute('data-reactory-tag', newTag.replace(/"/g, '&quot;'));
+              target.setAttribute('data-reactory-tag', newTag);
               target.textContent = `⚛ ${parsed.fqn}`;
               const editor = getEditor();
               if (editor) {
-                handleChange(editor.root.innerHTML);
+                handleChange(editor.getSemanticHTML());
               }
             }
           });

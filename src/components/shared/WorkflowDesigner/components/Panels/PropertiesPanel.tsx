@@ -10,26 +10,59 @@ import {
 import PropertyForm from './PropertyForm';
 import ValidationSummary from './ValidationSummary';
 
-// Copies each container on the path so the step's previous config stays intact:
-// designer history keeps references to earlier definitions.
-function setAtPath(
+/**
+ * Keys that would reach Object.prototype (or a constructor) when used as a
+ * property name, so a property path containing one is never written.
+ */
+const isUnsafePathKey = (key: string): boolean =>
+  key === '__proto__' || key === 'constructor' || key === 'prototype';
+
+/**
+ * Writes `value` at the dotted `pathParts` under `root`, creating missing
+ * intermediate objects. Returns false, and writes nothing further, when a
+ * key is unsafe.
+ */
+export const setAtPath = (root: Record<string, unknown>, pathParts: string[], value: unknown): boolean => {
+  let target = root;
+  for (let i = 0; i < pathParts.length - 1; i++) {
+    const key = pathParts[i];
+    // Compared inline (not via isUnsafePathKey) so static analysis sees the guard.
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') return false;
+    if (!target[key]) {
+      target[key] = {};
+    }
+    target = target[key] as Record<string, unknown>;
+  }
+  const leaf = pathParts[pathParts.length - 1];
+  if (leaf === '__proto__' || leaf === 'constructor' || leaf === 'prototype') return false;
+  target[leaf] = value;
+  return true;
+};
+
+/**
+ * Copies `source` and each container on `pathParts` below it, so a write along
+ * that path leaves the step's previous config intact: designer history keeps
+ * references to earlier definitions.
+ */
+const copyAlongPath = (
   source: Record<string, unknown> | undefined,
-  path: string[],
-  value: unknown
-): Record<string, unknown> {
+  pathParts: string[]
+): Record<string, unknown> => {
   const root: Record<string, unknown> = { ...(source || {}) };
   let target = root;
-  for (let i = 0; i < path.length - 1; i++) {
-    const child = target[path[i]];
+  for (let i = 0; i < pathParts.length - 1; i++) {
+    const key = pathParts[i];
+    // Compared inline (not via isUnsafePathKey) so static analysis sees the guard.
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') break;
+    const child = target[key];
     const copy = Array.isArray(child)
       ? [...child]
       : (child && typeof child === 'object' ? { ...(child as Record<string, unknown>) } : {});
-    target[path[i]] = copy;
+    target[key] = copy;
     target = copy as Record<string, unknown>;
   }
-  target[path[path.length - 1]] = value;
   return root;
-}
+};
 
 function PropertiesPanel(props: PropertiesPanelProps) {
   const {
@@ -116,17 +149,24 @@ function PropertiesPanel(props: PropertiesPanelProps) {
     const stepLevelFields = ['name'];
     
     const pathParts = propertyPath.split('.');
+    if (pathParts.some(isUnsafePathKey)) return;
     const rootField = pathParts[0];
     
     if (stepLevelFields.includes(rootField) && pathParts.length === 1) {
       // Update step-level field directly
       (updatedStep as any)[rootField] = value;
     } else if (activeTab === 'inputs') {
-      updatedStep.inputs = setAtPath(updatedStep.inputs, pathParts, value);
+      const inputs = copyAlongPath(updatedStep.inputs, pathParts);
+      setAtPath(inputs, pathParts, value);
+      updatedStep.inputs = inputs;
     } else {
       // Mirror to properties for backward compat
-      updatedStep.config = setAtPath(updatedStep.config, pathParts, value);
-      updatedStep.properties = setAtPath(updatedStep.properties, pathParts, value);
+      const config = copyAlongPath(updatedStep.config, pathParts);
+      const properties = copyAlongPath(updatedStep.properties, pathParts);
+      setAtPath(config, pathParts, value);
+      setAtPath(properties, pathParts, value);
+      updatedStep.config = config;
+      updatedStep.properties = properties;
     }
 
     onStepUpdate(updatedStep);

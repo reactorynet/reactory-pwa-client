@@ -11,7 +11,7 @@ import {
 
 interface FormProps {
   data: Record<string, unknown>;
-  onSubmit: (submit: { formData: Record<string, unknown> }) => void;
+  onSubmit: (formData: Record<string, unknown>) => void;
 }
 
 const mockFormRenders: FormProps[] = [];
@@ -97,7 +97,7 @@ describe('PropertyForm', () => {
     const moved = { ...step, position: { x: 400, y: 260 } };
     rerender(<PropertyForm {...props} step={moved} />);
 
-    act(() => { mockFormRenders[0].onSubmit({ formData: { name: 'Guard', command: 'npm' } }); });
+    act(() => { mockFormRenders[0].onSubmit({ name: 'Guard', command: 'npm' }); });
 
     expect(props.onStepUpdate).toHaveBeenCalledWith(expect.objectContaining({
       name: 'Guard',

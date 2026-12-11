@@ -110,8 +110,12 @@ describe('useAsyncValidation', () => {
         resolveOne = res;
       });
 
+    // Stable reference required: with an inline literal every re-render (such as
+    // the one setRunning(false) causes) starts a new debounce, and a slow runner
+    // fires the validator again before the assertion, flipping running back on.
+    const formData = { x: 1 };
     const { result } = renderHook(() =>
-      useAsyncValidation({ validate, formData: { x: 1 }, debounceMs: 10 }),
+      useAsyncValidation({ validate, formData, debounceMs: 10 }),
     );
     expect(result.current.running).toBe(false);
     await act(async () => {
@@ -176,8 +180,9 @@ describe('useAsyncValidation', () => {
       });
     };
 
+    const formData = { x: 1 };
     const { unmount } = renderHook(() =>
-      useAsyncValidation({ validate, formData: { x: 1 }, debounceMs: 10 }),
+      useAsyncValidation({ validate, formData, debounceMs: 10 }),
     );
     await act(async () => {
       await wait(30);

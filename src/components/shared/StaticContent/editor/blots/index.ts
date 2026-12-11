@@ -39,12 +39,21 @@ export const fullToEditorHtml = (html: string): string => {
 };
 
 /**
- * Converts editor HTML (with embeds) back into pristine, semantic HTML
- * for database storage.
+ * Quill 2's getSemanticHTML writes every space in text as `&nbsp;`, so stored
+ * text would never wrap. A lone one becomes a plain space; in a run the first
+ * becomes a space and the rest stay non-breaking, so the run still shows.
+ */
+export const restoreSemanticSpaces = (html: string): string =>
+  html.replace(/(?:&nbsp;)+/g, (run) => ' ' + '&nbsp;'.repeat(run.length / '&nbsp;'.length - 1));
+
+/**
+ * Converts the editor's semantic HTML (Quill's getSemanticHTML, with embeds)
+ * into pristine HTML for database storage.
  */
 export const fullToContentHtml = (html: string): string => {
   if (!html) return '';
-  let processed = tablesToContentHtml(html);
+  let processed = restoreSemanticSpaces(html);
+  processed = tablesToContentHtml(processed);
   processed = reactoryToContentHtml(processed);
   return processed;
 };
