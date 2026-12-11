@@ -827,7 +827,10 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
 
   // Handle step property updates
   const handleStepUpdate = useCallback((updatedStep: WorkflowStepDefinition) => {
-    updateStep(updatedStep.id, updatedStep);
+    // The canvas owns layout. The properties panel commits a copy of the step
+    // taken before the edit settled, so its position and size may be stale.
+    const { position: _position, size: _size, ...updates } = updatedStep;
+    updateStep(updatedStep.id, updates);
   }, [updateStep]);
 
   // Handle connection updates
