@@ -1235,7 +1235,12 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
         flex: isInstanceMode ? 1 : undefined,
         minHeight: 0,
         backgroundColor: background.default,
-        overflow: 'hidden'
+        overflow: 'hidden',
+        // The user workspace panel slides over its nearest positioned
+        // ancestor. Without this that is the page body, so the open panel
+        // starts at the top of the page, under the app bar, which then
+        // covers the panel's header and its close button.
+        position: 'relative'
       }}
     >
       {/* Main Toolbar */}
