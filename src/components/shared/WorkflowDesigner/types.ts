@@ -704,7 +704,9 @@ export interface UseWorkflowDesignerReturn {
   isDirty: boolean;
   isSaving: boolean;
   // Actions
-  updateDefinition: (definition: WorkflowDefinition) => void;
+  updateDefinition: (definition: WorkflowDefinition | ((current: WorkflowDefinition) => WorkflowDefinition)) => void;
+  /** Adopt a definition read from storage as the saved state, with no undo history. */
+  replaceDefinition: (definition: WorkflowDefinition) => void;
   updateStep: (stepId: string, updates: Partial<WorkflowStepDefinition>) => void;
   addStep: (step: WorkflowStepDefinition) => void;
   removeStep: (stepId: string) => void;

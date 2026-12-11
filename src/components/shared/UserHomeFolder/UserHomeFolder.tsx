@@ -10,6 +10,7 @@ import {
   MobileFabs
 } from './components/shared';
 import UserHomeFolderHeader from './components/UserHomeFolderHeader';
+import UserHomeFolderPanel from './components/UserHomeFolderPanel';
 import { getParentPath, filterFiles } from './utils';
 import { Drawer as MuiDrawer } from '@mui/material';
 import FileEditor from '@reactory/client-core/components/shared/File';
@@ -240,7 +241,6 @@ const UserHomeFolder: React.FC<UserHomeFolderProps> = ({
   }>(["material-ui.Material"]);
 
   const {
-    Paper,
     Box,
     Typography,
     IconButton,
@@ -811,23 +811,7 @@ const UserHomeFolder: React.FC<UserHomeFolderProps> = ({
 
   return (
     <>
-      <Paper
-        elevation={3}
-        sx={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          transform: open ? 'translateX(0)' : 'translateX(100%)',
-          transition: 'transform 0.3s ease-in-out',
-          overflow: 'hidden',
-          display: 'flex',
-          flexDirection: 'column',
-          zIndex: 2,
-          backdropFilter: 'blur(10px) saturate(120%)'
-        }}
-      >
+      <UserHomeFolderPanel open={open}>
         {/* Header */}
         <UserHomeFolderHeader
           open={open}
@@ -1271,7 +1255,7 @@ const UserHomeFolder: React.FC<UserHomeFolderProps> = ({
           il8n={il8n}
           reactory={reactory}
         />
-      </Paper>
+      </UserHomeFolderPanel>
       {previewDrawer}
     </>
   );

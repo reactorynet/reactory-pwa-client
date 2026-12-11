@@ -34,7 +34,7 @@ function hexToNumber(hex: string): number {
   return Number.parseInt(hex.replace('#', ''), 16);
 }
 
-export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
+function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
   const {
     definition,
     stepLibrary,
@@ -72,7 +72,9 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
   const { background } = reactory.muiTheme.palette;
 
   // Metrics state
-  const [metrics, setMetrics] = useState<{ fps: number; steps: number } | null>(null);
+  // Frames are drawn only when something changes, so frames per second says
+  // little; the cost of the last frame does.
+  const [metrics, setMetrics] = useState<{ frameTime: number; drawCalls: number; steps: number } | null>(null);
 
   // Port hover/label overlay state
   const [hoveredPort, setHoveredPort] = useState<HoveredPortInfo | null>(null);
@@ -128,6 +130,58 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
   // Ref for step drag offset (absolute drag calculation to prevent stickiness/drifting)
   const stepDragOffsetRef = useRef<Point | null>(null);
 
+  // While a step is dragged its position lives here and is drawn straight into
+  // the scene; designer state (and undo history) receives one move on drop.
+  // Committing on every mouse move re-rendered the whole designer per event.
+  const dragPreviewRef = useRef<{ stepId: string; position: Point; originalPosition: Point } | null>(null);
+  const previewFrameRef = useRef<number | null>(null);
+  const latestWorkflowRef = useRef({ definition, stepLibrary });
+  latestWorkflowRef.current = { definition, stepLibrary };
+
+  const withDragPreview = useCallback((steps: typeof definition.steps) => {
+    const preview = dragPreviewRef.current;
+    if (!preview) return steps;
+    return steps.map(step => (
+      step.id === preview.stepId ? { ...step, position: preview.position } : step
+    ));
+  }, []);
+
+  const cancelPreviewFrame = useCallback(() => {
+    if (previewFrameRef.current !== null) {
+      cancelAnimationFrame(previewFrameRef.current);
+      previewFrameRef.current = null;
+    }
+  }, []);
+
+  // Pan and wheel zoom move the camera straight away and hand the designer at
+  // most one viewport per frame: a designer render for every mouse event was
+  // the main cost of panning.
+  const liveViewportRef = useRef(viewport);
+  const appliedViewportRef = useRef<typeof viewport | null>(null);
+  const sentViewportRef = useRef<typeof viewport | null>(null);
+  const viewportFrameRef = useRef<number | null>(null);
+
+  const cancelViewportFrame = useCallback(() => {
+    if (viewportFrameRef.current !== null) {
+      cancelAnimationFrame(viewportFrameRef.current);
+      viewportFrameRef.current = null;
+    }
+  }, []);
+
+  const moveViewport = useCallback((next: typeof viewport) => {
+    liveViewportRef.current = next;
+    appliedViewportRef.current = next;
+    updateViewport(next);
+
+    if (viewportFrameRef.current === null) {
+      viewportFrameRef.current = requestAnimationFrame(() => {
+        viewportFrameRef.current = null;
+        sentViewportRef.current = liveViewportRef.current;
+        onViewportChange(liveViewportRef.current);
+      });
+    }
+  }, [updateViewport, onViewportChange]);
+
   // Helper to mark interaction start - hides labels immediately
   const markInteractionStart = useCallback(() => {
     // Clear any pending "end interaction" timer
@@ -167,6 +221,8 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
       if (interactionTimeoutRef.current) {
         clearTimeout(interactionTimeoutRef.current);
       }
+      cancelPreviewFrame();
+      cancelViewportFrame();
       dispose();
     };
   }, []);
@@ -174,15 +230,20 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
   // Update workflow data when definition changes
   useEffect(() => {
     if (isInitialized) {
-      updateWorkflow(definition.steps, definition.connections, stepLibrary);
+      updateWorkflow(withDragPreview(definition.steps), definition.connections, stepLibrary);
     }
   }, [definition.steps, definition.connections, stepLibrary, isInitialized]);
 
-  // Update viewport
+  // Update viewport. A viewport this canvas sent (or already applied) is skipped;
+  // any other one, such as the toolbar's zoom buttons, wins over a pending pan.
   useEffect(() => {
-    if (isInitialized) {
-      updateViewport(viewport);
-    }
+    if (!isInitialized) return;
+    if (viewport === sentViewportRef.current || viewport === appliedViewportRef.current) return;
+
+    cancelViewportFrame();
+    liveViewportRef.current = viewport;
+    appliedViewportRef.current = viewport;
+    updateViewport(viewport);
   }, [viewport, isInitialized]);
 
   // Update selection
@@ -224,7 +285,8 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
       const currentMetrics = getMetrics();
       if (currentMetrics) {
         setMetrics({
-          fps: currentMetrics.fps,
+          frameTime: currentMetrics.frameTime,
+          drawCalls: currentMetrics.drawCalls,
           steps: currentMetrics.visibleSteps || definition.steps.length
         });
       }
@@ -257,14 +319,19 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
         x: position.x - step.position.x,
         y: position.y - step.position.y
       };
+      dragPreviewRef.current = {
+        stepId,
+        position: step.position,
+        originalPosition: step.position
+      };
     }
   }, [readonly, definition.steps, onStepSelect, markInteractionStart]);
 
   const handleStepDrag = useCallback((stepId: string, position: Point, delta: Point) => {
     if (readonly) return;
-    
-    const step = definition.steps.find(s => s.id === stepId);
-    if (step && stepDragOffsetRef.current) {
+
+    const preview = dragPreviewRef.current;
+    if (preview && preview.stepId === stepId && stepDragOffsetRef.current) {
       let newPosition = {
         x: position.x - stepDragOffsetRef.current.x,
         y: position.y - stepDragOffsetRef.current.y
@@ -278,14 +345,33 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
         };
       }
 
-      onStepMove(stepId, newPosition);
+      if (newPosition.x === preview.position.x && newPosition.y === preview.position.y) return;
+      preview.position = newPosition;
+
+      if (previewFrameRef.current === null) {
+        previewFrameRef.current = requestAnimationFrame(() => {
+          previewFrameRef.current = null;
+          const { definition: latest, stepLibrary: library } = latestWorkflowRef.current;
+          updateWorkflow(withDragPreview(latest.steps), latest.connections, library);
+        });
+      }
     }
-  }, [readonly, definition.steps, snapToGrid, onStepMove]);
+  }, [readonly, snapToGrid, updateWorkflow, withDragPreview]);
 
   const handleStepDragEnd = useCallback((stepId: string, position: Point) => {
+    cancelPreviewFrame();
+    const preview = dragPreviewRef.current;
+    dragPreviewRef.current = null;
     stepDragOffsetRef.current = null;
+
+    if (preview && (
+      preview.position.x !== preview.originalPosition.x ||
+      preview.position.y !== preview.originalPosition.y
+    )) {
+      onStepMove(preview.stepId, preview.position);
+    }
     markInteractionEnd();
-  }, [markInteractionEnd]);
+  }, [markInteractionEnd, cancelPreviewFrame, onStepMove]);
 
   // Handle connection click
   const handleConnectionClick = useCallback((connectionId: string, event: WebGLInteractionEvent) => {
@@ -442,41 +528,42 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
   const handleCanvasDrag = useCallback((delta: Point) => {
     // Hide labels during pan to prevent visual glitches
     markInteractionStart();
-    
+
     // Pan the viewport
-    const newViewport = {
-      ...viewport,
-      panX: viewport.panX + delta.x,
-      panY: viewport.panY + delta.y
-    };
-    onViewportChange(newViewport);
-    
+    const current = liveViewportRef.current;
+    moveViewport({
+      ...current,
+      panX: current.panX + delta.x,
+      panY: current.panY + delta.y
+    });
+
     // Schedule showing labels after pan stops (debounced)
     markInteractionEnd();
-  }, [viewport, onViewportChange, markInteractionStart, markInteractionEnd]);
+  }, [moveViewport, markInteractionStart, markInteractionEnd]);
 
   // Handle zoom
   const handleZoom = useCallback((zoomDelta: number, center: Point) => {
     // Hide labels during zoom to prevent visual glitches
     markInteractionStart();
-    
-    const newZoom = Math.max(0.1, Math.min(3, viewport.zoom * (1 + zoomDelta)));
-    
-    // Zoom toward mouse position
-    const zoomRatio = newZoom / viewport.zoom;
-    const newPanX = center.x - (center.x - viewport.panX) * zoomRatio;
-    const newPanY = center.y - (center.y - viewport.panY) * zoomRatio;
 
-    onViewportChange({
-      ...viewport,
+    const current = liveViewportRef.current;
+    const newZoom = Math.max(0.1, Math.min(3, current.zoom * (1 + zoomDelta)));
+
+    // Zoom toward mouse position
+    const zoomRatio = newZoom / current.zoom;
+    const newPanX = center.x - (center.x - current.panX) * zoomRatio;
+    const newPanY = center.y - (center.y - current.panY) * zoomRatio;
+
+    moveViewport({
+      ...current,
       zoom: newZoom,
       panX: newPanX,
       panY: newPanY
     });
-    
+
     // Schedule showing labels after zoom stops (debounced)
     markInteractionEnd();
-  }, [viewport, onViewportChange, markInteractionStart, markInteractionEnd]);
+  }, [moveViewport, markInteractionStart, markInteractionEnd]);
 
   // Handle context menu
   const handleStepContextMenu = useCallback((stepId: string, event: WebGLInteractionEvent) => {
@@ -710,7 +797,10 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
           }}
         >
           <Typography variant="caption" sx={{ display: 'block' }}>
-            FPS: {metrics.fps}
+            Last frame: {metrics.frameTime.toFixed(1)} ms
+          </Typography>
+          <Typography variant="caption" sx={{ display: 'block' }}>
+            Draw calls: {metrics.drawCalls}
           </Typography>
           <Typography variant="caption" sx={{ display: 'block' }}>
             Steps: {metrics.steps}
@@ -798,3 +888,6 @@ export default function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasP
     </Box>
   );
 }
+
+// Skips designer renders that leave its props unchanged, such as panel resizing.
+export default React.memo(WorkflowWebGLCanvas);

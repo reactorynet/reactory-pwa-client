@@ -5,7 +5,7 @@
  * handling initialization, updates, and cleanup.
  */
 
-import { useRef, useEffect, useCallback } from 'react';
+import { useRef, useEffect, useCallback, useState } from 'react';
 import { SceneManager } from './SceneManager';
 import { GridRenderer } from './GridRenderer';
 import { StepRenderer } from './StepRenderer';
@@ -16,6 +16,7 @@ import { InteractionManager } from './InteractionManager';
 import { CircuitComponentRenderer } from './CircuitComponentRenderer';
 import { CircuitTraceRenderer } from './CircuitTraceRenderer';
 import { CircuitLabelRenderer } from './CircuitLabelRenderer';
+import { calculateManhattanRoute } from './circuitRouting';
 import { CIRCUIT_COLORS, CIRCUIT_DIMENSIONS, getCircuitElement, calculateComponentBodyDimensions } from './CircuitTheme';
 import {
   SceneConfig,
@@ -40,6 +41,16 @@ import {
 } from '../../types';
 
 export type CanvasThemeMode = 'default' | 'circuit';
+
+// Keeps the first item per id, as Array.find did: built-in step types come first
+// in the library and win over a custom type that reuses their id.
+function indexById<T extends { id: string }>(items: T[]): Map<string, T> {
+  const index = new Map<string, T>();
+  for (const item of items) {
+    if (!index.has(item.id)) index.set(item.id, item);
+  }
+  return index;
+}
 
 export interface UseWebGLCanvasOptions {
   /** Scene configuration */
@@ -117,6 +128,11 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
 
   const containerRef = useRef<HTMLDivElement>(null);
   const isInitializedRef = useRef(false);
+  // Callers wait for this before drawing and wiring events; as state it re-renders
+  // them once the canvas is ready, even when nothing else about them changes.
+  const [isInitialized, setIsInitialized] = useState(false);
+  // The canvas whose restored WebGL context needs a fresh frame
+  const contextCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const themeModeRef = useRef<CanvasThemeMode>(themeMode);
   
   // Core renderers (always used)
@@ -140,10 +156,24 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
   
   // Step index tracker for circuit labels
   const stepIndexMapRef = useRef<Map<string, number>>(new Map());
-  
-  // Animation frame
-  const animationFrameRef = useRef<number | null>(null);
-  const needsRenderRef = useRef(false);
+
+  // Last label content sent per step, so unchanged labels are not rewritten on every update
+  const labelSignatureRef = useRef<Map<string, string>>(new Map());
+
+  // Selection updates redraw with the library of the last workflow update
+  const stepLibraryRef = useRef<StepDefinition[]>([]);
+
+  // The scene only changes when one of the update functions below runs, so a
+  // frame is drawn on request rather than continuously.
+  const renderFrameRef = useRef<number | null>(null);
+
+  const requestRender = useCallback(() => {
+    if (renderFrameRef.current !== null) return;
+    renderFrameRef.current = requestAnimationFrame(() => {
+      renderFrameRef.current = null;
+      sceneManagerRef.current?.render();
+    });
+  }, []);
 
   /**
    * Initialize all renderers
@@ -198,12 +228,12 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
       circuitComponentRef.current = circuitComponent;
       
       // Create circuit trace renderer (replaces ConnectionRenderer)
-      const circuitTrace = new CircuitTraceRenderer(scene);
+      const circuitTrace = new CircuitTraceRenderer(scene, { onChange: requestRender });
       circuitTraceRef.current = circuitTrace;
       
       // Create circuit label renderer (replaces CSS2DLabelRenderer)
       if (container) {
-        const circuitLabel = new CircuitLabelRenderer();
+        const circuitLabel = new CircuitLabelRenderer({ onChange: requestRender });
         circuitLabel.initialize(scene, container, camera);
         circuitLabelRef.current = circuitLabel;
         
@@ -215,7 +245,10 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
         // Set up resize callback
         sceneManager.setResizeCallback((width, height) => {
           circuitLabel.resize(width, height);
+          requestRender();
         });
+      } else {
+        sceneManager.setResizeCallback(requestRender);
       }
     } else {
       // === DEFAULT THEME MODE ===
@@ -250,12 +283,19 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
         // Set up resize callback
         sceneManager.setResizeCallback((width, height) => {
           css2dLabelRenderer.resize(width, height);
+          requestRender();
         });
+      } else {
+        sceneManager.setResizeCallback(requestRender);
       }
     }
 
     // Create interaction manager (used for both themes)
     const canvas = sceneManager.getCanvas();
+
+    // A lost context comes back empty, and nothing else asks for a frame then.
+    canvas?.addEventListener('webglcontextrestored', requestRender);
+    contextCanvasRef.current = canvas;
     
     if (canvas) {
       const interactionManager = new InteractionManager(mergedSceneConfig.interaction);
@@ -264,25 +304,10 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     }
 
     isInitializedRef.current = true;
+    setIsInitialized(true);
 
-    // Start render loop
-    startRenderLoop();
-  }, [sceneConfig, rendererConfig, showGrid, theme, themeMode]);
-
-  /**
-   * Start the render loop
-   */
-  const startRenderLoop = useCallback(() => {
-    const renderLoop = () => {
-      animationFrameRef.current = requestAnimationFrame(renderLoop);
-      
-      // Always render for smooth interaction
-      sceneManagerRef.current?.render();
-      needsRenderRef.current = false;
-    };
-    
-    renderLoop();
-  }, []);
+    requestRender();
+  }, [sceneConfig, rendererConfig, showGrid, theme, themeMode, requestRender]);
 
   /**
    * Calculate component body dimensions for port positioning.
@@ -306,11 +331,15 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     selection: SelectionState,
     validation: ValidationResult
   ): StepGeometryData[] => {
+    const definitionsByType = indexById(stepLibrary);
+    const stepsWithErrors = new Set(validation.errors.map(e => e.stepId));
+    const stepsWithWarnings = new Set(validation.warnings.map(e => e.stepId));
+
     return steps.map(step => {
-      const stepDef = stepLibrary.find(s => s.id === step.type);
+      const stepDef = definitionsByType.get(step.type);
       const isSelected = selection.selectedSteps.has(step.id);
-      const hasError = validation.errors.some(e => e.stepId === step.id);
-      const hasWarning = validation.warnings.some(e => e.stepId === step.id);
+      const hasError = stepsWithErrors.has(step.id);
+      const hasWarning = stepsWithWarnings.has(step.id);
 
       // Calculate port positions based on actual component body size
       const stepWidth = step.size?.width || 200;
@@ -396,10 +425,13 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     validation: ValidationResult,
     stepGeometry: StepGeometryData[]
   ): ConnectionGeometryData[] => {
-    console.log(`[WorkflowDesigner WebGL] Converting ${connections.length} connections to geometry`);
+    const stepsById = indexById(steps);
+    const geometryById = indexById(stepGeometry);
+    const connectionsWithErrors = new Set(validation.errors.map(e => e.connectionId));
+
     return connections.map(connection => {
-      const sourceStep = steps.find(s => s.id === connection.sourceStepId);
-      const targetStep = steps.find(s => s.id === connection.targetStepId);
+      const sourceStep = stepsById.get(connection.sourceStepId);
+      const targetStep = stepsById.get(connection.targetStepId);
 
       if (!sourceStep || !targetStep) {
         return null;
@@ -412,8 +444,8 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
 
       // Prefer the exact port worldPosition from stepGeometry (already computed per-port),
       // fall back to body-offset centre if the port is not found.
-      const sourceGeo = stepGeometry.find(g => g.id === connection.sourceStepId);
-      const targetGeo = stepGeometry.find(g => g.id === connection.targetStepId);
+      const sourceGeo = geometryById.get(connection.sourceStepId);
+      const targetGeo = geometryById.get(connection.targetStepId);
 
       const sourcePortGeo = sourceGeo?.outputPorts.find(p => p.id === connection.sourcePortId)
         ?? sourceGeo?.inputPorts.find(p => p.id === connection.sourcePortId);
@@ -449,7 +481,7 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
       }
 
       const isSelected = selection.selectedConnections.has(connection.id);
-      const hasError = validation.errors.some(e => e.connectionId === connection.id);
+      const hasError = connectionsWithErrors.has(connection.id);
 
       // Determine connection color
       let connectionColor = 0x666666; // default
@@ -481,9 +513,9 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     stepLibrary: StepDefinition[]
   ) => {
     if (!isInitializedRef.current) return;
-    console.log(`[WorkflowDesigner WebGL] updateWorkflow called with ${steps.length} steps, ${connections.length} connections`);
 
-    const selection = currentStateRef.current?.selection || { 
+    stepLibraryRef.current = stepLibrary;
+    const selection = currentStateRef.current?.selection || {
       selectedSteps: new Set<string>(), 
       selectedConnections: new Set<string>() 
     };
@@ -515,6 +547,7 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
             textRendererRef.current?.removeLabel(`step_${stepId}`);
           }
           stepIndexMapRef.current.delete(stepId);
+          labelSignatureRef.current.delete(stepId);
         }
       });
     }
@@ -529,22 +562,32 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
       circuitTraceRef.current?.updateTraces(connectionGeometry);
       
       // Update circuit labels with component designators
+      const definitionsByType = indexById(stepLibrary);
       stepGeometry.forEach((step, index) => {
         // Track step index for consistent labeling
         if (!stepIndexMapRef.current.has(step.id)) {
           stepIndexMapRef.current.set(step.id, stepIndexMapRef.current.size);
         }
         const stepIndex = stepIndexMapRef.current.get(step.id) || index;
-        
+
         // Get step definition for description
-        const stepDef = stepLibrary.find(def => def.id === step.stepType);
-        
+        const stepDef = definitionsByType.get(step.stepType);
+
         // Position is center of the step
-        const position = { 
-          x: step.position.x + step.size.width / 2, 
-          y: step.position.y + step.size.height / 2 
+        const position = {
+          x: step.position.x + step.size.width / 2,
+          y: step.position.y + step.size.height / 2
         };
-        
+        const inputPorts = step.inputPorts.map(p => p.id);
+        const outputPorts = step.outputPorts.map(p => p.id);
+
+        const signature = JSON.stringify([
+          position.x, position.y, step.label, step.stepType, stepIndex, step.selected,
+          step.hasError, step.hasWarning, stepDef?.description, inputPorts, outputPorts,
+        ]);
+        if (labelSignatureRef.current.get(step.id) === signature) return;
+        labelSignatureRef.current.set(step.id, signature);
+
         circuitLabelRef.current?.updateLabel(step.id, position, {
           name: step.label,
           type: step.stepType,
@@ -553,8 +596,8 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
           hasError: step.hasError,
           hasWarning: step.hasWarning,
           description: stepDef?.description,
-          inputPorts: step.inputPorts.map(p => p.id),
-          outputPorts: step.outputPorts.map(p => p.id),
+          inputPorts,
+          outputPorts,
         });
       });
     } else {
@@ -599,25 +642,42 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
 
     // Update render state for interaction manager
     // Include stepGeometry for accurate hit testing of ports
+    // Connections are hit-tested along the path that is actually drawn: the
+    // circuit theme routes traces between the ports, the default theme curves.
+    const connectionPaths = connectionGeometry.map(connection => ({
+      id: connection.id,
+      points: isCircuitMode
+        ? calculateManhattanRoute(connection.startPoint, connection.endPoint)
+        : connectionRendererRef.current?.getConnectionPath(connection)
+          ?? [connection.startPoint, connection.endPoint]
+    }));
+
     currentStateRef.current = {
       ...currentStateRef.current,
       steps,
       connections,
       stepGeometry,
+      connectionPaths,
       selection,
       validation
     } as WebGLRenderState;
 
     interactionManagerRef.current?.updateRenderState(currentStateRef.current);
-    
-    needsRenderRef.current = true;
-  }, [stepsToGeometry, connectionsToGeometry]);
+
+    requestRender();
+  }, [stepsToGeometry, connectionsToGeometry, requestRender]);
 
   /**
    * Update viewport
    */
-  const updateViewport = useCallback((viewport: CanvasViewport) => {
+  const updateViewport = useCallback((next: CanvasViewport) => {
     if (!isInitializedRef.current) return;
+
+    // The designer's viewport carries placeholder bounds; the canvas size belongs
+    // to the scene manager, which keeps it current on resize. Taking the
+    // designer's bounds collapsed the camera until the next resize.
+    const sceneBounds = sceneManagerRef.current?.getViewport().bounds;
+    const viewport = sceneBounds ? { ...next, bounds: sceneBounds } : next;
 
     sceneManagerRef.current?.setViewport(viewport);
     gridRendererRef.current?.update(viewport);
@@ -640,8 +700,8 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
       currentStateRef.current.viewport = viewport;
     }
 
-    needsRenderRef.current = true;
-  }, []);
+    requestRender();
+  }, [requestRender]);
 
   /**
    * Update selection state
@@ -651,12 +711,10 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
 
     currentStateRef.current.selection = selection;
 
-    // Re-render steps with new selection
-    const stepLibrary: StepDefinition[] = []; // Would need to be passed in or stored
     updateWorkflow(
       currentStateRef.current.steps,
       currentStateRef.current.connections,
-      stepLibrary
+      stepLibraryRef.current
     );
   }, [updateWorkflow]);
 
@@ -667,8 +725,8 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     if (!isInitializedRef.current || !currentStateRef.current) return;
 
     currentStateRef.current.validation = validation;
-    needsRenderRef.current = true;
-  }, []);
+    requestRender();
+  }, [requestRender]);
 
   /**
    * Set connection preview
@@ -701,8 +759,8 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
       }
     }
 
-    needsRenderRef.current = true;
-  }, []);
+    requestRender();
+  }, [requestRender]);
 
   /**
    * Set event handlers
@@ -716,8 +774,8 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
    */
   const setGridVisible = useCallback((visible: boolean) => {
     gridRendererRef.current?.setVisible(visible);
-    needsRenderRef.current = true;
-  }, []);
+    requestRender();
+  }, [requestRender]);
 
   /**
    * Set interaction state - hides labels during pan/drag to prevent visual glitches
@@ -751,10 +809,9 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
    * Dispose all resources
    */
   const dispose = useCallback(() => {
-    // Stop render loop
-    if (animationFrameRef.current) {
-      cancelAnimationFrame(animationFrameRef.current);
-      animationFrameRef.current = null;
+    if (renderFrameRef.current !== null) {
+      cancelAnimationFrame(renderFrameRef.current);
+      renderFrameRef.current = null;
     }
 
     // Dispose all renderers
@@ -787,10 +844,14 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     gridRendererRef.current = null;
     sceneManagerRef.current = null;
     stepIndexMapRef.current.clear();
+    labelSignatureRef.current.clear();
 
+    contextCanvasRef.current?.removeEventListener('webglcontextrestored', requestRender);
+    contextCanvasRef.current = null;
     isInitializedRef.current = false;
+    setIsInitialized(false);
     currentStateRef.current = null;
-  }, []);
+  }, [requestRender]);
 
   /**
    * Convert screen coordinates to world coordinates (data space)
@@ -843,6 +904,6 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     getStepGeometry,
     render,
     dispose,
-    isInitialized: isInitializedRef.current
+    isInitialized
   };
 }

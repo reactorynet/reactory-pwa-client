@@ -1,3 +1,5 @@
+import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useReactory } from "@reactory/client-core/api";
 import {
   WorkflowStepDefinition,
@@ -37,7 +39,32 @@ export const setAtPath = (root: Record<string, unknown>, pathParts: string[], va
   return true;
 };
 
-export default function PropertiesPanel(props: PropertiesPanelProps) {
+/**
+ * Copies `source` and each container on `pathParts` below it, so a write along
+ * that path leaves the step's previous config intact: designer history keeps
+ * references to earlier definitions.
+ */
+const copyAlongPath = (
+  source: Record<string, unknown> | undefined,
+  pathParts: string[]
+): Record<string, unknown> => {
+  const root: Record<string, unknown> = { ...(source || {}) };
+  let target = root;
+  for (let i = 0; i < pathParts.length - 1; i++) {
+    const key = pathParts[i];
+    // Compared inline (not via isUnsafePathKey) so static analysis sees the guard.
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') break;
+    const child = target[key];
+    const copy = Array.isArray(child)
+      ? [...child]
+      : (child && typeof child === 'object' ? { ...(child as Record<string, unknown>) } : {});
+    target[key] = copy;
+    target = copy as Record<string, unknown>;
+  }
+  return root;
+};
+
+function PropertiesPanel(props: PropertiesPanelProps) {
   const {
     selectedSteps,
     selectedConnections,
@@ -52,6 +79,9 @@ export default function PropertiesPanel(props: PropertiesPanelProps) {
   } = props;
 
   const reactory = useReactory();
+  // The panel is memoized and language is not one of its props; useTranslation
+  // re-renders it when the language changes.
+  const { t } = useTranslation();
   const {
     React,
     Material
@@ -126,22 +156,17 @@ export default function PropertiesPanel(props: PropertiesPanelProps) {
       // Update step-level field directly
       (updatedStep as any)[rootField] = value;
     } else if (activeTab === 'inputs') {
-      // Write to step.inputs
-      if (!updatedStep.inputs) {
-        updatedStep.inputs = {};
-      }
-      setAtPath(updatedStep.inputs, pathParts, value);
+      const inputs = copyAlongPath(updatedStep.inputs, pathParts);
+      setAtPath(inputs, pathParts, value);
+      updatedStep.inputs = inputs;
     } else {
-      // Write to step.config (and mirror to properties for backward compat)
-      if (!updatedStep.config) {
-        updatedStep.config = {};
-      }
-      if (!updatedStep.properties) {
-        updatedStep.properties = {};
-      }
-
-      setAtPath(updatedStep.config, pathParts, value);
-      setAtPath(updatedStep.properties, pathParts, value);
+      // Mirror to properties for backward compat
+      const config = copyAlongPath(updatedStep.config, pathParts);
+      const properties = copyAlongPath(updatedStep.properties, pathParts);
+      setAtPath(config, pathParts, value);
+      setAtPath(properties, pathParts, value);
+      updatedStep.config = config;
+      updatedStep.properties = properties;
     }
 
     onStepUpdate(updatedStep);
@@ -314,7 +339,7 @@ export default function PropertiesPanel(props: PropertiesPanelProps) {
       >
         <Typography variant="h6" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Settings />
-          {reactory.i18n.t("reactory.workflow.designer.propertiesPanel.title", "Properties")}
+          {t("reactory.workflow.designer.propertiesPanel.title", "Properties")}
         </Typography>
 
         {/* Selection Info */}
@@ -1016,3 +1041,7 @@ export default function PropertiesPanel(props: PropertiesPanelProps) {
     </Box>
   );
 }
+
+// The designer re-renders on every viewport change; this panel only needs to
+// follow the selection, the definition and validation.
+export default memo(PropertiesPanel);

@@ -381,7 +381,8 @@ export const CIRCUIT_CSS = `
     max-width: 360px;
     opacity: 0;
     transform: translateY(-10px) scale(0.95);
-    transition: opacity 0.2s ease, transform 0.2s ease;
+    /* No transform transition: CSS2D positions the popup through its transform. */
+    transition: opacity 0.2s ease;
   }
   
   .circuit-component-popup.visible {
@@ -482,7 +483,9 @@ export const CIRCUIT_CSS = `
     user-select: none;
     cursor: pointer;
     z-index: 10;
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
+    /* No transform transition: CSS2D positions every label through its transform,
+       so one would restart a transition on each label whenever the view moves. */
+    transition: box-shadow 0.15s ease;
   }
   
   .circuit-label:hover {
