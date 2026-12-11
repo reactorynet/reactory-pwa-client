@@ -1042,7 +1042,9 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
 
   // Ensure an End step exists. The load pipeline may already inject one (a real
   // `type: end` step); only synthesize a fresh one when it's genuinely absent.
-  let endStep = allSteps.find(s => s.type === 'end');
+  // Exits are wired into the workflow's own End, a top-level one; an End
+  // inside a branch only ends that path early.
+  let endStep = allSteps.find(s => s.type === 'end' && !s.metadata?.parentStepId);
   if (!endStep) {
     const endStepSize: Size = { width: 120, height: 60 };
     const lastY = allSteps.reduce((max, s) => Math.max(max, s.position.y), 0);
@@ -1149,7 +1151,8 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
     const wireToEnd = (stepId: string) => {
       if (wired.has(stepId) || stepId === endStepId) return;
       const stepObj = allSteps.find(s => s.id === stepId);
-      if (!stepObj) return;
+      // A path that reaches an End of its own has already finished.
+      if (!stepObj || stepObj.type === 'end') return;
       wired.add(stepId);
       allConnections.push({
         id: generateConnectionId(),
