@@ -512,6 +512,20 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
     );
   };
 
+  // AWS_SIGV4 (Amazon Bedrock): the server signs requests with its own AWS
+  // credentials, so there is nothing for a user to enter; the test calls AWS.
+  const renderAws = () => (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, alignItems: 'flex-start' }}>
+      <Typography variant="body2">
+        {t(
+          'reactor.client.providers.auth.aws',
+          "This provider uses the server's AWS credentials. There is nothing to enter here; an administrator sets its region and role."
+        )}
+      </Typography>
+      {renderTestButton()}
+    </Box>
+  );
+
   const renderNone = () => (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, alignItems: 'flex-start' }}>
       <Typography variant="body2">
@@ -540,6 +554,7 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
           {authMethod === 'API_KEY' && renderApiKey()}
           {authMethod === 'OAUTH_DEVICE' && renderOAuthDevice()}
           {authMethod === 'NONE' && renderNone()}
+          {authMethod === 'AWS_SIGV4' && renderAws()}
           {testResult && (
             <Alert severity={testResult.success ? 'success' : 'error'}>
               {testResult.success
