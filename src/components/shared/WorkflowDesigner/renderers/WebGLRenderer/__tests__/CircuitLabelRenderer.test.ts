@@ -148,6 +148,25 @@ describe('CircuitLabelRenderer', () => {
     expect(label.style.transform).toBe(positioned);
   });
 
+  it('leaves labels in place while the view moves and asks for a frame when it stops', () => {
+    const { renderer, container, onChange, render } = setup();
+    renderer.updateLabel('a', { x: 200, y: 100 }, options());
+    render();
+    const label = labelElement(container, 'a');
+    const before = label.style.transform;
+
+    renderer.setInteracting(true);
+    renderer.updateLabel('a', { x: 600, y: 400 }, options());
+    render();
+    expect(label.style.transform).toBe(before);
+
+    onChange.mockClear();
+    renderer.setInteracting(false);
+    expect(onChange).toHaveBeenCalled();
+    render();
+    expect(label.style.transform).not.toBe(before);
+  });
+
   it('shows step ids as text', () => {
     const { renderer, container, render } = setup();
     const id = '<img src=x onerror="alert(1)">';

@@ -503,6 +503,9 @@ export class CircuitLabelRenderer {
    * Render the CSS2D layer
    */
   render(camera: THREE.Camera): void {
+    // Labels are hidden while the view moves, yet positioning them makes the
+    // browser lay out every label, on screen or not, on every frame.
+    if (this.isInteracting) return;
     if (this.css2dRenderer && this.scene) {
       this.css2dRenderer.render(this.scene, camera);
     }
@@ -542,6 +545,9 @@ export class CircuitLabelRenderer {
         this.css2dRenderer.domElement.style.transition = 'opacity 0.05s ease-out';
       }
     } else {
+      // The labels skipped every frame of the interaction; ask for one that
+      // puts them in place before they fade back in.
+      this.onChange?.();
       // Show labels with a small delay after interaction ends
       // This allows the CSS2DRenderer to update positions before showing
       this.showLabelsTimeout = setTimeout(() => {
