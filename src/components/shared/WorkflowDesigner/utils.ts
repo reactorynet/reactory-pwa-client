@@ -659,12 +659,18 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
     // Preserve the original YAML type so round-tripping is lossless
     if (step.type !== designerType) metadata.yamlType = step.type;
 
+    const parsedConfig: Record<string, unknown> = typeof step.config === 'string'
+      ? (() => { try { return JSON.parse(step.config); } catch { return {}; } })()
+      : (step.config || {});
     const stepConfig: Record<string, unknown> = {
-      ...(typeof step.config === 'string' ? (() => { try { return JSON.parse(step.config); } catch { return {}; } })() : (step.config || {})),
+      ...parsedConfig,
       enabled: step.enabled ?? true,
       continueOnError: step.continueOnError ?? false,
-      timeout: step.timeout,
-      condition: step.condition,
+      // Most steps keep these in their own config (a branch or loop expression,
+      // a command's timeout); a step-level value wins only when there is one,
+      // and GraphQL reports a missing one as null.
+      timeout: step.timeout ?? parsedConfig.timeout,
+      condition: step.condition ?? parsedConfig.condition,
     };
 
     const stepInputs: Record<string, unknown> = typeof step.inputs === 'string'

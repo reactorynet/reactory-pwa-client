@@ -10,6 +10,7 @@ const SOURCE = {
   steps: [
     { id: 'greet', name: 'Greet', type: 'log', config: { message: 'hello', level: 'info' }, inputs: { who: 'world' } },
     { id: 'slow', type: 'cli_command', timeout: 30, config: { command: 'sleep 1' } },
+    { id: 'build', type: 'cli_command', config: { command: 'make', timeout: 5000 } },
     {
       id: 'check',
       type: 'condition',
@@ -141,6 +142,38 @@ describe('overlayDesignerOntoYaml', () => {
 
     expect(saved).toMatchObject({ description: 'Checks readiness', author: 'Ops' });
     expect(saved).not.toHaveProperty('tags');
+  });
+
+  it('writes a timeout or condition back where the source keeps it', () => {
+    let definition = load();
+    definition = editConfig(definition, 'build', { timeout: 9000 });
+    definition = editConfig(definition, 'poll', { condition: 'vars.n < 5' });
+
+    const saved = overlayDesignerOntoYaml(definition);
+
+    expect(findStep(saved, 'build')).toEqual({ id: 'build', type: 'cli_command', config: { command: 'make', timeout: 9000 }, designer: expect.anything() });
+    const poll = findStep(saved, 'poll');
+    expect(poll.config.condition).toBe('vars.n < 5');
+    expect(poll).not.toHaveProperty('condition');
+    expect(poll.config.steps.map((step: any) => step.id)).toEqual(['tick']);
+  });
+
+  it('keeps a new condition step expression in its config', () => {
+    const definition = load();
+    const template = definition.steps.find(step => step.id === 'check')!;
+    const added: WorkflowStepDefinition = {
+      ...template,
+      id: 'gate',
+      name: 'Gate',
+      config: { condition: 'vars.open', timeout: 100 },
+      metadata: undefined,
+    };
+
+    const saved = overlayDesignerOntoYaml({ ...definition, steps: [...definition.steps, added] });
+    const gate = findStep(saved, 'gate');
+
+    expect(gate.config).toEqual({ condition: 'vars.open', timeout: 100 });
+    expect(gate).not.toHaveProperty('condition');
   });
 
   it('removes a value the user cleared', () => {

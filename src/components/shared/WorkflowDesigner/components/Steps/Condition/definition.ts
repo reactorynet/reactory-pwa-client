@@ -44,21 +44,21 @@ export const ConditionStepDefinition: StepDefinition = {
         description: 'Name of the workflow step',
         default: 'Condition'
       },
-      expression: {
+      condition: {
         type: 'string',
         title: 'Condition Expression',
         description: 'JavaScript expression to evaluate',
         default: 'input.value > 0'
       }
     },
-    required: ['name', 'expression']
+    required: ['name', 'condition']
   },
   defaultProperties: {
     name: 'Condition',
-    expression: 'input.value > 0'
+    condition: 'input.value > 0'
   },
   uiSchema: {
-    expression: {
+    condition: {
       'ui:widget': 'RichEditorWidget',
       'ui:options': {
         format: 'javascript',

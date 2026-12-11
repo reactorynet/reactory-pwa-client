@@ -94,6 +94,15 @@ const STRUCTURAL_CONFIG_KEYS = new Set<string>([...NESTED_STEP_KEYS, 'branches']
 // The designer reads these from the YAML step itself into its config.
 const STEP_LEVEL_CONFIG_KEYS = new Set<string>(['enabled', 'continueOnError', 'timeout', 'condition']);
 
+// A field goes back where the source keeps it. Otherwise enabled and
+// continueOnError belong to the step, while timeout and condition are fields
+// of the step type's own config: a command's timeout, a branch expression.
+function belongsAtStepLevel(yamlStep: Record<string, unknown>, yamlConfig: Record<string, unknown> | null, key: string): boolean {
+  if (Object.prototype.hasOwnProperty.call(yamlStep, key)) return true;
+  if (yamlConfig && Object.prototype.hasOwnProperty.call(yamlConfig, key)) return false;
+  return key === 'enabled' || key === 'continueOnError';
+}
+
 // GraphQL returns null where the YAML has no value, so null and absent agree.
 function sameValue(a: unknown, b: unknown): boolean {
   return (a == null && b == null) || isEqual(a, b);
@@ -133,11 +142,7 @@ function overlayStepEdits(
   for (const key of Object.keys(config)) {
     if (STRUCTURAL_CONFIG_KEYS.has(key) || sameValue(config[key], loadedConfig[key])) continue;
     const yamlConfig = asRecord(yamlStep.config);
-    // A condition step keeps its expression in config; the step-level
-    // condition is a guard on whether the step runs at all.
-    const stepLevel = STEP_LEVEL_CONFIG_KEYS.has(key)
-      && !(key === 'condition' && yamlConfig && 'condition' in yamlConfig);
-    if (stepLevel) {
+    if (STEP_LEVEL_CONFIG_KEYS.has(key) && belongsAtStepLevel(yamlStep, yamlConfig, key)) {
       writeValue(yamlStep, key, config[key] === null ? undefined : config[key]);
     } else {
       const target = yamlConfig ?? {};
@@ -305,15 +310,15 @@ export function overlayDesignerOntoYaml(definition: WorkflowDefinition): any | n
   //    the designer's own config/type — they legitimately originate here.
   for (const [id, dStep] of designerStepsById) {
     if (yamlStepIds.has(id) || loadedStepsById.has(id)) continue;
+    // A new step's condition and timeout come from its type's own config fields.
     // @ts-ignore
-    const { enabled, continueOnError, timeout, condition, ...restConfig } =
+    const { enabled, continueOnError, ...restConfig } =
       (dStep.config && typeof dStep.config === 'object') ? dStep.config : {};
     const newStep: any = {
       id,
       type: (dStep.metadata as any)?.yamlType || dStep.type,
     };
     if (dStep.name && dStep.name !== id) newStep.name = dStep.name;
-    if (condition != null) newStep.condition = condition;
     if (Object.keys(restConfig).length > 0) newStep.config = restConfig;
     const designer: any = {};
     if (dStep.position) designer.position = { x: dStep.position.x, y: dStep.position.y };
