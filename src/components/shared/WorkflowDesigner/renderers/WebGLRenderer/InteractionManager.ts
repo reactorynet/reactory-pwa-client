@@ -19,6 +19,44 @@ import {
 } from './types';
 import { Point, Bounds, WorkflowStepDefinition } from '../../types';
 
+const PORT_HIT_RADIUS = 15;
+const CONNECTION_HIT_DISTANCE = 10;
+
+interface PortTarget {
+  stepId: string;
+  portId: string;
+  portType: 'input' | 'output';
+  position: Point;
+}
+
+interface StepTarget {
+  id: string;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+interface ConnectionTarget {
+  id: string;
+  start: Point;
+  end: Point;
+}
+
+/**
+ * Flat hit-test geometry derived from one render state. Building it once per
+ * state, instead of searching the step list for both ends of every connection
+ * on every hit test, keeps a hit test linear in the size of the workflow.
+ */
+interface HitTargets {
+  steps: WebGLRenderState['steps'];
+  connections: WebGLRenderState['connections'];
+  stepGeometry: WebGLRenderState['stepGeometry'];
+  portTargets: PortTarget[];
+  stepTargets: StepTarget[];
+  connectionTargets: ConnectionTarget[];
+}
+
 export class InteractionManager implements IInteractionManager {
   private canvas: HTMLCanvasElement | null = null;
   private camera: THREE.OrthographicCamera | null = null;
@@ -30,7 +68,14 @@ export class InteractionManager implements IInteractionManager {
   
   // Current render state (for hit testing)
   private renderState: WebGLRenderState | null = null;
-  
+  private hitTargets: HitTargets | null = null;
+
+  // What the pointer was last reported over, and the cursor last applied, so
+  // hover handlers and style writes only run when something actually changes.
+  private hoverKey = 'none';
+  private cursor = '';
+  private readonly scratchVector = new THREE.Vector3();
+
   // Interaction state
   private isDragging = false;
   private dragType: WebGLDragType = 'none';
@@ -139,9 +184,10 @@ export class InteractionManager implements IInteractionManager {
    */
   private handleMouseDown(event: MouseEvent): void {
     event.preventDefault();
-    
-    const screenPosition = this.getScreenPosition(event);
-    const worldPosition = this.screenToWorld(screenPosition);
+
+    const rect = this.canvas?.getBoundingClientRect();
+    const screenPosition = this.getScreenPosition(event, rect);
+    const worldPosition = this.screenToWorld(screenPosition, rect);
     const interactionEvent = this.createInteractionEvent(event, screenPosition, worldPosition);
     
     this.dragStartPosition = screenPosition;
@@ -159,8 +205,11 @@ export class InteractionManager implements IInteractionManager {
     this.lastClickPosition = screenPosition;
     
     // Perform hit test
-    const hitResult = this.hitTest(screenPosition);
-    
+    const hitResult = this.hitTestAt(screenPosition, worldPosition);
+
+    // Handlers clear hover feedback when a drag begins; report it afresh afterwards.
+    this.hoverKey = 'none';
+
     if (event.button === 0) { // Left click
       if (hitResult.type === 'step' && hitResult.id) {
         if (isDoubleClick) {
@@ -218,71 +267,98 @@ export class InteractionManager implements IInteractionManager {
    * Handle mouse move
    */
   private handleMouseMove(event: MouseEvent): void {
-    const screenPosition = this.getScreenPosition(event);
-    const worldPosition = this.screenToWorld(screenPosition);
-    
-    if (this.isDragging) {
-      const delta: Point = {
-        x: screenPosition.x - this.lastMousePosition.x,
-        y: screenPosition.y - this.lastMousePosition.y
-      };
-      
-      const worldDelta: Point = {
-        x: worldPosition.x - this.screenToWorld(this.lastMousePosition).x,
-        y: worldPosition.y - this.screenToWorld(this.lastMousePosition).y
-      };
-      
-      switch (this.dragType) {
-        case 'pan':
-          this.eventHandlers.onCanvasDrag?.(delta);
-          break;
-          
-        case 'step':
-          if (this.draggedStepId) {
-            this.eventHandlers.onStepDrag?.(this.draggedStepId, worldPosition, worldDelta);
-          }
-          break;
-          
-        case 'selection':
-          this.selectionCurrent = worldPosition;
-          if (this.selectionStart) {
-            const bounds: Bounds = {
-              x: Math.min(this.selectionStart.x, worldPosition.x),
-              y: Math.min(this.selectionStart.y, worldPosition.y),
-              width: Math.abs(worldPosition.x - this.selectionStart.x),
-              height: Math.abs(worldPosition.y - this.selectionStart.y)
-            };
-            this.eventHandlers.onSelectionChange?.(bounds);
-          }
-          break;
-          
-        case 'connection':
-          this.eventHandlers.onPortDrag?.(worldPosition);
-          break;
-      }
-      
-      this.lastMousePosition = screenPosition;
-    } else {
-      // Hover detection
-      const hitResult = this.hitTest(screenPosition);
-      
-      if (hitResult.type === 'step' && hitResult.id) {
-        this.eventHandlers.onStepHover?.(hitResult.id);
-      } else if (hitResult.type === 'connection' && hitResult.id) {
-        this.eventHandlers.onConnectionHover?.(hitResult.id);
-        this.eventHandlers.onStepHover?.(null);
-      } else if (hitResult.type === 'port' && hitResult.portInfo) {
-        this.eventHandlers.onPortHover?.(hitResult.portInfo);
-        this.eventHandlers.onStepHover?.(null);
-      } else {
-        this.eventHandlers.onStepHover?.(null);
-        this.eventHandlers.onConnectionHover?.(null);
-        this.eventHandlers.onPortHover?.(null);
-      }
+    if (!this.canvas) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const screenPosition = this.getScreenPosition(event, rect);
+
+    // The listener is on window so drags keep tracking outside the canvas;
+    // hovering over the rest of the page has nothing to hit.
+    if (!this.isDragging) {
+      const insideCanvas = screenPosition.x >= 0 && screenPosition.y >= 0 &&
+        screenPosition.x <= rect.width && screenPosition.y <= rect.height;
+      const hitResult = insideCanvas
+        ? this.hitTestAt(screenPosition, this.screenToWorld(screenPosition, rect))
+        : null;
+      this.reportHover(hitResult);
+      if (hitResult) this.setCursor(this.cursorForHit(hitResult));
+      return;
     }
+
+    const worldPosition = this.screenToWorld(screenPosition, rect);
+    const delta: Point = {
+      x: screenPosition.x - this.lastMousePosition.x,
+      y: screenPosition.y - this.lastMousePosition.y
+    };
+
+    const lastWorldPosition = this.screenToWorld(this.lastMousePosition, rect);
+    const worldDelta: Point = {
+      x: worldPosition.x - lastWorldPosition.x,
+      y: worldPosition.y - lastWorldPosition.y
+    };
     
-    // Update cursor
-    this.updateCursor(screenPosition);
+    switch (this.dragType) {
+      case 'pan':
+        this.eventHandlers.onCanvasDrag?.(delta);
+        break;
+        
+      case 'step':
+        if (this.draggedStepId) {
+          this.eventHandlers.onStepDrag?.(this.draggedStepId, worldPosition, worldDelta);
+        }
+        break;
+        
+      case 'selection':
+        this.selectionCurrent = worldPosition;
+        if (this.selectionStart) {
+          const bounds: Bounds = {
+            x: Math.min(this.selectionStart.x, worldPosition.x),
+            y: Math.min(this.selectionStart.y, worldPosition.y),
+            width: Math.abs(worldPosition.x - this.selectionStart.x),
+            height: Math.abs(worldPosition.y - this.selectionStart.y)
+          };
+          this.eventHandlers.onSelectionChange?.(bounds);
+        }
+        break;
+        
+      case 'connection':
+        this.eventHandlers.onPortDrag?.(worldPosition);
+        break;
+    }
+
+    this.lastMousePosition = screenPosition;
+    this.setCursor(this.cursorForDrag());
+  }
+
+  /**
+   * Tell the hover handlers what the pointer is over, only when that changes:
+   * a port hover hands React a new object, so repeating it re-rendered the
+   * canvas on every mouse move over the same port.
+   */
+  private reportHover(hitResult: HitTestResult | null): void {
+    let key = 'none';
+    if (hitResult?.type === 'step' && hitResult.id) {
+      key = `step:${hitResult.id}`;
+    } else if (hitResult?.type === 'connection' && hitResult.id) {
+      key = `connection:${hitResult.id}`;
+    } else if (hitResult?.type === 'port' && hitResult.portInfo) {
+      key = `port:${hitResult.portInfo.stepId}:${hitResult.portInfo.portId}`;
+    }
+    if (key === this.hoverKey) return;
+    this.hoverKey = key;
+
+    if (hitResult?.type === 'step' && hitResult.id) {
+      this.eventHandlers.onStepHover?.(hitResult.id);
+    } else if (hitResult?.type === 'connection' && hitResult.id) {
+      this.eventHandlers.onConnectionHover?.(hitResult.id);
+      this.eventHandlers.onStepHover?.(null);
+    } else if (hitResult?.type === 'port' && hitResult.portInfo) {
+      this.eventHandlers.onPortHover?.(hitResult.portInfo);
+      this.eventHandlers.onStepHover?.(null);
+    } else {
+      this.eventHandlers.onStepHover?.(null);
+      this.eventHandlers.onConnectionHover?.(null);
+      this.eventHandlers.onPortHover?.(null);
+    }
   }
   
   /**
@@ -435,96 +511,134 @@ export class InteractionManager implements IInteractionManager {
    * Perform hit test at screen position
    */
   hitTest(screenPosition: Point): HitTestResult {
+    return this.hitTestAt(screenPosition, this.screenToWorld(screenPosition));
+  }
+
+  /**
+   * Rebuild the flat hit-test geometry when the render state's steps,
+   * connections or port geometry change.
+   */
+  private getHitTargets(state: WebGLRenderState): HitTargets {
+    const cached = this.hitTargets;
+    if (cached && cached.steps === state.steps && cached.connections === state.connections &&
+        cached.stepGeometry === state.stepGeometry) {
+      return cached;
+    }
+
+    // Port positions come from the step geometry when available, which places
+    // them on the component's pins.
+    const portTargets: PortTarget[] = [];
+    for (const step of state.stepGeometry || state.steps) {
+      for (const port of step.inputPorts) {
+        portTargets.push({
+          stepId: step.id,
+          portId: port.id,
+          portType: 'input',
+          position: (port as { worldPosition?: Point }).worldPosition || {
+            x: step.position.x,
+            y: step.position.y + (step.size?.height || 100) / 2
+          }
+        });
+      }
+      for (const port of step.outputPorts) {
+        portTargets.push({
+          stepId: step.id,
+          portId: port.id,
+          portType: 'output',
+          position: (port as { worldPosition?: Point }).worldPosition || {
+            x: step.position.x + (step.size?.width || 200),
+            y: step.position.y + (step.size?.height || 100) / 2
+          }
+        });
+      }
+    }
+
+    const stepTargets: StepTarget[] = state.steps.map(step => ({
+      id: step.id,
+      left: step.position.x,
+      top: step.position.y,
+      right: step.position.x + (step.size?.width || 200),
+      bottom: step.position.y + (step.size?.height || 100)
+    }));
+
+    const stepsById = new Map<string, WorkflowStepDefinition>();
+    for (const step of state.steps) {
+      if (!stepsById.has(step.id)) stepsById.set(step.id, step);
+    }
+    const connectionTargets: ConnectionTarget[] = [];
+    for (const connection of state.connections) {
+      const sourceStep = stepsById.get(connection.sourceStepId);
+      const targetStep = stepsById.get(connection.targetStepId);
+      if (!sourceStep || !targetStep) continue;
+      connectionTargets.push({
+        id: connection.id,
+        start: {
+          x: sourceStep.position.x + (sourceStep.size?.width || 200),
+          y: sourceStep.position.y + (sourceStep.size?.height || 100) / 2
+        },
+        end: {
+          x: targetStep.position.x,
+          y: targetStep.position.y + (targetStep.size?.height || 100) / 2
+        }
+      });
+    }
+
+    this.hitTargets = {
+      steps: state.steps,
+      connections: state.connections,
+      stepGeometry: state.stepGeometry,
+      portTargets,
+      stepTargets,
+      connectionTargets
+    };
+    return this.hitTargets;
+  }
+
+  /**
+   * Hit test in priority order: ports (smallest targets), then the top-most
+   * step, then connections, then the canvas.
+   */
+  private hitTestAt(screenPosition: Point, worldPosition: Point): HitTestResult {
     if (!this.renderState) {
       return {
         type: 'canvas',
-        worldPosition: this.screenToWorld(screenPosition),
+        worldPosition,
         screenPosition,
         distance: Infinity
       };
     }
-    
-    const worldPosition = this.screenToWorld(screenPosition);
-    
-    // Check ports first (smallest targets, highest priority)
-    // Use stepGeometry if available for accurate port positions
-    const stepsForPortHitTest = this.renderState.stepGeometry || this.renderState.steps;
-    
-    for (const step of stepsForPortHitTest) {
-      // Check input ports - use worldPosition from geometry data
-      for (const port of step.inputPorts) {
-        // Use the pre-calculated worldPosition from the port geometry
-        const portWorldPos = (port as { worldPosition?: Point }).worldPosition || {
-          x: step.position.x,
-          y: step.position.y + (step.size?.height || 100) / 2
+
+    const { portTargets, stepTargets, connectionTargets } = this.getHitTargets(this.renderState);
+
+    for (const port of portTargets) {
+      const dist = Math.hypot(
+        worldPosition.x - port.position.x,
+        worldPosition.y - port.position.y
+      );
+      if (dist < PORT_HIT_RADIUS) {
+        return {
+          type: 'port',
+          portInfo: {
+            stepId: port.stepId,
+            portId: port.portId,
+            portType: port.portType,
+            position: port.position
+          },
+          worldPosition,
+          screenPosition,
+          distance: dist
         };
-        
-        const dist = Math.hypot(
-          worldPosition.x - portWorldPos.x,
-          worldPosition.y - portWorldPos.y
-        );
-        
-        if (dist < 15) { // Port hit radius
-          return {
-            type: 'port',
-            portInfo: {
-              stepId: step.id,
-              portId: port.id,
-              portType: 'input',
-              position: portWorldPos
-            },
-            worldPosition,
-            screenPosition,
-            distance: dist
-          };
-        }
-      }
-      
-      // Check output ports - use worldPosition from geometry data
-      for (const port of step.outputPorts) {
-        // Use the pre-calculated worldPosition from the port geometry
-        const portWorldPos = (port as { worldPosition?: Point }).worldPosition || {
-          x: step.position.x + (step.size?.width || 200),
-          y: step.position.y + (step.size?.height || 100) / 2
-        };
-        
-        const dist = Math.hypot(
-          worldPosition.x - portWorldPos.x,
-          worldPosition.y - portWorldPos.y
-        );
-        
-        if (dist < 15) {
-          return {
-            type: 'port',
-            portInfo: {
-              stepId: step.id,
-              portId: port.id,
-              portType: 'output',
-              position: portWorldPos
-            },
-            worldPosition,
-            screenPosition,
-            distance: dist
-          };
-        }
       }
     }
-    
-    // Check steps (reverse order to check top-most first)
-    for (let i = this.renderState.steps.length - 1; i >= 0; i--) {
-      const step = this.renderState.steps[i];
-      const stepBounds = {
-        x: step.position.x,
-        y: step.position.y,
-        width: step.size?.width || 200,
-        height: step.size?.height || 100
-      };
-      
+
+    // Later steps are drawn on top, so check them first
+    for (let i = stepTargets.length - 1; i >= 0; i--) {
+      const step = stepTargets[i];
       if (
-        worldPosition.x >= stepBounds.x &&
-        worldPosition.x <= stepBounds.x + stepBounds.width &&
-        worldPosition.y >= stepBounds.y &&
-        worldPosition.y <= stepBounds.y + stepBounds.height
+        worldPosition.x >= step.left &&
+        worldPosition.x <= step.right &&
+        worldPosition.y >= step.top &&
+        worldPosition.y <= step.bottom
       ) {
         return {
           type: 'step',
@@ -535,50 +649,20 @@ export class InteractionManager implements IInteractionManager {
         };
       }
     }
-    
-    // Check connections
-    for (const connection of this.renderState.connections) {
-      const sourceStep = this.renderState.steps.find(s => s.id === connection.sourceStepId);
-      const targetStep = this.renderState.steps.find(s => s.id === connection.targetStepId);
-      
-      if (sourceStep && targetStep) {
-        const startPoint = {
-          x: sourceStep.position.x + (sourceStep.size?.width || 200),
-          y: sourceStep.position.y + (sourceStep.size?.height || 100) / 2
+
+    for (const connection of connectionTargets) {
+      const curveDistance = this.pointToBezierDistance(worldPosition, connection.start, connection.end);
+      if (curveDistance < CONNECTION_HIT_DISTANCE) {
+        return {
+          type: 'connection',
+          id: connection.id,
+          worldPosition,
+          screenPosition,
+          distance: curveDistance
         };
-        const endPoint = {
-          x: targetStep.position.x,
-          y: targetStep.position.y + (targetStep.size?.height || 100) / 2
-        };
-        
-        // Simplified distance check (to bezier midpoint)
-        const midX = (startPoint.x + endPoint.x) / 2;
-        const midY = (startPoint.y + endPoint.y) / 2;
-        
-        const dist = Math.hypot(worldPosition.x - midX, worldPosition.y - midY);
-        const connectionLength = Math.hypot(endPoint.x - startPoint.x, endPoint.y - startPoint.y);
-        
-        if (dist < connectionLength / 2 + 10) {
-          // More precise check using point-to-curve distance
-          const curveDistance = this.pointToBezierDistance(
-            worldPosition,
-            startPoint,
-            endPoint
-          );
-          
-          if (curveDistance < 10) {
-            return {
-              type: 'connection',
-              id: connection.id,
-              worldPosition,
-              screenPosition,
-              distance: curveDistance
-            };
-          }
-        }
       }
     }
-    
+
     // Canvas (nothing hit)
     return {
       type: 'canvas',
@@ -615,16 +699,17 @@ export class InteractionManager implements IInteractionManager {
   /**
    * Convert screen coordinates to world coordinates
    */
-  screenToWorld(screenPosition: Point): Point {
+  screenToWorld(screenPosition: Point, rect?: DOMRect): Point {
     if (!this.camera || !this.canvas) {
       return screenPosition;
     }
     
-    const rect = this.canvas.getBoundingClientRect();
-    const x = screenPosition.x / rect.width * 2 - 1;
-    const y = -(screenPosition.y / rect.height * 2 - 1);
+    // Reading the canvas rect forces layout, so callers handling one event pass it in.
+    const canvasRect = rect ?? this.canvas.getBoundingClientRect();
+    const x = screenPosition.x / canvasRect.width * 2 - 1;
+    const y = -(screenPosition.y / canvasRect.height * 2 - 1);
     
-    const vector = new THREE.Vector3(x, y, 0);
+    const vector = this.scratchVector.set(x, y, 0);
     vector.unproject(this.camera);
     
     return { x: vector.x, y: -vector.y };
@@ -652,13 +737,13 @@ export class InteractionManager implements IInteractionManager {
   /**
    * Get screen position from mouse event
    */
-  private getScreenPosition(event: MouseEvent | Touch): Point {
+  private getScreenPosition(event: MouseEvent | Touch, rect?: DOMRect): Point {
     if (!this.canvas) return { x: 0, y: 0 };
     
-    const rect = this.canvas.getBoundingClientRect();
+    const canvasRect = rect ?? this.canvas.getBoundingClientRect();
     return {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top
+      x: event.clientX - canvasRect.left,
+      y: event.clientY - canvasRect.top
     };
   }
   
@@ -703,46 +788,37 @@ export class InteractionManager implements IInteractionManager {
     };
   }
   
-  /**
-   * Update cursor based on current state and position
-   */
-  private updateCursor(screenPosition: Point): void {
-    if (!this.canvas) return;
-    
-    if (this.isDragging) {
-      switch (this.dragType) {
-        case 'pan':
-          this.canvas.style.cursor = 'grabbing';
-          break;
-        case 'step':
-          this.canvas.style.cursor = 'move';
-          break;
-        case 'selection':
-          this.canvas.style.cursor = 'crosshair';
-          break;
-        case 'connection':
-          this.canvas.style.cursor = 'pointer';
-          break;
-        default:
-          this.canvas.style.cursor = 'default';
-      }
-    } else {
-      const hitResult = this.hitTest(screenPosition);
-      
-      switch (hitResult.type) {
-        case 'step':
-          this.canvas.style.cursor = 'move';
-          break;
-        case 'port':
-          this.canvas.style.cursor = 'pointer';
-          break;
-        case 'connection':
-          this.canvas.style.cursor = 'pointer';
-          break;
-        default:
-          this.canvas.style.cursor = 'grab';
-      }
+  private cursorForDrag(): string {
+    switch (this.dragType) {
+      case 'pan':
+        return 'grabbing';
+      case 'step':
+        return 'move';
+      case 'selection':
+        return 'crosshair';
+      case 'connection':
+        return 'pointer';
+      default:
+        return 'default';
     }
+  }
+
+  private cursorForHit(hitResult: HitTestResult): string {
+    switch (hitResult.type) {
+      case 'step':
+        return 'move';
+      case 'port':
+      case 'connection':
+        return 'pointer';
+      default:
+        return 'grab';
+    }
+  }
+
+  private setCursor(cursor: string): void {
+    if (!this.canvas || cursor === this.cursor) return;
+    this.cursor = cursor;
+    this.canvas.style.cursor = cursor;
   }
   
   /**
@@ -797,6 +873,9 @@ export class InteractionManager implements IInteractionManager {
     this.camera = null;
     this.scene = null;
     this.renderState = null;
+    this.hitTargets = null;
+    this.hoverKey = 'none';
+    this.cursor = '';
     this.eventHandlers = {};
     this.boundHandlers = {};
   }
