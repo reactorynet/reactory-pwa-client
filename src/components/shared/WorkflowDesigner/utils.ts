@@ -506,6 +506,7 @@ export function zoomToSelection(selectedBounds: Bounds, viewportBounds: Bounds):
  */
 export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinition {
   const STEP_SPACING_Y = 150;
+  const STEP_GAP_X = 50;
   const DEFAULT_STEP_SIZE: Size = { width: 200, height: 100 };
 
   const allSteps: WorkflowStepDefinition[] = [];
@@ -1221,6 +1222,24 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
       .forEach(end => {
         end.position = { x: lowest.position.x, y: lowest.position.y + STEP_SPACING_Y };
       });
+  }
+
+  // Layouts saved while nested steps were stacked onto later ones put some
+  // steps on exactly the same spot, hiding one of them. A step that lands on
+  // an earlier one moves right to the nearest free spot in its row.
+  if (hasSavedLayout) {
+    const placed: WorkflowStepDefinition[] = [];
+    const blockersAt = (step: WorkflowStepDefinition, x: number) => placed.filter(other =>
+      x < other.position.x + other.size.width && other.position.x < x + step.size.width
+      && step.position.y < other.position.y + other.size.height && other.position.y < step.position.y + step.size.height);
+    for (const step of allSteps) {
+      let x = step.position.x;
+      for (let blockers = blockersAt(step, x); blockers.length > 0; blockers = blockersAt(step, x)) {
+        x = Math.max(...blockers.map(other => other.position.x + other.size.width)) + STEP_GAP_X;
+      }
+      if (x !== step.position.x) step.position = { ...step.position, x };
+      placed.push(step);
+    }
   }
 
   // Build the designer WorkflowDefinition
