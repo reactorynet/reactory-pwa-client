@@ -13,10 +13,12 @@ jest.mock('@reactory/client-core/api', () => ({
   useReactory: jest.fn(),
 }));
 
-// Stands in for ReactoryForm with the behaviour PropertyForm depends on: the
-// form reports schema defaults it fills in on mount through onChange (as rjsf
-// does), reports each edit as onChange(formData, errorSchema, errors), and
-// resets to the `data` prop whenever that prop changes (as useDataManager does).
+// Stands in for ReactoryForm with the behaviour PropertyForm depends on, as
+// seen in the running designer: on mount the form normalises the step's values
+// (drops nulls, fills schema defaults) and reports that through onChange; it
+// reports each edit as onChange(formData, errorSchema, errors); and when the
+// `data` prop changes it resets to it and reports it if it differs from what
+// the form held.
 jest.mock('@reactory/client-core/components/reactory/ReactoryForm/ReactoryForm', () => {
   const ReactActual = jest.requireActual('react');
   type FakeProps = {
@@ -27,18 +29,30 @@ jest.mock('@reactory/client-core/components/reactory/ReactoryForm/ReactoryForm',
   };
   const FakeReactoryForm = ({ formDef, data, onChange, onSubmit }: FakeProps) => {
     const [formData, setFormData] = ReactActual.useState(data);
+    const mountedRef = ReactActual.useRef(false);
     const fields = Object.keys(formDef.schema.properties || {});
 
     ReactActual.useEffect(() => {
+      if (!mountedRef.current) {
+        mountedRef.current = true;
+        return;
+      }
+      if (JSON.stringify(data) === JSON.stringify(formData)) return;
       setFormData(data);
+      onChange?.(data, {}, []);
     }, [data]);
 
     ReactActual.useEffect(() => {
-      const defaults: Record<string, unknown> = {};
-      Object.entries(formDef.schema.properties || {}).forEach(([key, property]) => {
-        if (property.default !== undefined && data[key] === undefined) defaults[key] = property.default;
+      const normalised: Record<string, unknown> = {};
+      Object.entries(data).forEach(([key, value]) => {
+        if (value !== null) normalised[key] = value;
       });
-      if (Object.keys(defaults).length > 0) onChange?.({ ...data, ...defaults }, {}, []);
+      Object.entries(formDef.schema.properties || {}).forEach(([key, property]) => {
+        if (property.default !== undefined && normalised[key] === undefined) normalised[key] = property.default;
+      });
+      if (JSON.stringify(normalised) === JSON.stringify(data)) return;
+      setFormData(normalised);
+      onChange?.(normalised, {}, []);
     }, []);
 
     return (
@@ -167,6 +181,69 @@ describe('<PropertyForm /> step edits', () => {
     expect(updated.id).toBe('fetch');
     expect(updated.name).toBe('Fetch data now');
     expect(updated.config).toEqual({ command: 'ls' });
+  });
+
+  // Applies each commit to the step, as the designer does, so the form resets
+  // to the committed step and reports it again.
+  const renderWithCommittedStep = (initial: WorkflowStepDefinition) => {
+    const commits: WorkflowStepDefinition[] = [];
+    const Harness = () => {
+      const [step, setStep] = React.useState(initial);
+      return (
+        <PropertyForm
+          step={step}
+          stepDefinition={stepDefinition}
+          mode="config"
+          errors={[]}
+          warnings={[]}
+          expandedSections={new Set<string>()}
+          readonly={false}
+          onPropertyChange={jest.fn()}
+          onSectionToggle={jest.fn()}
+          onStepUpdate={(updated) => {
+            commits.push(updated);
+            setStep(updated);
+          }}
+        />
+      );
+    };
+    render(<Harness />);
+    return commits;
+  };
+
+  it('does not commit again when the form re-reports the committed step in its stored shape', async () => {
+    const user = setup();
+    const commits = renderWithCommittedStep(makeStep({ config: { command: 'ls', timeout: null } }));
+
+    await user.type(screen.getByLabelText('name'), ' now');
+    settle();
+    settle();
+
+    expect(commits).toHaveLength(1);
+    expect(commits[0].name).toBe('Fetch data now');
+    expect(commits[0].config).toEqual({ command: 'ls', timeout: null });
+  });
+
+  it('does not commit the alias the form fills in from an edited field', async () => {
+    const user = setup();
+    const commits = renderWithCommittedStep(makeStep());
+
+    await user.type(screen.getByLabelText('cwd'), '/srv');
+    settle();
+    settle();
+
+    expect(commits).toHaveLength(1);
+    expect(commits[0].config).toEqual({ command: 'ls', cwd: '/srv' });
+  });
+
+  it('commits nothing when a field is changed back before the edit settles', async () => {
+    const user = setup();
+    renderForm();
+
+    await user.type(screen.getByLabelText('command'), 'x{Backspace}');
+    settle();
+
+    expect(onStepUpdate).not.toHaveBeenCalled();
   });
 
   it('commits a pending edit as soon as focus leaves the field', async () => {

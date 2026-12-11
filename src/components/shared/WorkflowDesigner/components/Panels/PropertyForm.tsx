@@ -9,12 +9,12 @@ import { ReactoryForm } from '@reactory/client-core/components/reactory/Reactory
 type FormValues = Record<string, unknown>;
 
 // Long enough that a burst of typing becomes one undo entry, short enough that
-// the canvas label follows the field while the user is still looking at it.
+// the designer follows the field while the user is still looking at it.
 const COMMIT_DELAY_MS = 500;
 
-// The form shows each of these pairs as one value (see formData below). An
-// edit to one is written to the other as well when the step already stores
-// it, because the runtime may read either name first.
+// The form shows each of these pairs as one value (see stepFormData). An edit
+// to one is written to the other as well when the step already stores it,
+// because the runtime may read either name first.
 const CONFIG_KEY_ALIASES: Record<string, string> = {
   args: 'arguments',
   arguments: 'args',
@@ -55,15 +55,42 @@ const parseStepConfig = (config: unknown): FormValues => {
   return isFormValues(config) ? { ...config } : {};
 };
 
+/** The values the form shows for a step: its inputs, or its name and config. */
+const stepFormData = (step: WorkflowStepDefinition, mode: PropertyFormProps['mode']): FormValues => {
+  if (mode === 'inputs') return { ...(step.inputs || {}) };
+
+  const parsedConfig = parseStepConfig(step.config);
+  // Normalize property aliases for cli_command and other steps
+  const args = parsedConfig.args ?? parsedConfig.arguments ?? [];
+  const cwd = parsedConfig.cwd ?? parsedConfig.workingDirectory ?? '';
+  const env = parsedConfig.env ?? parsedConfig.environment ?? {};
+
+  return {
+    name: step.name,
+    ...parsedConfig,
+    args,
+    arguments: args,
+    cwd,
+    workingDirectory: cwd,
+    env,
+    environment: env,
+  };
+};
+
 const buildStepUpdate = (
   step: WorkflowStepDefinition,
   mode: PropertyFormProps['mode'],
   baseline: FormValues,
   next: FormValues,
 ): WorkflowStepDefinition | null => {
+  // A field is written only when it differs from what the form last reported
+  // and from what the form shows for the stored step. After each commit the
+  // form resets to the step and reports it again, aliases filled in, and that
+  // report is not an edit.
+  const shown = stepFormData(step, mode);
   const changed = Array.from(new Set([...Object.keys(baseline), ...Object.keys(next)]))
     .filter((key) => key !== '__proto__' && key !== 'constructor' && key !== 'prototype')
-    .filter((key) => !isEqual(next[key], baseline[key]));
+    .filter((key) => !isEqual(next[key], baseline[key]) && !isEqual(next[key], shown[key]));
   if (changed.length === 0) return null;
 
   if (mode === 'inputs') {
@@ -137,32 +164,7 @@ export default function PropertyForm(props: Readonly<PropertyFormProps>) {
   }, [stepDefinition, mode]);
 
   // Current form data — reads from config or inputs based on mode
-  const formData = useMemoReact(() => {
-    if (mode === 'inputs') {
-      const inputs = step.inputs || {};
-      return { ...inputs };
-    }
-
-    // Config mode — read from step.config
-    const configObj = typeof step.config === 'object' && step.config !== null ? step.config : {};
-    const parsedConfig = typeof step.config === 'string' ? (() => { try { return JSON.parse(step.config); } catch { return {}; } })() : configObj;
-
-    // Normalize property aliases for cli_command and other steps
-    const args = parsedConfig.args ?? parsedConfig.arguments ?? [];
-    const cwd = parsedConfig.cwd ?? parsedConfig.workingDirectory ?? '';
-    const env = parsedConfig.env ?? parsedConfig.environment ?? {};
-
-    return {
-      name: step.name,
-      ...parsedConfig,
-      args,
-      arguments: args,
-      cwd,
-      workingDirectory: cwd,
-      env,
-      environment: env,
-    };
-  }, [step, mode]);
+  const formData = useMemoReact(() => stepFormData(step, mode), [step, mode]);
 
   // Build the form definition — kept in sync with step.type so switching steps
   // picks up the new schema and uiSchema.
