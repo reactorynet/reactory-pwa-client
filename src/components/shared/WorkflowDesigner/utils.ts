@@ -512,11 +512,20 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
   const allConnections: WorkflowConnection[] = [];
   const autoPlacedStepIds = new Set<string>();
 
+  // Containers whose bodies the designer did not show before, so a layout or
+  // connection set saved then has nothing for their steps.
+  const NEWLY_SHOWN_CONTAINERS = new Set(['while', 'saga']);
+  const compensationSteps = (yamlStep: any): any[] => {
+    const steps = yamlStep?.config?.compensate ?? yamlStep?.config?.compensateSteps;
+    return Array.isArray(steps) ? steps : [];
+  };
+
   const hasSavedPosition = (yamlSteps: any[] | undefined): boolean => (yamlSteps || []).some(step =>
     Boolean(step?.designer?.position)
     || hasSavedPosition(step?.config?.thenSteps)
     || hasSavedPosition(step?.config?.elseSteps)
     || hasSavedPosition(step?.config?.steps)
+    || hasSavedPosition(compensationSteps(step))
     || (step?.config?.branches || []).some((branch: any) => hasSavedPosition(branch?.steps)));
   const hasSavedLayout = hasSavedPosition(yamlDef.steps);
 
@@ -797,7 +806,7 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
             bodySteps, currentY, yamlStep.id, 'loop_body'
           );
           // A body that gets a column of its own (below) takes no room here.
-          const ownColumn = designerType === 'while' && hasSavedLayout && Boolean(yamlStep.designer?.position);
+          const ownColumn = NEWLY_SHOWN_CONTAINERS.has(designerType) && hasSavedLayout && Boolean(yamlStep.designer?.position);
           if (!ownColumn) currentY = bodyChain.nextY;
 
           if (bodyChain.first) {
@@ -810,6 +819,30 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
             });
           }
         }
+      } else if (designerType === 'saga') {
+        // The body runs first; the compensation steps run instead if it fails.
+        const sagaBranches: Array<[string, any[]]> = [
+          ['saga_body', Array.isArray(yamlStep.config?.steps) ? yamlStep.config.steps : []],
+          ['compensate', compensationSteps(yamlStep)],
+        ];
+        let branchY = currentY;
+        for (const [portName, branchSteps] of sagaBranches) {
+          if (branchSteps.length === 0) continue;
+          const branchChain = flattenSteps(branchSteps, branchY, yamlStep.id, portName);
+          branchY = branchChain.nextY;
+          if (branchChain.first) {
+            allConnections.push({
+              id: generateConnectionId(),
+              sourceStepId: step.id,
+              sourcePortId: ctrlOut(step, portName),
+              targetStepId: branchChain.first.id,
+              targetPortId: ctrlIn(branchChain.first),
+            });
+          }
+        }
+        // A body that gets a column of its own (below) takes no room here.
+        const ownColumn = hasSavedLayout && Boolean(yamlStep.designer?.position);
+        if (!ownColumn) currentY = branchY;
       } else if (designerType === 'parallel' && yamlStep.config?.branches) {
         const branches: any[] = yamlStep.config.branches;
         for (const branch of branches) {
@@ -846,9 +879,10 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
     yamlDef.steps || [], 100
   );
 
-  // A saved layout has no place for loop bodies saved before they were shown;
-  // in the auto column they would land on saved steps. Each such body gets a
-  // column of its own beside the saved layout, level with its loop.
+  // A saved layout has no place for loop and saga bodies saved before they
+  // were shown; in the auto column they would land on saved steps. Each such
+  // body gets a column of its own beside the saved layout, level with its
+  // container.
   const savedSteps = allSteps.filter(step => !autoPlacedStepIds.has(step.id));
   if (hasSavedLayout && savedSteps.length > 0) {
     const stepsById = new Map(allSteps.map(step => [step.id, step]));
@@ -864,7 +898,7 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
     };
     let columnX = Math.max(...savedSteps.map(step => step.position.x + step.size.width)) + DEFAULT_STEP_SIZE.width;
     allSteps
-      .filter(loop => loop.type === 'while' && !autoPlacedStepIds.has(loop.id))
+      .filter(loop => NEWLY_SHOWN_CONTAINERS.has(loop.type) && !autoPlacedStepIds.has(loop.id))
       .forEach(loop => {
         const body = allSteps.filter(step => autoPlacedStepIds.has(step.id) && isInside(step, loop.id));
         if (body.length === 0) return;
@@ -887,6 +921,7 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
         if (s.config.thenSteps) gatherYamlSteps(s.config.thenSteps);
         if (s.config.elseSteps) gatherYamlSteps(s.config.elseSteps);
         if (s.config.steps) gatherYamlSteps(s.config.steps);
+        gatherYamlSteps(compensationSteps(s));
         if (s.config.branches) {
           s.config.branches.forEach((b: any) => gatherYamlSteps(b.steps));
         }
@@ -942,23 +977,23 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
       });
     });
 
-    // Loop bodies were not shown before, so a connection set saved then has
-    // nothing for them: they keep their inferred wiring until a save records it.
+    // Loop and saga bodies were not shown before, so a connection set saved then
+    // has nothing for them: they keep their inferred wiring until a save records it.
     const stepsById = new Map(allSteps.map(step => [step.id, step]));
-    const insideWhileBody = (stepId: string): boolean => {
+    const insideNewBody = (stepId: string): boolean => {
       const seen = new Set<string>();
       let step = stepsById.get(stepId);
       while (step && !seen.has(step.id)) {
         seen.add(step.id);
         const parentId = step.metadata?.parentStepId as string | undefined;
         const parent = parentId ? stepsById.get(parentId) : undefined;
-        if (parent?.type === 'while') return true;
+        if (parent && NEWLY_SHOWN_CONTAINERS.has(parent.type)) return true;
         step = parent;
       }
       return false;
     };
     const savedStepIds = new Set(allConnections.flatMap(c => [c.sourceStepId, c.targetStepId]));
-    const unwired = (stepId: string) => !savedStepIds.has(stepId) && insideWhileBody(stepId);
+    const unwired = (stepId: string) => !savedStepIds.has(stepId) && insideNewBody(stepId);
     inferredConnections
       .filter(c => unwired(c.sourceStepId) || unwired(c.targetStepId))
       .forEach(c => allConnections.push(c));
@@ -1070,6 +1105,7 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
           if (Array.isArray(cfg.thenSteps)) indexYaml(cfg.thenSteps);
           if (Array.isArray(cfg.elseSteps)) indexYaml(cfg.elseSteps);
           if (Array.isArray(cfg.steps)) indexYaml(cfg.steps);
+          indexYaml(compensationSteps(s));
           if (Array.isArray(cfg.branches)) cfg.branches.forEach((b: any) => indexYaml(b?.steps));
         }
         if (Array.isArray(s.steps)) indexYaml(s.steps);

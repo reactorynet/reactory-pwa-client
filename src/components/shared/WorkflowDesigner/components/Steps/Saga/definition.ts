@@ -12,6 +12,8 @@ export const SagaStepDefinition: StepDefinition = {
   ],
   outputPorts: [
     { name: 'next', type: PortType.CONTROL_OUTPUT, dataType: 'any', description: 'Next step in workflow' },
+    { name: 'saga_body', type: PortType.CONTROL_OUTPUT, dataType: 'any', description: 'First step of the saga body' },
+    { name: 'compensate', type: PortType.CONTROL_OUTPUT, dataType: 'any', description: 'First compensation step, run if the body fails' },
   ],
   propertySchema: {
     type: 'object',

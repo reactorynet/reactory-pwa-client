@@ -85,7 +85,7 @@ export interface UseGraphQLReturn {
  * of further steps. Walking these lets the overlay reach every nested step
  * regardless of container type (condition / for_each / parallel / generic).
  */
-const NESTED_STEP_KEYS = ['thenSteps', 'elseSteps', 'steps'] as const;
+const NESTED_STEP_KEYS = ['thenSteps', 'elseSteps', 'steps', 'compensate', 'compensateSteps'] as const;
 
 // Nested steps belong to the source tree, which the save walks step by step;
 // the copies a container carries in its designer config are never current.
@@ -261,7 +261,16 @@ export function overlayDesignerOntoYaml(definition: WorkflowDefinition): any | n
   // What the designer loaded from this source tells an edit or a deletion
   // apart from what it never showed (steps in while bodies) or made itself
   // (the Start and End markers).
-  const loadedDefinition = convertYamlToDesignerDefinition(baseDef);
+  // The server adds Start and End markers when the YAML has none at the top
+  // level; convert the same shape so they count as loaded, not as new steps.
+  const servedSteps = [...baseDef.steps];
+  if (!servedSteps.some((step: any) => step?.type === 'start' || step?.id === '__start__')) {
+    servedSteps.unshift({ id: '__start__', name: 'Start', type: 'start' });
+  }
+  if (!servedSteps.some((step: any) => step?.type === 'end' || step?.id === '__end__')) {
+    servedSteps.push({ id: '__end__', name: 'End', type: 'end' });
+  }
+  const loadedDefinition = convertYamlToDesignerDefinition({ ...baseDef, steps: servedSteps });
   const loadedStepsById = new Map<string, WorkflowStepDefinition>();
   for (const step of loadedDefinition.steps) {
     loadedStepsById.set(step.id, step);

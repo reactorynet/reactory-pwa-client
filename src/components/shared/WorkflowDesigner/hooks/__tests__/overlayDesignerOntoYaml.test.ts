@@ -31,8 +31,12 @@ const SOURCE = {
     {
       id: 'order',
       type: 'saga',
-      config: { steps: [{ id: 'reserve', type: 'log', config: { message: 'reserve stock' } }] },
+      config: {
+        steps: [{ id: 'reserve', type: 'log', config: { message: 'reserve stock' } }],
+        compensate: [{ id: 'release', type: 'log', config: { message: 'release stock' } }],
+      },
     },
+    { id: 'batch', type: 'group', steps: [{ id: 'inner', type: 'log', config: { message: 'not shown' } }] },
   ],
 };
 
@@ -40,21 +44,20 @@ const SOURCE = {
  * Load the way the designer does: the server returns the parsed steps with
  * Start and End added and null for the step fields the YAML leaves out.
  */
-function load(): WorkflowDefinition {
-  const yamlSource = stringifyYaml(SOURCE);
+function load(source: Record<string, unknown> = SOURCE): WorkflowDefinition {
+  const yamlSource = stringifyYaml(source);
   const parsed = parseYaml(yamlSource);
   const fromServer = (step: Record<string, unknown>) => ({
     enabled: null, continueOnError: null, timeout: null, condition: null, inputs: null, ...step,
   });
-  return convertYamlToDesignerDefinition({
-    ...parsed,
-    steps: [
-      { id: '__start__', name: 'Start', type: 'start' },
-      ...parsed.steps.map(fromServer),
-      { id: '__end__', name: 'End', type: 'end' },
-    ],
-    yamlSource,
-  });
+  const steps = parsed.steps.map(fromServer);
+  if (!steps.some((step: any) => step.type === 'start' || step.id === '__start__')) {
+    steps.unshift({ id: '__start__', name: 'Start', type: 'start' });
+  }
+  if (!steps.some((step: any) => step.type === 'end' || step.id === '__end__')) {
+    steps.push({ id: '__end__', name: 'End', type: 'end' });
+  }
+  return convertYamlToDesignerDefinition({ ...parsed, steps, yamlSource });
 }
 
 function editStep(
@@ -83,6 +86,8 @@ function allSteps(steps: any[] = []): any[] {
     ...allSteps(step.config?.thenSteps),
     ...allSteps(step.config?.elseSteps),
     ...allSteps(step.config?.steps),
+    ...allSteps(step.config?.compensate),
+    ...allSteps(step.steps),
   ]);
 }
 
@@ -109,14 +114,30 @@ describe('overlayDesignerOntoYaml', () => {
 
   it('keeps steps the designer never loaded and does not add its Start and End markers', () => {
     const definition = load();
-    expect(definition.steps.map(step => step.id)).not.toContain('reserve');
+    expect(definition.steps.map(step => step.id)).not.toContain('inner');
 
     const saved = overlayDesignerOntoYaml(definition);
     const ids = allSteps(saved.steps).map(step => step.id);
 
-    expect(ids).toContain('reserve');
+    expect(ids).toContain('inner');
     expect(ids).not.toContain('__start__');
     expect(ids).not.toContain('__end__');
+  });
+
+  it('does not add the End marker when the only End step ends a branch', () => {
+    const source = {
+      nameSpace: 'test',
+      name: 'BranchEnd',
+      version: '1.0.0',
+      steps: [
+        { id: 'check', type: 'condition', config: { condition: 'vars.ok', thenSteps: [{ id: 'stop', type: 'end' }] } },
+        { id: 'work', type: 'log', config: { message: 'working' } },
+      ],
+    };
+
+    const saved = overlayDesignerOntoYaml(load(source));
+
+    expect(withoutLayout(saved)).toEqual(withoutLayout(source));
   });
 
   it('writes property edits back to the steps they came from', () => {
@@ -202,7 +223,18 @@ describe('overlayDesignerOntoYaml', () => {
     const withoutLoop = overlayDesignerOntoYaml(removeStep(load(), 'poll'));
     expect(findStep(withoutLoop, 'poll')).toBeUndefined();
     expect(findStep(withoutLoop, 'tick')).toBeUndefined();
-    expect(findStep(withoutLoop, 'reserve')).toBeDefined();
+    expect(findStep(withoutLoop, 'inner')).toBeDefined();
+  });
+
+  it('writes saga compensation edits and deletions back into the saga', () => {
+    const edited = overlayDesignerOntoYaml(editStep(load(), 'release', step => ({ ...step, name: 'Release stock' })));
+    const order = findStep(edited, 'order');
+    expect(order.config.compensate).toEqual([expect.objectContaining({ id: 'release', name: 'Release stock' })]);
+    expect(edited.steps.filter((step: any) => step.id === 'release')).toEqual([]);
+
+    const removed = overlayDesignerOntoYaml(removeStep(load(), 'release'));
+    expect(findStep(removed, 'order').config.compensate).toEqual([]);
+    expect(findStep(removed, 'reserve')).toBeDefined();
   });
 
   it('adds a step created in the designer', () => {
