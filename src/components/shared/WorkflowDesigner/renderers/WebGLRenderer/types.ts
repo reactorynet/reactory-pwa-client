@@ -120,6 +120,8 @@ export interface WebGLRenderState {
   connections: WorkflowConnection[];
   /** Processed step geometry data with calculated port positions (for hit testing) */
   stepGeometry?: StepGeometryData[];
+  /** Drawn path of each connection, in world coordinates (for hit testing) */
+  connectionPaths?: Array<{ id: string; points: Point[] }>;
   /** Current viewport */
   viewport: CanvasViewport;
   /** Selection state */

@@ -39,8 +39,8 @@ interface StepTarget {
 
 interface ConnectionTarget {
   id: string;
-  start: Point;
-  end: Point;
+  /** Polyline the connection is drawn along */
+  points: Point[];
 }
 
 /**
@@ -52,6 +52,7 @@ interface HitTargets {
   steps: WebGLRenderState['steps'];
   connections: WebGLRenderState['connections'];
   stepGeometry: WebGLRenderState['stepGeometry'];
+  connectionPaths: WebGLRenderState['connectionPaths'];
   portTargets: PortTarget[];
   stepTargets: StepTarget[];
   connectionTargets: ConnectionTarget[];
@@ -521,7 +522,7 @@ export class InteractionManager implements IInteractionManager {
   private getHitTargets(state: WebGLRenderState): HitTargets {
     const cached = this.hitTargets;
     if (cached && cached.steps === state.steps && cached.connections === state.connections &&
-        cached.stepGeometry === state.stepGeometry) {
+        cached.stepGeometry === state.stepGeometry && cached.connectionPaths === state.connectionPaths) {
       return cached;
     }
 
@@ -561,32 +562,43 @@ export class InteractionManager implements IInteractionManager {
       bottom: step.position.y + (step.size?.height || 100)
     }));
 
-    const stepsById = new Map<string, WorkflowStepDefinition>();
-    for (const step of state.steps) {
-      if (!stepsById.has(step.id)) stepsById.set(step.id, step);
-    }
     const connectionTargets: ConnectionTarget[] = [];
-    for (const connection of state.connections) {
-      const sourceStep = stepsById.get(connection.sourceStepId);
-      const targetStep = stepsById.get(connection.targetStepId);
-      if (!sourceStep || !targetStep) continue;
-      connectionTargets.push({
-        id: connection.id,
-        start: {
-          x: sourceStep.position.x + (sourceStep.size?.width || 200),
-          y: sourceStep.position.y + (sourceStep.size?.height || 100) / 2
-        },
-        end: {
-          x: targetStep.position.x,
-          y: targetStep.position.y + (targetStep.size?.height || 100) / 2
-        }
-      });
+    if (state.connectionPaths) {
+      for (const path of state.connectionPaths) {
+        if (path.points.length > 0) connectionTargets.push({ id: path.id, points: path.points });
+      }
+    } else {
+      // Without drawn paths, approximate each connection by the line between
+      // the facing edges of its steps.
+      const stepsById = new Map<string, WorkflowStepDefinition>();
+      for (const step of state.steps) {
+        if (!stepsById.has(step.id)) stepsById.set(step.id, step);
+      }
+      for (const connection of state.connections) {
+        const sourceStep = stepsById.get(connection.sourceStepId);
+        const targetStep = stepsById.get(connection.targetStepId);
+        if (!sourceStep || !targetStep) continue;
+        connectionTargets.push({
+          id: connection.id,
+          points: [
+            {
+              x: sourceStep.position.x + (sourceStep.size?.width || 200),
+              y: sourceStep.position.y + (sourceStep.size?.height || 100) / 2
+            },
+            {
+              x: targetStep.position.x,
+              y: targetStep.position.y + (targetStep.size?.height || 100) / 2
+            }
+          ]
+        });
+      }
     }
 
     this.hitTargets = {
       steps: state.steps,
       connections: state.connections,
       stepGeometry: state.stepGeometry,
+      connectionPaths: state.connectionPaths,
       portTargets,
       stepTargets,
       connectionTargets
@@ -651,7 +663,7 @@ export class InteractionManager implements IInteractionManager {
     }
 
     for (const connection of connectionTargets) {
-      const curveDistance = this.pointToBezierDistance(worldPosition, connection.start, connection.end);
+      const curveDistance = this.distanceToPolyline(worldPosition, connection.points);
       if (curveDistance < CONNECTION_HIT_DISTANCE) {
         return {
           type: 'connection',
@@ -672,6 +684,15 @@ export class InteractionManager implements IInteractionManager {
     };
   }
   
+  private distanceToPolyline(point: Point, points: Point[]): number {
+    if (points.length === 1) return Math.hypot(point.x - points[0].x, point.y - points[0].y);
+    let nearest = Infinity;
+    for (let i = 0; i < points.length - 1; i++) {
+      nearest = Math.min(nearest, this.pointToBezierDistance(point, points[i], points[i + 1]));
+    }
+    return nearest;
+  }
+
   /**
    * Calculate approximate distance from point to bezier curve
    */

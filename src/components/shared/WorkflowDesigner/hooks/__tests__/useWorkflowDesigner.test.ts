@@ -190,6 +190,59 @@ describe('useWorkflowDesigner', () => {
     expect(result.current.validate()).toBe(result.current.validationResult);
   });
 
+  it('is not dirty once an edit has been reversed by hand', () => {
+    const initial = makeDefinition(3);
+    const { result } = setup(initial);
+    const start = initial.steps[1].position;
+
+    act(() => { result.current.updateStep('s1', { position: { x: 900, y: 40 } }); });
+    expect(result.current.isDirty).toBe(true);
+
+    act(() => { result.current.updateStep('s1', { position: { ...start } }); });
+    expect(result.current.definition).not.toBe(initial);
+    expect(result.current.isDirty).toBe(false);
+
+    act(() => { result.current.updateStep('s1', { config: { ...initial.steps[1].config, payload: 'changed' } }); });
+    expect(result.current.isDirty).toBe(true);
+  });
+
+  it('adopts a replaced definition as saved, with nothing to undo back to', () => {
+    const { result } = setup(makeDefinition(1));
+    const loaded = makeDefinition(4);
+
+    act(() => { result.current.replaceDefinition(loaded); });
+    expect(result.current.definition).toBe(loaded);
+    expect(result.current.isDirty).toBe(false);
+    expect(result.current.historyState.canUndo).toBe(false);
+
+    act(() => { result.current.updateStep('s2', { name: 'Edited' }); });
+    act(() => { result.current.undo(); });
+    expect(result.current.definition).toBe(loaded);
+    expect(result.current.historyState.canUndo).toBe(false);
+  });
+
+  it('saves the viewport and selection that load, reset and step removal leave behind', async () => {
+    const loaded = makeDefinition(3);
+    loaded.metadata = { ...loaded.metadata, canvas: { zoom: 2, panX: 30, panY: 40 }, ui: { selectedItems: ['s1'] } };
+    const onSave = jest.fn().mockResolvedValue(undefined);
+    const onLoad = jest.fn().mockResolvedValue(loaded);
+    const { result } = setup(makeDefinition(2), { onSave, onLoad });
+
+    act(() => { result.current.setViewport({ zoom: 0.5, panX: 5, panY: 5, bounds: { x: 0, y: 0, width: 0, height: 0 } }); });
+    await act(async () => { await result.current.load('test.Loaded@1.0.0'); });
+    await act(async () => { await result.current.save(); });
+    expect(onSave.mock.calls[0][0].metadata).toMatchObject({ canvas: { zoom: 2, panX: 30, panY: 40 }, ui: { selectedItems: ['s1'] } });
+
+    act(() => { result.current.removeStep('s1'); });
+    await act(async () => { await result.current.save(); });
+    expect(onSave.mock.calls[1][0].metadata.ui.selectedItems).toEqual([]);
+
+    act(() => { result.current.reset(); });
+    act(() => { result.current.addStep(makeStep('new', 0)); });
+    await act(async () => { await result.current.save(); });
+    expect(onSave.mock.calls[2][0].metadata).toMatchObject({ canvas: { zoom: 1, panX: 0, panY: 0 }, ui: { selectedItems: [] } });
+  });
+
   it('ignores updates for unknown steps and connections without adding history', () => {
     const initial = makeDefinition(2);
     const { result } = setup(initial);

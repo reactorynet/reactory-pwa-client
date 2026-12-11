@@ -72,7 +72,9 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
   const { background } = reactory.muiTheme.palette;
 
   // Metrics state
-  const [metrics, setMetrics] = useState<{ fps: number; steps: number } | null>(null);
+  // Frames are drawn only when something changes, so frames per second says
+  // little; the cost of the last frame does.
+  const [metrics, setMetrics] = useState<{ frameTime: number; drawCalls: number; steps: number } | null>(null);
 
   // Port hover/label overlay state
   const [hoveredPort, setHoveredPort] = useState<HoveredPortInfo | null>(null);
@@ -283,7 +285,8 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
       const currentMetrics = getMetrics();
       if (currentMetrics) {
         setMetrics({
-          fps: currentMetrics.fps,
+          frameTime: currentMetrics.frameTime,
+          drawCalls: currentMetrics.drawCalls,
           steps: currentMetrics.visibleSteps || definition.steps.length
         });
       }
@@ -794,7 +797,10 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
           }}
         >
           <Typography variant="caption" sx={{ display: 'block' }}>
-            FPS: {metrics.fps}
+            Last frame: {metrics.frameTime.toFixed(1)} ms
+          </Typography>
+          <Typography variant="caption" sx={{ display: 'block' }}>
+            Draw calls: {metrics.drawCalls}
           </Typography>
           <Typography variant="caption" sx={{ display: 'block' }}>
             Steps: {metrics.steps}

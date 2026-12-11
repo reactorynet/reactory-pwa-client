@@ -32,6 +32,8 @@ function options(overrides: Partial<CircuitLabelOptions> = {}): CircuitLabelOpti
   return { name: 'Guard inputs', type: 'cli_command', index: 0, inputPorts: ['in'], outputPorts: ['out'], ...overrides };
 }
 
+const renderers: CircuitLabelRenderer[] = [];
+
 function setup() {
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera();
@@ -40,6 +42,7 @@ function setup() {
   const onChange = jest.fn();
   const renderer = new CircuitLabelRenderer({ onChange });
   renderer.initialize(scene, container, camera);
+  renderers.push(renderer);
   const render = () => renderer.render(camera);
   return { renderer, scene, container, onChange, render };
 }
@@ -66,6 +69,8 @@ describe('CircuitLabelRenderer', () => {
   });
 
   afterEach(() => {
+    // Each renderer listens for page clicks until it is disposed.
+    renderers.splice(0).forEach(renderer => renderer.dispose());
     jest.useRealTimers();
   });
 

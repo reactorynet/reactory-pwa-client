@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useReactory } from "@reactory/client-core/api";
 import {
   WorkflowStepDefinition,
@@ -45,6 +46,9 @@ function PropertiesPanel(props: PropertiesPanelProps) {
   } = props;
 
   const reactory = useReactory();
+  // The panel is memoized and language is not one of its props; useTranslation
+  // re-renders it when the language changes.
+  const { t } = useTranslation();
   const {
     React,
     Material
@@ -295,7 +299,7 @@ function PropertiesPanel(props: PropertiesPanelProps) {
       >
         <Typography variant="h6" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Settings />
-          {reactory.i18n.t("reactory.workflow.designer.propertiesPanel.title", "Properties")}
+          {t("reactory.workflow.designer.propertiesPanel.title", "Properties")}
         </Typography>
 
         {/* Selection Info */}

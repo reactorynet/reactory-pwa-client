@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   WorkflowDefinition,
   WorkflowStepDefinition,
@@ -51,6 +51,26 @@ function sameFindings(a: ValidationFinding[], b: ValidationFinding[]): boolean {
       && finding.path === other.path
       && finding.propertyPath === other.propertyPath;
   });
+}
+
+// Structural sharing keeps unchanged branches identical, so only the parts an
+// edit copied are compared value by value; that keeps this cheap even for
+// multi-megabyte definitions.
+function sameContent(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, i) => sameContent(item, b[i]));
+  }
+  const aRecord = a as Record<string, unknown>;
+  const bRecord = b as Record<string, unknown>;
+  const keys = Object.keys(aRecord);
+  if (keys.length !== Object.keys(bRecord).length) return false;
+  return keys.every(key => Object.prototype.hasOwnProperty.call(bRecord, key) && sameContent(aRecord[key], bRecord[key]));
 }
 
 function sameValidationResult(a: ValidationResult, b: ValidationResult): boolean {
@@ -115,7 +135,12 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
     () => initialDefinition || createDefaultDefinition()
   );
   const [savedDefinition, setSavedDefinition] = useState<WorkflowDefinition>(definition);
-  const isDirty = definition !== savedDefinition;
+  // An edit that is reverted by hand (a step dragged away and back) leaves an
+  // equal but new definition, which should not count as unsaved.
+  const isDirty = useMemo(
+    () => definition !== savedDefinition && !sameContent(definition, savedDefinition),
+    [definition, savedDefinition]
+  );
 
   const [viewport, setViewport] = useState<CanvasViewport>({
     zoom: definition.metadata?.canvas?.zoom || CANVAS_DEFAULTS.ZOOM_DEFAULT,
@@ -231,6 +256,17 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
     publishHistory();
   }, [maxHistorySize, publishHistory]);
 
+  // Viewport metadata is synced into the definition lazily before save.
+  const setViewportState = useCallback((newViewport: CanvasViewport) => {
+    setViewport(newViewport);
+    viewportRef.current = newViewport;
+  }, []);
+
+  const setSelectionState = useCallback((newSelection: SelectionState) => {
+    setSelection(newSelection);
+    selectionRef.current = newSelection;
+  }, []);
+
   const applyDefinition = useCallback((next: WorkflowDefinition) => {
     definitionRef.current = next;
     setDefinition(next);
@@ -281,11 +317,14 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
       )
     }, { type: 'remove_step', description: `Remove step "${removedStep.name}"` });
 
-    setSelection(prev => ({
-      ...prev,
-      selectedSteps: new Set([...prev.selectedSteps].filter(id => id !== stepId))
-    }));
-  }, [commit]);
+    const currentSelection = selectionRef.current;
+    if (currentSelection.selectedSteps.has(stepId)) {
+      setSelectionState({
+        ...currentSelection,
+        selectedSteps: new Set([...currentSelection.selectedSteps].filter(id => id !== stepId))
+      });
+    }
+  }, [commit, setSelectionState]);
 
   const addConnection = useCallback((connection: WorkflowConnection) => {
     const current = definitionRef.current;
@@ -304,22 +343,14 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
       { type: 'remove_connection', description: 'Remove connection' }
     );
 
-    setSelection(prev => ({
-      ...prev,
-      selectedConnections: new Set([...prev.selectedConnections].filter(id => id !== connectionId))
-    }));
-  }, [commit]);
-
-  // Viewport metadata is synced into the definition lazily before save.
-  const setViewportState = useCallback((newViewport: CanvasViewport) => {
-    setViewport(newViewport);
-    viewportRef.current = newViewport;
-  }, []);
-
-  const setSelectionState = useCallback((newSelection: SelectionState) => {
-    setSelection(newSelection);
-    selectionRef.current = newSelection;
-  }, []);
+    const currentSelection = selectionRef.current;
+    if (currentSelection.selectedConnections.has(connectionId)) {
+      setSelectionState({
+        ...currentSelection,
+        selectedConnections: new Set([...currentSelection.selectedConnections].filter(id => id !== connectionId))
+      });
+    }
+  }, [commit, setSelectionState]);
 
   const syncMetadataToDefinition = useCallback((): WorkflowDefinition => {
     const def = definitionRef.current;
@@ -368,35 +399,43 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
     }
   }, [onSave, syncMetadataToDefinition]);
 
+  // A definition read from storage is the new saved state: nothing to undo
+  // back to and nothing unsaved yet.
+  const replaceDefinition = useCallback((next: WorkflowDefinition) => {
+    applyDefinition(next);
+    setSavedDefinition(next);
+    clearHistory();
+  }, [applyDefinition, clearHistory]);
+
   const load = useCallback(async (loadWorkflowId: string) => {
     if (!onLoad) return;
 
     try {
       const loadedDefinition = await onLoad(loadWorkflowId);
-      applyDefinition(loadedDefinition);
-      setSavedDefinition(loadedDefinition);
-      clearHistory();
+      replaceDefinition(loadedDefinition);
 
-      if (loadedDefinition.metadata?.canvas) {
-        setViewport(prev => ({
-          ...prev,
-          zoom: loadedDefinition.metadata!.canvas!.zoom || CANVAS_DEFAULTS.ZOOM_DEFAULT,
-          panX: loadedDefinition.metadata!.canvas!.panX || 0,
-          panY: loadedDefinition.metadata!.canvas!.panY || 0
-        }));
+      const canvas = loadedDefinition.metadata?.canvas;
+      if (canvas) {
+        setViewportState({
+          ...viewportRef.current,
+          zoom: canvas.zoom || CANVAS_DEFAULTS.ZOOM_DEFAULT,
+          panX: canvas.panX || 0,
+          panY: canvas.panY || 0
+        });
       }
 
-      if (loadedDefinition.metadata?.ui?.selectedItems) {
-        setSelection(prev => ({
-          ...prev,
-          selectedSteps: new Set(loadedDefinition.metadata!.ui!.selectedItems)
-        }));
+      const selectedItems = loadedDefinition.metadata?.ui?.selectedItems;
+      if (selectedItems) {
+        setSelectionState({
+          ...selectionRef.current,
+          selectedSteps: new Set(selectedItems)
+        });
       }
     } catch (error) {
       console.error('Failed to load workflow:', error);
       throw error;
     }
-  }, [onLoad, applyDefinition, clearHistory]);
+  }, [onLoad, replaceDefinition, setViewportState, setSelectionState]);
 
   const undo = useCallback(() => {
     const { entries, index } = historyRef.current;
@@ -419,16 +458,14 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
   const validate = useCallback(() => validationResultRef.current, []);
 
   const reset = useCallback(() => {
-    const defaultDef = createDefaultDefinition();
-    applyDefinition(defaultDef);
-    setSavedDefinition(defaultDef);
-    setViewport({
+    replaceDefinition(createDefaultDefinition());
+    setViewportState({
       zoom: CANVAS_DEFAULTS.ZOOM_DEFAULT,
       panX: 0,
       panY: 0,
       bounds: { x: 0, y: 0, width: 0, height: 0 }
     });
-    setSelection({
+    setSelectionState({
       selectedSteps: new Set(),
       selectedConnections: new Set()
     });
@@ -436,8 +473,7 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
       isDragging: false,
       dragType: DragType.NONE
     });
-    clearHistory();
-  }, [createDefaultDefinition, applyDefinition, clearHistory]);
+  }, [createDefaultDefinition, replaceDefinition, setViewportState, setSelectionState]);
 
   return {
     definition,
@@ -449,6 +485,7 @@ export function useWorkflowDesigner(options: UseWorkflowDesignerOptions): UseWor
     isDirty,
     isSaving,
     updateDefinition,
+    replaceDefinition,
     updateStep,
     addStep,
     removeStep,

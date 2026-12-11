@@ -161,6 +161,20 @@ describe('InteractionManager', () => {
     expect([...seen].sort()).toEqual(['canvas', 'connection', 'port', 'step']);
   });
 
+  it('hits a connection along its drawn path rather than a straight line between its steps', () => {
+    const steps = [makeStep('a', 50, 50), makeStep('b', 450, 400)];
+    const route = [{ x: 245, y: 100 }, { x: 345, y: 100 }, { x: 345, y: 450 }, { x: 455, y: 450 }];
+    const state = { ...makeState(steps, [connect('c', 'a', 'b')]), connectionPaths: [{ id: 'c', points: route }] };
+    setup(state);
+
+    expect(manager.hitTest({ x: 345, y: 300 })).toMatchObject({ type: 'connection', id: 'c' });
+    expect(manager.hitTest({ x: 300, y: 100 })).toMatchObject({ type: 'connection', id: 'c' });
+    // A quarter of the way along the old edge-to-edge line, 45 px from the drawn trace
+    const offTrace = { x: 300, y: 187.5 };
+    expect(referenceHit(state, offTrace)).toMatchObject({ type: 'connection', id: 'c' });
+    expect(manager.hitTest(offTrace).type).toBe('canvas');
+  });
+
   it('finds a step at its new position after the render state changes', () => {
     const steps = [makeStep('a', 100, 100)];
     setup(makeState(steps, []));

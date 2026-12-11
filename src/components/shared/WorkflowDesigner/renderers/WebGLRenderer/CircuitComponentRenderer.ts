@@ -158,18 +158,24 @@ export class CircuitComponentRenderer {
     }
 
     // Update or create components
-    steps.forEach(step => {
+    steps.forEach((step, index) => {
       const existing = this.components.get(step.id);
       const mapping = getCircuitElement(step.stepType);
       const elementType = mapping.circuitElement;
 
-      if (existing) {
-        this.updateComponent(existing, step, elementType);
+      let component = existing;
+      if (component) {
+        this.updateComponent(component, step, elementType);
       } else {
-        const component = this.createComponent(step, elementType, mapping.defaultColor);
+        component = this.createComponent(step, elementType, mapping.defaultColor);
         this.components.set(step.id, component);
         this.componentsGroup.add(component.group);
       }
+      // All components share their materials, so three would draw every body,
+      // then every line, and a neighbour's 1 px line could cover a component's
+      // accent when zoomed far out. Drawing each component whole, in step order,
+      // lets the later step win pixels where two meet at the same depth.
+      component.group.renderOrder = index;
     });
   }
 

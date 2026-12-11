@@ -5,7 +5,7 @@
  * handling initialization, updates, and cleanup.
  */
 
-import { useRef, useEffect, useCallback } from 'react';
+import { useRef, useEffect, useCallback, useState } from 'react';
 import { SceneManager } from './SceneManager';
 import { GridRenderer } from './GridRenderer';
 import { StepRenderer } from './StepRenderer';
@@ -16,6 +16,7 @@ import { InteractionManager } from './InteractionManager';
 import { CircuitComponentRenderer } from './CircuitComponentRenderer';
 import { CircuitTraceRenderer } from './CircuitTraceRenderer';
 import { CircuitLabelRenderer } from './CircuitLabelRenderer';
+import { calculateManhattanRoute } from './circuitRouting';
 import { CIRCUIT_COLORS, CIRCUIT_DIMENSIONS, getCircuitElement, calculateComponentBodyDimensions } from './CircuitTheme';
 import {
   SceneConfig,
@@ -40,6 +41,16 @@ import {
 } from '../../types';
 
 export type CanvasThemeMode = 'default' | 'circuit';
+
+// Keeps the first item per id, as Array.find did: built-in step types come first
+// in the library and win over a custom type that reuses their id.
+function indexById<T extends { id: string }>(items: T[]): Map<string, T> {
+  const index = new Map<string, T>();
+  for (const item of items) {
+    if (!index.has(item.id)) index.set(item.id, item);
+  }
+  return index;
+}
 
 export interface UseWebGLCanvasOptions {
   /** Scene configuration */
@@ -117,6 +128,11 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
 
   const containerRef = useRef<HTMLDivElement>(null);
   const isInitializedRef = useRef(false);
+  // Callers wait for this before drawing and wiring events; as state it re-renders
+  // them once the canvas is ready, even when nothing else about them changes.
+  const [isInitialized, setIsInitialized] = useState(false);
+  // The canvas whose restored WebGL context needs a fresh frame
+  const contextCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const themeModeRef = useRef<CanvasThemeMode>(themeMode);
   
   // Core renderers (always used)
@@ -276,6 +292,10 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
 
     // Create interaction manager (used for both themes)
     const canvas = sceneManager.getCanvas();
+
+    // A lost context comes back empty, and nothing else asks for a frame then.
+    canvas?.addEventListener('webglcontextrestored', requestRender);
+    contextCanvasRef.current = canvas;
     
     if (canvas) {
       const interactionManager = new InteractionManager(mergedSceneConfig.interaction);
@@ -284,6 +304,7 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     }
 
     isInitializedRef.current = true;
+    setIsInitialized(true);
 
     requestRender();
   }, [sceneConfig, rendererConfig, showGrid, theme, themeMode, requestRender]);
@@ -310,7 +331,7 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     selection: SelectionState,
     validation: ValidationResult
   ): StepGeometryData[] => {
-    const definitionsByType = new Map(stepLibrary.map(definition => [definition.id, definition]));
+    const definitionsByType = indexById(stepLibrary);
     const stepsWithErrors = new Set(validation.errors.map(e => e.stepId));
     const stepsWithWarnings = new Set(validation.warnings.map(e => e.stepId));
 
@@ -404,8 +425,8 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     validation: ValidationResult,
     stepGeometry: StepGeometryData[]
   ): ConnectionGeometryData[] => {
-    const stepsById = new Map(steps.map(step => [step.id, step]));
-    const geometryById = new Map(stepGeometry.map(geometry => [geometry.id, geometry]));
+    const stepsById = indexById(steps);
+    const geometryById = indexById(stepGeometry);
     const connectionsWithErrors = new Set(validation.errors.map(e => e.connectionId));
 
     return connections.map(connection => {
@@ -541,7 +562,7 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
       circuitTraceRef.current?.updateTraces(connectionGeometry);
       
       // Update circuit labels with component designators
-      const definitionsByType = new Map(stepLibrary.map(definition => [definition.id, definition]));
+      const definitionsByType = indexById(stepLibrary);
       stepGeometry.forEach((step, index) => {
         // Track step index for consistent labeling
         if (!stepIndexMapRef.current.has(step.id)) {
@@ -621,11 +642,22 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
 
     // Update render state for interaction manager
     // Include stepGeometry for accurate hit testing of ports
+    // Connections are hit-tested along the path that is actually drawn: the
+    // circuit theme routes traces between the ports, the default theme curves.
+    const connectionPaths = connectionGeometry.map(connection => ({
+      id: connection.id,
+      points: isCircuitMode
+        ? calculateManhattanRoute(connection.startPoint, connection.endPoint)
+        : connectionRendererRef.current?.getConnectionPath(connection)
+          ?? [connection.startPoint, connection.endPoint]
+    }));
+
     currentStateRef.current = {
       ...currentStateRef.current,
       steps,
       connections,
       stepGeometry,
+      connectionPaths,
       selection,
       validation
     } as WebGLRenderState;
@@ -814,9 +846,12 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     stepIndexMapRef.current.clear();
     labelSignatureRef.current.clear();
 
+    contextCanvasRef.current?.removeEventListener('webglcontextrestored', requestRender);
+    contextCanvasRef.current = null;
     isInitializedRef.current = false;
+    setIsInitialized(false);
     currentStateRef.current = null;
-  }, []);
+  }, [requestRender]);
 
   /**
    * Convert screen coordinates to world coordinates (data space)
@@ -869,6 +904,6 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     getStepGeometry,
     render,
     dispose,
-    isInitialized: isInitializedRef.current
+    isInitialized
   };
 }

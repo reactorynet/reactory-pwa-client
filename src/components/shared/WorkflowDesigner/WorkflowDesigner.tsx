@@ -90,7 +90,7 @@ function useYamlWorkflowLoader(
   workflowRef: WorkflowDesignerProps['workflow'],
   initialDefinition: WorkflowDesignerProps['initialDefinition'],
   reactory: Reactory.Client.IReactoryApi | Reactory.Client.ReactorySDK,
-  updateDefinition: (def: any) => void,
+  replaceDefinition: (def: any) => void,
 ) {
   const [yamlLoading, setYamlLoading] = useState<boolean>(false);
   const [yamlErrors, setYamlErrors] = useState<YamlLoadError[]>([]);
@@ -228,8 +228,10 @@ function useYamlWorkflowLoader(
 
         // Only build designer definition if the load was at least partially successful
         if (yamlDef.loadStatus === 'SUCCESS' || yamlDef.loadStatus === 'PARTIAL') {
+          // The loaded workflow is the saved state; undo must not step back to
+          // the empty placeholder shown while it was loading.
           const designerDefinition = convertYamlToDesignerDefinition(yamlDef);
-          updateDefinition(designerDefinition);
+          replaceDefinition(designerDefinition);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Failed to load YAML definition';
@@ -385,6 +387,7 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
     isDirty,
     isSaving,
     updateDefinition,
+    replaceDefinition,
     updateStep,
     addStep,
     removeStep,
@@ -435,7 +438,7 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
     activeWorkflowRef,
     initialDefinition,
     reactory,
-    updateDefinition,
+    replaceDefinition,
   );
 
   // Instance execution data (instance-viewer mode only).

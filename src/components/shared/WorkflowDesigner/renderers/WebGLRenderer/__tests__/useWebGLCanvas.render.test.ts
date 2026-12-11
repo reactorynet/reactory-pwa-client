@@ -1,6 +1,7 @@
 import type { MutableRefObject } from 'react';
 import { renderHook, act } from '@testing-library/react';
 import { useWebGLCanvas } from '../useWebGLCanvas';
+import { calculateManhattanRoute } from '../circuitRouting';
 import {
   PortType,
   SelectionState,
@@ -11,8 +12,10 @@ import {
 const mockRender = jest.fn();
 const mockScene: {
   resize?: (width: number, height: number) => void;
+  canvas?: HTMLCanvasElement;
   viewports: Array<{ bounds: { width: number; height: number } }>;
 } = { viewports: [] };
+const mockInteraction: { state?: { connectionPaths?: Array<{ id: string; points: Array<{ x: number; y: number }> }> } } = {};
 const mockLabels: {
   options?: { onChange?: () => void };
   updateLabel: jest.Mock;
@@ -29,7 +32,7 @@ jest.mock('../SceneManager', () => {
       initialize(container: HTMLElement) { this.container = container; }
       getScene() { return this.scene; }
       getCamera() { return this.camera; }
-      getCanvas() { return this.canvas; }
+      getCanvas() { mockScene.canvas = this.canvas; return this.canvas; }
       getContainer() { return this.container; }
       setPostRenderCallback() {}
       setResizeCallback(callback: (width: number, height: number) => void) { mockScene.resize = callback; }
@@ -56,7 +59,7 @@ jest.mock('../InteractionManager', () => ({
   InteractionManager: class {
     initialize() {}
     setEventHandlers() {}
-    updateRenderState() {}
+    updateRenderState(state: typeof mockInteraction.state) { mockInteraction.state = state; }
     dispose() {}
   },
 }));
@@ -202,5 +205,58 @@ describe('useWebGLCanvas rendering', () => {
 
     const [, , options] = mockLabels.updateLabel.mock.calls[mockLabels.updateLabel.mock.calls.length - 1];
     expect(options).toMatchObject({ selected: true, description: 'Runs a task' });
+  });
+  it('reports when it is ready, so a memoized canvas re-renders without a prop change', () => {
+    const { result } = renderHook(() => useWebGLCanvas());
+    (result.current.containerRef as MutableRefObject<HTMLDivElement>).current = document.createElement('div');
+    expect(result.current.isInitialized).toBe(false);
+
+    act(() => { result.current.initialize(); });
+    expect(result.current.isInitialized).toBe(true);
+
+    act(() => { result.current.dispose(); });
+    expect(result.current.isInitialized).toBe(false);
+  });
+
+  it('draws again when the WebGL context is restored, until disposed', () => {
+    const { result } = setup();
+    nextFrame();
+    mockRender.mockClear();
+
+    act(() => { mockScene.canvas!.dispatchEvent(new Event('webglcontextrestored')); });
+    nextFrame();
+    expect(mockRender).toHaveBeenCalledTimes(1);
+
+    act(() => { result.current.dispose(); });
+    act(() => { mockScene.canvas!.dispatchEvent(new Event('webglcontextrestored')); });
+    nextFrame();
+    expect(mockRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the first step definition when a custom type reuses a built-in id', () => {
+    const { result } = setup();
+    const withDuplicate = [
+      { id: 'task', name: 'Task', description: 'Built-in task' },
+      { id: 'task', name: 'Custom task', description: 'Custom task' },
+    ] as unknown as StepDefinition[];
+
+    act(() => { result.current.updateWorkflow([makeStep('a', 0, 0)], [], withDuplicate); });
+
+    expect(mockLabels.updateLabel.mock.calls[0][2]).toMatchObject({ description: 'Built-in task' });
+  });
+
+  it('records the routed path of each connection for hit testing', () => {
+    const { result } = setup();
+    const steps = [makeStep('a', 0, 0), makeStep('b', 400, 300)];
+    const connection = { id: 'c', sourceStepId: 'a', sourcePortId: 'a_out', targetStepId: 'b', targetPortId: 'b_in' };
+
+    act(() => { result.current.updateWorkflow(steps, [connection], library); });
+
+    const paths = mockInteraction.state?.connectionPaths ?? [];
+    expect(paths).toHaveLength(1);
+    const [path] = paths;
+    expect(path.id).toBe('c');
+    expect(path.points.length).toBeGreaterThan(2);
+    expect(path.points).toEqual(calculateManhattanRoute(path.points[0], path.points[path.points.length - 1]));
   });
 });

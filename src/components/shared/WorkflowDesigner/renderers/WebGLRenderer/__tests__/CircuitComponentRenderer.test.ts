@@ -60,6 +60,24 @@ describe('CircuitComponentRenderer', () => {
     expect(shared.size).toBeLessThanOrEqual(3);
   });
 
+  it('draws each component whole and in step order, so the later step wins equal-depth pixels', () => {
+    const scene = new THREE.Scene();
+    const renderer = new CircuitComponentRenderer(scene);
+    const ic = step('ic', 'task');
+    const q = step('q', 'condition', { position: { x: 300, y: 100 } });
+
+    renderer.updateComponents([ic, q]);
+    expect(componentGroup(scene, 'ic').renderOrder).toBeLessThan(componentGroup(scene, 'q').renderOrder);
+    // three sorts a group's parts under the group's renderOrder; a part with its
+    // own order would split the component and interleave it with its neighbours.
+    const parts = [...drawables(componentGroup(scene, 'ic')), ...drawables(componentGroup(scene, 'q'))];
+    expect(parts.some(p => p instanceof THREE.LineSegments)).toBe(true);
+    expect(parts.every(p => p.renderOrder === 0)).toBe(true);
+
+    renderer.updateComponents([q, ic]);
+    expect(componentGroup(scene, 'q').renderOrder).toBeLessThan(componentGroup(scene, 'ic').renderOrder);
+  });
+
   it('keeps translucent details in an RGBA overlay', () => {
     const scene = new THREE.Scene();
     const renderer = new CircuitComponentRenderer(scene);
