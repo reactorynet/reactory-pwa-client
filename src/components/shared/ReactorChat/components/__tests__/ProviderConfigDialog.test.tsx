@@ -203,6 +203,17 @@ const noneProvider: Provider = {
   credentialFields: [],
 };
 
+const awsProvider: Provider = {
+  id: 'bedrock-eu',
+  name: 'Amazon Bedrock (EU)',
+  models: [],
+  defaultModel: 'eu.amazon.nova-micro-v1:0',
+  status: { available: true },
+  capabilities: [],
+  authMethod: 'AWS_SIGV4',
+  credentialFields: [],
+};
+
 const storedStatus: ProviderAuthStatus = {
   provider: 'openai',
   configured: true,
@@ -784,6 +795,21 @@ describe('ProviderConfigDialog', () => {
       expect(screen.getByRole('button', { name: 'Test connection' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('AWS_SIGV4 providers', () => {
+    it("says the server's AWS credentials are used and offers only Test connection and Close", async () => {
+      const onTest = jest.fn().mockResolvedValue({ success: true, latencyMs: 80, message: 'ok' });
+      renderDialog({ provider: awsProvider, onTest });
+      expect(screen.getByText(/uses the server's AWS credentials/)).toBeInTheDocument();
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+      });
+      expect(onTest).toHaveBeenCalledWith('bedrock-eu', 'eu.amazon.nova-micro-v1:0');
     });
   });
 

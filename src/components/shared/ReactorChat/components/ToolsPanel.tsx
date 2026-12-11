@@ -564,6 +564,15 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
                       }}
                       sx={{ fontSize: '0.65rem', height: 20 }}
                     />
+                  ) : provider.authMethod === 'AWS_SIGV4' ? (
+                    // Signed with the server's AWS credentials: nothing for the user to set.
+                    <Chip
+                      label={il8n?.t('reactor.client.providers.auth.status.aws', { defaultValue: 'AWS' })}
+                      size="small"
+                      color="success"
+                      variant="outlined"
+                      sx={{ fontSize: '0.65rem', height: 20 }}
+                    />
                   ) : authStatus?.configured ? (
                     <Chip label="Configured" size="small" color="success" variant="outlined" sx={{ fontSize: '0.65rem', height: 20 }} />
                   ) : authStatus?.isAppDefault ? (
@@ -586,7 +595,7 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
                       <Material.MaterialIcons.Settings fontSize="small" />
                     </IconButton>
                   </Tooltip>
-                  {authStatus?.configured && onProviderAuthRemove && (() => {
+                  {authStatus?.configured && provider.authMethod !== 'AWS_SIGV4' && onProviderAuthRemove && (() => {
                     // For device sign-in providers the server treats remove as sign-out.
                     const removeLabel = provider.authMethod === 'OAUTH_DEVICE'
                       ? il8n?.t('reactor.client.providers.auth.signOut', { defaultValue: 'Sign out' })
