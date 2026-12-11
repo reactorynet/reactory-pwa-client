@@ -1,0 +1,177 @@
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { overlayDesignerOntoYaml } from '../useGraphQL';
+import { convertYamlToDesignerDefinition } from '../../utils';
+import type { WorkflowDefinition, WorkflowStepDefinition } from '../../types';
+
+const SOURCE = {
+  nameSpace: 'test',
+  name: 'SaveOverlay',
+  version: '1.0.0',
+  steps: [
+    { id: 'greet', name: 'Greet', type: 'log', config: { message: 'hello', level: 'info' }, inputs: { who: 'world' } },
+    { id: 'slow', type: 'cli_command', timeout: 30, config: { command: 'sleep 1' } },
+    {
+      id: 'check',
+      type: 'condition',
+      config: {
+        condition: 'vars.ready',
+        thenSteps: [{ id: 'yes', type: 'log', config: { message: 'ready' } }],
+        elseSteps: [{ id: 'no', type: 'log', config: { message: 'not ready' } }],
+      },
+    },
+    {
+      id: 'poll',
+      type: 'while',
+      config: {
+        condition: 'vars.n < 3',
+        steps: [{ id: 'tick', type: 'set_variable', config: { name: 'n', value: 'next' } }],
+      },
+    },
+  ],
+};
+
+/**
+ * Load the way the designer does: the server returns the parsed steps with
+ * Start and End added and null for the step fields the YAML leaves out.
+ */
+function load(): WorkflowDefinition {
+  const yamlSource = stringifyYaml(SOURCE);
+  const parsed = parseYaml(yamlSource);
+  const fromServer = (step: Record<string, unknown>) => ({
+    enabled: null, continueOnError: null, timeout: null, condition: null, inputs: null, ...step,
+  });
+  return convertYamlToDesignerDefinition({
+    ...parsed,
+    steps: [
+      { id: '__start__', name: 'Start', type: 'start' },
+      ...parsed.steps.map(fromServer),
+      { id: '__end__', name: 'End', type: 'end' },
+    ],
+    yamlSource,
+  });
+}
+
+function editStep(
+  definition: WorkflowDefinition,
+  id: string,
+  edit: (step: WorkflowStepDefinition) => WorkflowStepDefinition,
+): WorkflowDefinition {
+  return { ...definition, steps: definition.steps.map(step => (step.id === id ? edit(step) : step)) };
+}
+
+function editConfig(definition: WorkflowDefinition, id: string, changes: Record<string, unknown>): WorkflowDefinition {
+  return editStep(definition, id, step => ({
+    ...step,
+    config: { ...(step.config as Record<string, unknown>), ...changes },
+    properties: { ...(step.properties || {}), ...changes },
+  }));
+}
+
+function removeStep(definition: WorkflowDefinition, id: string): WorkflowDefinition {
+  return { ...definition, steps: definition.steps.filter(step => step.id !== id) };
+}
+
+function allSteps(steps: any[] = []): any[] {
+  return steps.flatMap(step => [
+    step,
+    ...allSteps(step.config?.thenSteps),
+    ...allSteps(step.config?.elseSteps),
+    ...allSteps(step.config?.steps),
+  ]);
+}
+
+function findStep(saved: any, id: string): any {
+  return allSteps(saved.steps).find(step => step.id === id);
+}
+
+function withoutLayout(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutLayout);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).filter(([key]) => key !== 'designer').map(([key, item]) => [key, withoutLayout(item)])
+    );
+  }
+  return value;
+}
+
+describe('overlayDesignerOntoYaml', () => {
+  it('saves an unedited workflow as its source, apart from layout', () => {
+    const saved = overlayDesignerOntoYaml(load());
+
+    expect(withoutLayout(saved)).toEqual(withoutLayout(SOURCE));
+  });
+
+  it('keeps steps the designer never loaded and does not add its Start and End markers', () => {
+    const saved = overlayDesignerOntoYaml(load());
+    const ids = allSteps(saved.steps).map(step => step.id);
+
+    expect(ids).toContain('tick');
+    expect(ids).not.toContain('__start__');
+    expect(ids).not.toContain('__end__');
+  });
+
+  it('writes property edits back to the steps they came from', () => {
+    let definition = load();
+    definition = editStep(definition, 'greet', step => ({ ...step, name: 'Say hello', inputs: { ...step.inputs, who: 'team' } }));
+    definition = editConfig(definition, 'greet', { message: 'hi' });
+    definition = editConfig(definition, 'slow', { timeout: 60, enabled: false });
+    definition = editStep(definition, 'yes', step => ({ ...step, name: 'Ready' }));
+    definition = editConfig(definition, 'check', { condition: 'vars.ready === true' });
+
+    const saved = overlayDesignerOntoYaml(definition);
+
+    expect(findStep(saved, 'greet')).toMatchObject({
+      name: 'Say hello',
+      config: { message: 'hi', level: 'info' },
+      inputs: { who: 'team' },
+    });
+    const slow = findStep(saved, 'slow');
+    expect(slow).toMatchObject({ timeout: 60, enabled: false, config: { command: 'sleep 1' } });
+    expect(slow.config).not.toHaveProperty('timeout');
+    expect(slow.config).not.toHaveProperty('enabled');
+    const check = findStep(saved, 'check');
+    expect(check.config.condition).toBe('vars.ready === true');
+    expect(check).not.toHaveProperty('condition');
+    expect(check.config.thenSteps.map((step: any) => step.name)).toEqual(['Ready']);
+    expect(check.config.elseSteps.map((step: any) => step.id)).toEqual(['no']);
+  });
+
+  it('writes workflow-level edits', () => {
+    const saved = overlayDesignerOntoYaml({ ...load(), description: 'Checks readiness', author: 'Ops' });
+
+    expect(saved).toMatchObject({ description: 'Checks readiness', author: 'Ops' });
+    expect(saved).not.toHaveProperty('tags');
+  });
+
+  it('removes a value the user cleared', () => {
+    const saved = overlayDesignerOntoYaml(editConfig(load(), 'greet', { level: undefined }));
+
+    expect(findStep(saved, 'greet').config).toEqual({ message: 'hello' });
+  });
+
+  it('removes only the steps deleted in the designer', () => {
+    const withoutNo = overlayDesignerOntoYaml(removeStep(load(), 'no'));
+    expect(findStep(withoutNo, 'no')).toBeUndefined();
+    expect(findStep(withoutNo, 'tick')).toBeDefined();
+
+    const withoutLoop = overlayDesignerOntoYaml(removeStep(load(), 'poll'));
+    expect(findStep(withoutLoop, 'poll')).toBeUndefined();
+    expect(findStep(withoutLoop, 'tick')).toBeUndefined();
+  });
+
+  it('adds a step created in the designer', () => {
+    const definition = load();
+    const template = definition.steps.find(step => step.id === 'greet')!;
+    const added: WorkflowStepDefinition = {
+      ...template,
+      id: 'farewell',
+      name: 'Farewell',
+      config: { message: 'bye' },
+      metadata: undefined,
+    };
+
+    const saved = overlayDesignerOntoYaml({ ...definition, steps: [...definition.steps, added] });
+
+    expect(saved.steps[saved.steps.length - 1]).toMatchObject({ id: 'farewell', name: 'Farewell', config: { message: 'bye' } });
+  });
+});

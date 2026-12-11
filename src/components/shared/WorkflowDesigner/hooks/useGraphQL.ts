@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { parse as parseYaml } from 'yaml';
+import { isEqual } from 'lodash';
 import { useReactory } from '@reactory/client-core/api';
 import { 
   WorkflowDefinition,
@@ -7,6 +8,7 @@ import {
   WorkflowStepDefinition,
   WorkflowConnection,
 } from '../types';
+import { convertYamlToDesignerDefinition } from '../utils';
 
 /**
  * Response shape returned by the saveWorkflowDefinition mutation,
@@ -85,6 +87,75 @@ export interface UseGraphQLReturn {
  */
 const NESTED_STEP_KEYS = ['thenSteps', 'elseSteps', 'steps'] as const;
 
+// Nested steps belong to the source tree, which the save walks step by step;
+// the copies a container carries in its designer config are never current.
+const STRUCTURAL_CONFIG_KEYS = new Set<string>([...NESTED_STEP_KEYS, 'branches']);
+
+// The designer reads these from the YAML step itself into its config.
+const STEP_LEVEL_CONFIG_KEYS = new Set<string>(['enabled', 'continueOnError', 'timeout', 'condition']);
+
+// GraphQL returns null where the YAML has no value, so null and absent agree.
+function sameValue(a: unknown, b: unknown): boolean {
+  return (a == null && b == null) || isEqual(a, b);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (typeof value === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+    } catch {
+      return null;
+    }
+  }
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function writeValue(target: Record<string, unknown>, key: string, value: unknown): void {
+  if (value === undefined) delete target[key];
+  else target[key] = value;
+}
+
+/**
+ * Write a step's edits into its YAML source: only the fields whose designer
+ * value differs from what the designer loaded, so values the designer derives
+ * or normalizes never leak into the file.
+ */
+function overlayStepEdits(
+  yamlStep: Record<string, unknown>,
+  designerStep: WorkflowStepDefinition,
+  loadedStep: WorkflowStepDefinition,
+): void {
+  if (!sameValue(designerStep.name, loadedStep.name)) yamlStep.name = designerStep.name;
+
+  const config = asRecord(designerStep.config) ?? {};
+  const loadedConfig = asRecord(loadedStep.config) ?? {};
+  for (const key of Object.keys(config)) {
+    if (STRUCTURAL_CONFIG_KEYS.has(key) || sameValue(config[key], loadedConfig[key])) continue;
+    const yamlConfig = asRecord(yamlStep.config);
+    // A condition step keeps its expression in config; the step-level
+    // condition is a guard on whether the step runs at all.
+    const stepLevel = STEP_LEVEL_CONFIG_KEYS.has(key)
+      && !(key === 'condition' && yamlConfig && 'condition' in yamlConfig);
+    if (stepLevel) {
+      writeValue(yamlStep, key, config[key] === null ? undefined : config[key]);
+    } else {
+      const target = yamlConfig ?? {};
+      writeValue(target, key, config[key]);
+      yamlStep.config = target;
+    }
+  }
+
+  const inputs = asRecord(designerStep.inputs) ?? {};
+  const loadedInputs = asRecord(loadedStep.inputs) ?? {};
+  for (const key of Object.keys(inputs)) {
+    if (sameValue(inputs[key], loadedInputs[key])) continue;
+    const target = asRecord(yamlStep.inputs) ?? {};
+    writeValue(target, key, inputs[key]);
+    yamlStep.inputs = target;
+  }
+}
+
 /**
  * Recursively walk every step in a parsed YAML step tree (including nested
  * sub-steps inside `config.thenSteps` / `config.elseSteps` / `config.steps`
@@ -149,21 +220,23 @@ function pruneYamlSteps(steps: any[], removeIds: Set<string>): any[] {
  * steps.
  *
  * This function avoids that entirely: it parses the ORIGINAL YAML and overlays
- * ONLY the designer's visual/topology deltas onto it:
+ * ONLY the designer's deltas onto it:
  *   - step positions & sizes (into each step's `designer` block)
+ *   - step name, config and inputs edits (fields that differ from what the
+ *     designer loaded from this source)
  *   - canvas view + connections (into the top-level `designer` block)
- *   - genuine add / remove of steps (id diff against the flattened model)
+ *   - genuine add / remove of steps (against the steps the designer loaded)
  *
- * Everything else — nested containers, config, dependsOn, structured-output
- * schemas, metadata, inputs, outputs, variables — is preserved verbatim from
- * the source. This makes designer round-trips lossless for any YAML-authored
+ * Everything else — nested containers, unedited config, dependsOn,
+ * structured-output schemas, metadata, inputs, outputs, variables, and steps
+ * the designer does not show — is preserved verbatim from the source. This makes designer round-trips lossless for any YAML-authored
  * workflow, including rich steps like agent_conversation.
  *
  * Returns null if there is no usable yamlSource, signalling the caller to fall
  * back to the legacy flat mapping (used for designer-authored-from-scratch
  * workflows that have no source YAML).
  */
-function overlayDesignerOntoYaml(definition: WorkflowDefinition): any | null {
+export function overlayDesignerOntoYaml(definition: WorkflowDefinition): any | null {
   const yamlSource: string | undefined = (definition.metadata as any)?.yamlSource;
   if (!yamlSource || typeof yamlSource !== 'string' || yamlSource.trim() === '') {
     return null;
@@ -180,6 +253,15 @@ function overlayDesignerOntoYaml(definition: WorkflowDefinition): any | null {
     return null;
   }
 
+  // What the designer loaded from this source tells an edit or a deletion
+  // apart from what it never showed (steps in while bodies) or made itself
+  // (the Start and End markers).
+  const loadedDefinition = convertYamlToDesignerDefinition(baseDef);
+  const loadedStepsById = new Map<string, WorkflowStepDefinition>();
+  for (const step of loadedDefinition.steps) {
+    loadedStepsById.set(step.id, step);
+  }
+
   // Index designer steps by id (the flattened model includes every leaf +
   // container that survived load). Skip synthesized __start__/__end__ nodes.
   const designerStepsById = new Map<string, any>();
@@ -192,7 +274,8 @@ function overlayDesignerOntoYaml(definition: WorkflowDefinition): any | null {
   const yamlStepIds = new Set<string>();
   walkYamlSteps(baseDef.steps, (step) => { if (step.id) yamlStepIds.add(step.id); });
 
-  // 1. Overlay position/size onto every source step that still exists.
+  // 1. Overlay position/size and property edits onto every source step that
+  //    still exists.
   walkYamlSteps(baseDef.steps, (step) => {
     const dStep = designerStepsById.get(step.id);
     if (!dStep) return;
@@ -204,11 +287,15 @@ function overlayDesignerOntoYaml(definition: WorkflowDefinition): any | null {
       designer.size = { width: dStep.size.width, height: dStep.size.height };
     }
     if (Object.keys(designer).length > 0) step.designer = designer;
+    const loadedStep = loadedStepsById.get(step.id);
+    if (loadedStep) overlayStepEdits(step, dStep, loadedStep);
   });
 
-  // 2. Prune steps the user deleted in the designer (present in YAML, gone in model).
+  // 2. Prune steps the user deleted in the designer (loaded from YAML, gone in model).
   const removedIds = new Set<string>();
-  yamlStepIds.forEach((id) => { if (!designerStepsById.has(id)) removedIds.add(id); });
+  yamlStepIds.forEach((id) => {
+    if (loadedStepsById.has(id) && !designerStepsById.has(id)) removedIds.add(id);
+  });
   if (removedIds.size > 0) {
     baseDef.steps = pruneYamlSteps(baseDef.steps, removedIds);
   }
@@ -217,7 +304,7 @@ function overlayDesignerOntoYaml(definition: WorkflowDefinition): any | null {
   //    New steps have no source counterpart, so emit them at top level using
   //    the designer's own config/type — they legitimately originate here.
   for (const [id, dStep] of designerStepsById) {
-    if (yamlStepIds.has(id)) continue;
+    if (yamlStepIds.has(id) || loadedStepsById.has(id)) continue;
     // @ts-ignore
     const { enabled, continueOnError, timeout, condition, ...restConfig } =
       (dStep.config && typeof dStep.config === 'object') ? dStep.config : {};
@@ -267,9 +354,11 @@ function overlayDesignerOntoYaml(definition: WorkflowDefinition): any | null {
   baseDef.nameSpace = definition.namespace ?? baseDef.nameSpace;
   baseDef.name = definition.name ?? baseDef.name;
   baseDef.version = definition.version ?? baseDef.version;
-  if (definition.description != null) baseDef.description = definition.description;
-  if (definition.author != null) baseDef.author = definition.author;
-  if (definition.tags != null) baseDef.tags = definition.tags;
+  // The designer fills in an empty description and tags the source may not
+  // have; only a real edit belongs in the file.
+  for (const key of ['description', 'author', 'tags'] as const) {
+    if (!sameValue(definition[key], loadedDefinition[key])) baseDef[key] = definition[key];
+  }
 
   return baseDef;
 }
