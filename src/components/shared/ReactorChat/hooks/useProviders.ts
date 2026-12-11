@@ -283,7 +283,7 @@ export interface ProviderRateLimits {
   concurrentRequests?: number;
 }
 
-export type ProviderAuthMethod = 'API_KEY' | 'OAUTH_DEVICE' | 'NONE';
+export type ProviderAuthMethod = 'API_KEY' | 'OAUTH_DEVICE' | 'NONE' | 'AWS_SIGV4';
 
 export interface ProviderOAuthConfig {
   issuer: string;

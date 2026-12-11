@@ -31,6 +31,7 @@ const configured = (providerId: string, signedIn: boolean): ProviderAuthStatus =
 
 const GATEWAY = provider('gateway', 'Example Gateway', 'OAUTH_DEVICE');
 const KEYED = provider('keyed', 'Example Keyed', 'API_KEY');
+const BEDROCK = provider('bedrock-eu', 'Amazon Bedrock (EU)', 'AWS_SIGV4');
 
 interface Deferred {
   promise: Promise<void>;
@@ -48,7 +49,12 @@ const deferred = (): Deferred => {
   return { promise, resolve, reject };
 };
 
-const renderPanel = (onProviderAuthRemove: (providerId: string) => Promise<void>, reactory: MockReactorySDK) =>
+const renderPanel = (
+  onProviderAuthRemove: (providerId: string) => Promise<void>,
+  reactory: MockReactorySDK,
+  providers: Provider[] = [GATEWAY, KEYED],
+  statuses: ProviderAuthStatus[] = [configured('gateway', true), configured('keyed', false)]
+) =>
   render(
     <ToolsPanel
       open
@@ -62,8 +68,8 @@ const renderPanel = (onProviderAuthRemove: (providerId: string) => Promise<void>
       onToolExecute={() => undefined}
       modelOverride={null}
       onModelChange={() => undefined}
-      providers={[GATEWAY, KEYED]}
-      providerAuthStatuses={[configured('gateway', true), configured('keyed', false)]}
+      providers={providers}
+      providerAuthStatuses={statuses}
       onProviderAuthRemove={onProviderAuthRemove}
       Material={mockMaterial}
       toCamelCaseLabel={(value: string) => value}
@@ -160,5 +166,14 @@ describe('ToolsPanel provider auth removal', () => {
     await clickAndSettle('Remove');
     expect(onRemove).toHaveBeenCalledTimes(2);
     expect(onRemove).toHaveBeenLastCalledWith('keyed');
+  });
+});
+
+describe('ToolsPanel AWS (server credentials) providers', () => {
+  it('shows an AWS chip and no Remove button', () => {
+    renderPanel(jest.fn(), createMockReactorySDK(), [BEDROCK], [configured('bedrock-eu', false)]);
+    expect(screen.getByText('AWS')).toBeTruthy();
+    expect(screen.queryByText('Configured')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
   });
 });
