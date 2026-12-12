@@ -31,6 +31,7 @@ import { CANVAS_DEFAULTS, STEP_DEFAULTS } from './constants';
 
 // Component imports
 import { WorkflowWebGLCanvas } from './renderers/WebGLRenderer';
+import { layoutDefinition } from './utils/layoutDefinition';
 import StepLibraryPanel from './components/Panels/StepLibraryPanel';
 import PropertiesPanel from './components/Panels/PropertiesPanel';
 import UserHomeFolder from '../UserHomeFolder/UserHomeFolder';
@@ -341,6 +342,7 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
   const [validationPanelOpen, setValidationPanelOpen] = useState<boolean>(false);
   const [templatesPanelOpen, setTemplatesPanelOpen] = useState<boolean>(false);
   const [showGrid, setShowGrid] = useState<boolean>(props.showGrid || true);
+  const [showLabels, setShowLabels] = useState<boolean>(true);
   const [enableSnapToGrid, setEnableSnapToGrid] = useState<boolean>(props.snapToGrid || true);
   const [isEditingTitle, setIsEditingTitle] = useState<boolean>(false);
   const [titleInputValue, setTitleInputValue] = useState<string>('');
@@ -620,6 +622,24 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
       panY: newPanY
     });
   }, [definition.steps, viewport, setViewport]);
+
+  // The next definition is the laid-out one; fit it once it has rendered.
+  const fitAfterLayoutRef = useRef(false);
+  const handleAutoLayout = useCallback(() => {
+    const laidOut = layoutDefinition(definition);
+    if (laidOut === definition) {
+      zoomToFit();
+      return;
+    }
+    fitAfterLayoutRef.current = true;
+    updateDefinition(laidOut);
+  }, [definition, updateDefinition, zoomToFit]);
+
+  useEffect(() => {
+    if (!fitAfterLayoutRef.current) return;
+    fitAfterLayoutRef.current = false;
+    zoomToFit();
+  }, [definition, zoomToFit]);
 
   const zoomToSelectionBounds = useCallback((bounds) => {
     // Implementation for zooming to selection bounds
@@ -1254,6 +1274,9 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
     Settings,
     Visibility,
     VisibilityOff,
+    Label,
+    LabelOff,
+    AccountTree,
     Speed,
     ArrowDropDown,
     CloudUpload,
@@ -1449,6 +1472,18 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
             <Redo />
           </IconButton>
         </Tooltip>
+
+        <Tooltip title="Auto Layout">
+          <span>
+            <IconButton
+              aria-label="Auto Layout"
+              onClick={handleAutoLayout}
+              disabled={readonly || definition.steps.length === 0}
+            >
+              <AccountTree />
+            </IconButton>
+          </span>
+        </Tooltip>
         </>
         )}
 
@@ -1510,6 +1545,16 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
             color={showGrid ? "primary" : "default"}
           >
             {showGrid ? <Visibility /> : <VisibilityOff />}
+          </IconButton>
+        </Tooltip>
+
+        <Tooltip title={`${showLabels ? 'Hide' : 'Show'} Labels`}>
+          <IconButton
+            aria-label={`${showLabels ? 'Hide' : 'Show'} Labels`}
+            onClick={() => setShowLabels(!showLabels)}
+            color={showLabels ? "primary" : "default"}
+          >
+            {showLabels ? <Label /> : <LabelOff />}
           </IconButton>
         </Tooltip>
       </Paper>
@@ -1614,6 +1659,7 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
             dragState={dragState}
             validationResult={mergedValidationResult}
             showGrid={showGrid}
+            showLabels={showLabels}
             snapToGrid={enableSnapToGrid}
             readonly={readonly}
             onStepMove={handleCanvasStepMove}

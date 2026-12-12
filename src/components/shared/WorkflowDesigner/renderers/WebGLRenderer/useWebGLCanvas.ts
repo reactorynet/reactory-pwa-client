@@ -59,6 +59,8 @@ export interface UseWebGLCanvasOptions {
   rendererConfig?: Partial<WebGLRendererConfig>;
   /** Show grid */
   showGrid?: boolean;
+  /** Show step labels */
+  showLabels?: boolean;
   /** Theme mode: 'default' or 'circuit' */
   themeMode?: CanvasThemeMode;
   /** Theme colors */
@@ -95,6 +97,8 @@ export interface UseWebGLCanvasReturn {
   setEventHandlers: (handlers: Partial<WebGLCanvasEvents>) => void;
   /** Set grid visibility */
   setGridVisible: (visible: boolean) => void;
+  /** Show or hide step labels */
+  setLabelsVisible: (visible: boolean) => void;
   /** Get performance metrics */
   getMetrics: () => WebGLPerformanceMetrics | null;
   /** Convert screen coordinates to world coordinates */
@@ -119,6 +123,7 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     sceneConfig = {},
     rendererConfig = {},
     showGrid = true,
+    showLabels = true,
     themeMode = 'circuit', // Default to circuit theme
     theme = {},
     enableMetrics = false
@@ -132,6 +137,9 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
   // The canvas whose restored WebGL context needs a fresh frame
   const contextCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const themeModeRef = useRef<CanvasThemeMode>(themeMode);
+  // Read when the label renderers are created, which a toggle must not trigger.
+  const showLabelsRef = useRef(showLabels);
+  showLabelsRef.current = showLabels;
   
   // Core renderers (always used)
   const sceneManagerRef = useRef<SceneManager | null>(null);
@@ -233,6 +241,7 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
       if (container) {
         const circuitLabel = new CircuitLabelRenderer({ onChange: requestRender });
         circuitLabel.initialize(scene, container, camera);
+        circuitLabel.setVisible(showLabelsRef.current);
         circuitLabelRef.current = circuitLabel;
         
         // Set up post-render callback for CSS2D
@@ -271,6 +280,7 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
       if (container) {
         const css2dLabelRenderer = new CSS2DLabelRenderer();
         css2dLabelRenderer.initialize(scene, container, camera);
+        css2dLabelRenderer.setVisible(showLabelsRef.current);
         css2dLabelRendererRef.current = css2dLabelRenderer;
         
         // Set up post-render callback for CSS2D
@@ -775,6 +785,12 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     requestRender();
   }, [requestRender]);
 
+  const setLabelsVisible = useCallback((visible: boolean) => {
+    circuitLabelRef.current?.setVisible(visible);
+    css2dLabelRendererRef.current?.setVisible(visible);
+    requestRender();
+  }, [requestRender]);
+
   /**
    * Get performance metrics
    */
@@ -881,6 +897,7 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     setConnectionPreview,
     setEventHandlers,
     setGridVisible,
+    setLabelsVisible,
     getMetrics,
     screenToWorld,
     worldToScreen,

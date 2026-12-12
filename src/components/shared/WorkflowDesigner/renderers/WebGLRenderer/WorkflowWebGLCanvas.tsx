@@ -43,6 +43,7 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
     dragState,
     validationResult,
     showGrid,
+    showLabels = true,
     snapToGrid,
     readonly,
     onStepMove,
@@ -91,6 +92,7 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
     setConnectionPreview,
     setEventHandlers,
     setGridVisible,
+    setLabelsVisible,
     getMetrics,
     screenToWorld,
     worldToScreen,
@@ -99,6 +101,7 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
     isInitialized
   } = useWebGLCanvas({
     showGrid,
+    showLabels,
     theme: {
       backgroundColor: themeColors?.backgroundColor 
         ? hexToNumber(themeColors.backgroundColor) 
@@ -227,6 +230,12 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
       setGridVisible(showGrid);
     }
   }, [showGrid, isInitialized]);
+
+  useEffect(() => {
+    if (isInitialized) {
+      setLabelsVisible(showLabels);
+    }
+  }, [showLabels, isInitialized]);
 
   // Hand the parent an imperative viewport API once initialised, so external
   // overlays (e.g. instance-mode step-status badges) can project world → screen

@@ -73,6 +73,7 @@ jest.mock('../CircuitLabelRenderer', () => ({
     render() {}
     resize() {}
     updateZoom() {}
+    setVisible() {}
     dispose() {}
   },
 }));

@@ -197,6 +197,29 @@ describe('CircuitLabelRenderer', () => {
     expect(isShown(container, 'a') && isShown(container, 'b')).toBe(true);
   });
 
+  it('hides every label and its open popup while labels are turned off, at any zoom', () => {
+    const { renderer, container, onChange, render } = setup();
+    ['a', 'b'].forEach((id, i) => renderer.updateLabel(id, { x: i * 300, y: 0 }, options()));
+    render();
+    renderer.showPopup('a');
+    onChange.mockClear();
+
+    renderer.setVisible(false);
+    render();
+    expect(onChange).toHaveBeenCalled();
+    expect(isShown(container, 'a') || isShown(container, 'b')).toBe(false);
+    jest.runAllTimers();
+    expect(popups(container)).toHaveLength(0);
+
+    renderer.updateZoom(2);
+    render();
+    expect(isShown(container, 'a') || isShown(container, 'b')).toBe(false);
+
+    renderer.setVisible(true);
+    render();
+    expect(isShown(container, 'a') && isShown(container, 'b')).toBe(true);
+  });
+
   it('never adds a label to the page before it is first shown', () => {
     const { renderer, container, render } = setup();
     renderer.updateZoom(0.05);

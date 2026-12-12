@@ -95,6 +95,7 @@ export class CircuitLabelRenderer {
   private readonly labelsGroup: THREE.Group;
   private readonly labels: Map<string, LabelData> = new Map();
   private currentZoom = 1;
+  private shown = true;
   private container: HTMLElement | null = null;
   private styleElement: HTMLStyleElement | null = null;
   private activePopup: string | null = null;
@@ -549,7 +550,7 @@ export class CircuitLabelRenderer {
    * and otherwise only those on or near the canvas.
    */
   private cullLabels(camera: THREE.Camera): void {
-    if (this.currentZoom < this.minZoom) {
+    if (!this.shown || this.currentZoom < this.minZoom) {
       for (const labelData of this.labels.values()) labelData.labelObject.visible = false;
       return;
     }
@@ -610,10 +611,14 @@ export class CircuitLabelRenderer {
   }
 
   /**
-   * Set visibility
+   * Show or hide every label. Culling decides each label's visibility on every
+   * frame, so hiding goes through it rather than through the labels group.
    */
   setVisible(visible: boolean): void {
-    this.labelsGroup.visible = visible;
+    if (visible === this.shown) return;
+    this.shown = visible;
+    if (!visible) this.hideAllPopups();
+    this.onChange?.();
   }
 
   /**
