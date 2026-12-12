@@ -990,23 +990,12 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
       });
     });
 
-    // Loop and saga bodies were not shown before, so a connection set saved then
-    // has nothing for them: they keep their inferred wiring until a save records it.
-    const stepsById = new Map(allSteps.map(step => [step.id, step]));
-    const insideNewBody = (stepId: string): boolean => {
-      const seen = new Set<string>();
-      let step = stepsById.get(stepId);
-      while (step && !seen.has(step.id)) {
-        seen.add(step.id);
-        const parentId = step.metadata?.parentStepId as string | undefined;
-        const parent = parentId ? stepsById.get(parentId) : undefined;
-        if (parent && NEWLY_SHOWN_CONTAINERS.has(parent.type)) return true;
-        step = parent;
-      }
-      return false;
-    };
+    // A saved set only knows the steps that existed, and were shown, when it was
+    // saved: loop and saga bodies shown since, steps added to the YAML by hand,
+    // or a step an old save dropped. Those keep their inferred wiring until a
+    // save records it; the set still decides for every step it mentions.
     const savedStepIds = new Set(allConnections.flatMap(c => [c.sourceStepId, c.targetStepId]));
-    const unwired = (stepId: string) => !savedStepIds.has(stepId) && insideNewBody(stepId);
+    const unwired = (stepId: string) => !savedStepIds.has(stepId);
     inferredConnections
       .filter(c => unwired(c.sourceStepId) || unwired(c.targetStepId))
       .forEach(c => allConnections.push(c));
