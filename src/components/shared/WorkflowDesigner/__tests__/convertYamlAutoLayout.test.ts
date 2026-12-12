@@ -89,6 +89,44 @@ describe('convertYamlToDesignerDefinition auto layout', () => {
     expect(placed.join).toEqual({ x: 100, y: 700 });
   });
 
+  it('packs a short else branch beside a then branch that only widens further down', () => {
+    const placed = positions(convert([
+      condition('check', [log('t1'), log('t2'), condition('inner', [log('x')], [log('y')])], [log('no')]),
+      log('after'),
+    ]));
+
+    expect(placed.inner).toEqual({ x: 350, y: 550 });
+    expect(placed.x).toEqual({ x: 350, y: 700 });
+    expect(placed.y).toEqual({ x: 600, y: 700 });
+    // The then branch is one step wide in the rows beside and below "no".
+    expect(placed.no).toEqual({ x: 600, y: 250 });
+    expect(placed.after).toEqual({ x: 100, y: 850 });
+  });
+
+  it('keeps a branch a clear row above another branch it is packed beside', () => {
+    const placed = positions(convert([
+      condition('check', [condition('inner', [log('x')], [log('y')])], [log('no')]),
+      log('after'),
+    ]));
+
+    // At x = 600, "no" would sit straight above "y", one row up, and read as the step before it.
+    expect(placed.y).toEqual({ x: 600, y: 400 });
+    expect(placed.no).toEqual({ x: 850, y: 250 });
+  });
+
+  it('moves branches aside only when the container is wired to the next step', () => {
+    const placed = positions(convert([
+      log('first'),
+      condition('guard', [log('work')], [log('skip')]),
+      { ...log('dependsOnGuard'), dependsOn: ['guard'] },
+      condition('gate', [log('go')]),
+      { ...log('dependsOnFirst'), dependsOn: 'first' },
+    ]));
+
+    expect(placed.work.x).toBe(350);
+    expect(placed.go.x).toBe(100);
+  });
+
   it('indents loop and saga bodies right of their container even when nothing follows', () => {
     const placed = positions(convert([
       { id: 'poll', type: 'while', config: { condition: 'vars.n < 3', steps: [log('tick'), log('tock')] } },

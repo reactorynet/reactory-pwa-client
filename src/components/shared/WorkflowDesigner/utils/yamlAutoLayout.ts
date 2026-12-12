@@ -80,21 +80,65 @@ function branchesOf(yamlStep: YamlStep, designerType: string): YamlStep[][] {
   return chains.map(stepList).filter(steps => steps.length > 0);
 }
 
+/**
+ * How far a laid-out part reaches left and right in each row, relative to its
+ * left edge, so parts placed side by side can be packed by their outlines: a
+ * short branch sits close beside a long one that only widens further down.
+ * A row the part does not reach has left Infinity and right -Infinity.
+ */
+interface Outline { left: number[]; right: number[] }
+
 interface Block {
   yamlStep: YamlStep;
-  size: Size;
-  /** Rows (as space) the step itself takes. */
-  ownHeight: number;
-  /** How far right of the step its branches start. */
-  indent: number;
+  /** Rows the step itself takes. */
+  ownRows: number;
   branches: Chain[];
-  width: number;
-  height: number;
+  /** Where each branch starts, right of the step's left edge. */
+  branchX: number[];
+  rows: number;
+  outline: Outline;
 }
 
-interface Column { blocks: Block[]; width: number; height: number }
+interface Column { blocks: Block[]; rows: number; outline: Outline }
 
-interface Chain { columns: Column[]; width: number; height: number }
+interface Chain {
+  columns: Column[];
+  /** Where each wrapped column starts, right of the chain's left edge. */
+  columnX: number[];
+  rows: number;
+  width: number;
+  outline: Outline;
+}
+
+const emptyOutline = (rows: number): Outline => ({
+  left: new Array<number>(rows).fill(Infinity),
+  right: new Array<number>(rows).fill(-Infinity),
+});
+
+function addOutline(target: Outline, part: Outline, dx: number, firstRow: number): void {
+  part.left.forEach((left, row) => {
+    target.left[firstRow + row] = Math.min(target.left[firstRow + row], left + dx);
+    target.right[firstRow + row] = Math.max(target.right[firstRow + row], part.right[row] + dx);
+  });
+}
+
+/**
+ * The least shift right that keeps `next` at least `gap` clear of `placed`
+ * in every row both reach, and in the rows just above and below: a step right
+ * above or below another one row away reads as the step before or after it.
+ */
+function packOffset(placed: Outline, next: Outline, gap: number): number {
+  let offset = 0;
+  next.left.forEach((left, row) => {
+    if (left === Infinity) return;
+    for (let near = Math.max(0, row - 1); near <= row + 1 && near < placed.right.length; near++) {
+      if (placed.right[near] !== -Infinity) offset = Math.max(offset, placed.right[near] + gap - left);
+    }
+  });
+  return offset;
+}
+
+const outlineWidth = (outline: Outline): number => Math.max(0, ...outline.right.filter(Number.isFinite));
 
 export function layoutYamlSteps(yamlSteps: unknown, options: YamlLayoutOptions): YamlLayout {
   const { resolveType, stepSize, gapX, gapY, origin } = options;
@@ -109,102 +153,128 @@ export function layoutYamlSteps(yamlSteps: unknown, options: YamlLayoutOptions):
       : stepSize;
   };
 
-  // A step that runs after a container is wired from the container; the
-  // container's branches move right so that wire runs down a free column
-  // rather than through them. Loop and saga bodies always sit to the right.
+  // The converter wires a container to the step after it, through the chain
+  // or through that step's dependsOn; the container's branches then move right
+  // so the wire runs down a free column rather than through them. An End, and
+  // a step that depends only on others, are wired from elsewhere. Loop and saga
+  // bodies always sit to the right.
   const wiredOnward = (list: YamlStep[], index: number): boolean => {
     const next = list[index + 1];
-    return Boolean(next) && !next.dependsOn && resolveType(typeOf(next)) !== 'end';
+    if (!next || resolveType(typeOf(next)) === 'end') return false;
+    if (!next.dependsOn) return true;
+    const dependsOn: unknown[] = Array.isArray(next.dependsOn) ? next.dependsOn : [next.dependsOn];
+    return dependsOn.includes(list[index].id);
   };
 
-  function measureBlock(yamlStep: YamlStep, hasNext: boolean, wrapHeight: number): Block {
+  function measureBlock(yamlStep: YamlStep, hasNext: boolean, wrapRows: number): Block {
     const designerType = resolveType(typeOf(yamlStep));
     const size = sizeOf(yamlStep);
-    const ownHeight = size.height + gapY;
-    const branches = branchesOf(yamlStep, designerType).map(steps => measureChain(steps, wrapHeight));
-    if (branches.length === 0) {
-      return { yamlStep, size, ownHeight, indent: 0, branches, width: size.width, height: ownHeight };
+    const ownRows = Math.max(1, Math.ceil((size.height + gapY) / rowPitch));
+    const branches = branchesOf(yamlStep, designerType).map(steps => measureChain(steps, wrapRows));
+    const rows = ownRows + Math.max(0, ...branches.map(chain => chain.rows));
+    const outline = emptyOutline(rows);
+    for (let row = 0; row < ownRows; row++) {
+      outline.left[row] = 0;
+      outline.right[row] = size.width;
     }
+
     const indented = hasNext || designerType === 'for_each' || designerType === 'while' || designerType === 'saga';
-    const indent = indented ? size.width + gapX : 0;
-    const branchesWidth = branches.reduce((sum, chain) => sum + chain.width, 0) + (branches.length - 1) * gapX;
-    return {
-      yamlStep,
-      size,
-      ownHeight,
-      indent,
-      branches,
-      width: Math.max(size.width, indent + branchesWidth),
-      height: ownHeight + Math.max(...branches.map(chain => chain.height)),
-    };
+    const branchesOutline = emptyOutline(rows - ownRows);
+    const branchX = branches.map((chain, index) => {
+      const x = index === 0
+        ? (indented ? size.width + gapX : 0)
+        : packOffset(branchesOutline, chain.outline, gapX);
+      addOutline(branchesOutline, chain.outline, x, 0);
+      return x;
+    });
+    addOutline(outline, branchesOutline, 0, ownRows);
+    return { yamlStep, ownRows, branches, branchX, rows, outline };
   }
 
-  function measureChain(list: YamlStep[], wrapHeight: number): Chain {
+  function measureChain(list: YamlStep[], wrapRows: number): Chain {
     const columns: Column[] = [];
-    let column: Column = { blocks: [], width: 0, height: 0 };
-    list.forEach((yamlStep, index) => {
-      const block = measureBlock(yamlStep, wiredOnward(list, index), wrapHeight);
-      if (column.blocks.length > 0 && column.height + block.height > wrapHeight) {
-        columns.push(column);
-        column = { blocks: [], width: 0, height: 0 };
-      }
-      column.blocks.push(block);
-      column.width = Math.max(column.width, block.width);
-      column.height += block.height;
-    });
-    columns.push(column);
-    return {
-      columns,
-      width: columns.reduce((sum, col) => sum + col.width, 0) + (columns.length - 1) * (gapX + WRAP_EXTRA_GAP),
-      height: Math.max(...columns.map(col => col.height)),
+    let blocks: Block[] = [];
+    let rows = 0;
+    const closeColumn = () => {
+      const outline = emptyOutline(rows);
+      let row = 0;
+      blocks.forEach(block => {
+        addOutline(outline, block.outline, 0, row);
+        row += block.rows;
+      });
+      columns.push({ blocks, rows, outline });
     };
+    list.forEach((yamlStep, index) => {
+      const block = measureBlock(yamlStep, wiredOnward(list, index), wrapRows);
+      if (blocks.length > 0 && rows + block.rows > wrapRows) {
+        closeColumn();
+        blocks = [];
+        rows = 0;
+      }
+      blocks.push(block);
+      rows += block.rows;
+    });
+    closeColumn();
+
+    const chainRows = Math.max(...columns.map(column => column.rows));
+    const outline = emptyOutline(chainRows);
+    const columnX = columns.map((column, index) => {
+      const x = index === 0 ? 0 : packOffset(outline, column.outline, gapX + WRAP_EXTRA_GAP);
+      addOutline(outline, column.outline, x, 0);
+      return x;
+    });
+    return { columns, columnX, rows: chainRows, width: outlineWidth(outline), outline };
   }
 
   const fitFor = (chain: Chain): number => Math.min(
     REFERENCE_VIEW.width / (chain.width + 2 * gapX),
-    REFERENCE_VIEW.height / (chain.height + 2 * gapY),
+    REFERENCE_VIEW.height / (chain.rows * rowPitch + 2 * gapY),
   );
 
   const steps = stepList(yamlSteps);
   let chain = measureChain(steps, Infinity);
   if (steps.length > 0 && fitFor(chain) < WRAP_BELOW_FIT) {
-    // Try wrap heights from the tallest down, row by row, and keep the one
-    // zoom-to-fit shows largest; a tie keeps the taller, with fewer wraps.
-    const minHeight = MIN_WRAP_ROWS * rowPitch;
-    const rows = Math.max(0, Math.floor((chain.height - minHeight) / rowPitch));
-    const stride = Math.max(1, Math.ceil(rows / MAX_WRAP_TRIES)) * rowPitch;
-    for (let wrapHeight = minHeight + rows * rowPitch; wrapHeight >= minHeight; wrapHeight -= stride) {
-      const candidate = measureChain(steps, wrapHeight);
+    // Try wrap heights from the tallest down and keep the one zoom-to-fit
+    // shows largest; a tie keeps the taller, with fewer wraps.
+    const unwrappedRows = chain.rows;
+    const stride = Math.max(1, Math.ceil((unwrappedRows - MIN_WRAP_ROWS) / MAX_WRAP_TRIES));
+    for (let wrapRows = unwrappedRows - 1; wrapRows >= MIN_WRAP_ROWS; wrapRows -= stride) {
+      const candidate = measureChain(steps, wrapRows);
       if (fitFor(candidate) > fitFor(chain)) chain = candidate;
     }
   }
 
   const positions = new Map<YamlStep, Point>();
 
-  function placeChain(placed: Chain, x: number, y: number): Point {
-    let columnX = x;
-    let tail: Point = { x, y };
-    placed.columns.forEach(column => {
+  function placeChain(placed: Chain, x: number, y: number): void {
+    placed.columns.forEach((column, index) => {
       let rowY = y;
       column.blocks.forEach(block => {
-        placeBlock(block, columnX, rowY);
-        rowY += block.height;
+        placeBlock(block, x + placed.columnX[index], rowY);
+        rowY += block.rows * rowPitch;
       });
-      tail = { x: columnX, y: rowY };
-      columnX += column.width + gapX + WRAP_EXTRA_GAP;
     });
-    return tail;
   }
 
   function placeBlock(block: Block, x: number, y: number): void {
     if (!positions.has(block.yamlStep)) positions.set(block.yamlStep, { x, y });
-    let branchX = x + block.indent;
-    block.branches.forEach(branch => {
-      placeChain(branch, branchX, y + block.ownHeight);
-      branchX += branch.width + gapX;
+    block.branches.forEach((branch, index) => {
+      placeChain(branch, x + block.branchX[index], y + block.ownRows * rowPitch);
     });
   }
 
-  const tail = placeChain(chain, origin.x, origin.y);
-  return { positions, tail, width: chain.width, height: chain.height };
+  placeChain(chain, origin.x, origin.y);
+
+  // A step appended to the chain goes below its last column, in the first row
+  // that an earlier column, packed close, does not reach into.
+  const lastIndex = chain.columns.length - 1;
+  const tailX = chain.columnX[lastIndex];
+  let tailRow = chain.columns[lastIndex].rows;
+  while (tailRow < chain.rows
+    && chain.outline.left[tailRow] < tailX + stepSize.width + gapX
+    && chain.outline.right[tailRow] > tailX - gapX) {
+    tailRow++;
+  }
+  const tail = { x: origin.x + tailX, y: origin.y + tailRow * rowPitch };
+  return { positions, tail, width: chain.width, height: chain.rows * rowPitch };
 }
