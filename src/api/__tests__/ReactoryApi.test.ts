@@ -663,6 +663,52 @@ describe('status', () => {
     expect(result).toEqual(anonUser);
   });
 
+  it('should trigger logout when the server reports an ended session on an API OK status', async () => {
+    // An expired JWT is rejected by the server JWT strategy, but the
+    // `['jwt', 'anonymous']` chain answers the request as anonymous with
+    // HTTP 200. The only signal that the caller used to be signed in is
+    // `ApiStatus.authReason`; without it the client silently renders the
+    // anonymous catalog in place and the current protected URL 404s.
+    const api = await createApi();
+    const logoutSpy = jest.spyOn(api, 'logout').mockResolvedValue(undefined);
+    mockApolloQuery.mockResolvedValueOnce(
+      makeQueryResult({
+        apiStatus: {
+          ...anonUser,
+          status: 'API OK',
+          authReason: 'session_revoked',
+        },
+      }),
+    );
+
+    const result = await api.status({ emitLogin: true, forceLogout: false });
+
+    expect(logoutSpy).toHaveBeenCalledWith(false, 'session_expired');
+    expect(result).toEqual(anonUser);
+  });
+
+  it('should not trigger a session-expiry logout for a client mismatch auth reason', async () => {
+    // A token minted for another application is not an expired session — the
+    // authReason path clears the token and warns without forcing the
+    // session-expiry redirect.
+    const api = await createApi();
+    const logoutSpy = jest.spyOn(api, 'logout').mockResolvedValue(undefined);
+    mockApolloQuery.mockResolvedValueOnce(
+      makeQueryResult({
+        apiStatus: {
+          ...anonUser,
+          status: 'API OK',
+          authReason: 'session_client_mismatch',
+        },
+      }),
+    );
+
+    const result = await api.status({ emitLogin: true, forceLogout: false });
+
+    expect(logoutSpy).not.toHaveBeenCalled();
+    expect(result.status).toBe('API OK');
+  });
+
   it('should display notifications for API messages', async () => {
     const api = await createApi();
     const notifySpy = jest.spyOn(api, 'createNotification');

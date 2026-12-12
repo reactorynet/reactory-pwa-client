@@ -5,7 +5,7 @@ import RouteForbidden from './widgets/RouteForbidden';
 import RouteInspector from './widgets/RouteInspector';
 import RouteResolving from './RouteResolving';
 import { LOGIN_PATH } from './constants';
-import { currentUserRoles, isAnonymousSession } from './auth';
+import { currentUserRoles, isAnonymousSession, loginUrlFor } from './auth';
 import { RouteGuardProps } from './types';
 import { areRouteConfigsEqual } from './routeMatching';
 
@@ -42,7 +42,7 @@ const RouteGuard: React.FC<RouteGuardProps> = ({
       );
     }
     const currentPath = `${location.pathname}${location.search}`;
-    return <Navigate to={`${LOGIN_PATH}?r=${encodeURIComponent(currentPath)}`} replace />;
+    return <Navigate to={loginUrlFor(currentPath)} replace />;
   }
 
   if (!isPublic && !isAnon) {

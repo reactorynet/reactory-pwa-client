@@ -1,3 +1,23 @@
+import { LOGIN_PATH } from './constants';
+
+/**
+ * Build the login URL for a path that is no longer reachable in the current
+ * session.
+ *
+ * A signed-out user may still be sitting on a route that was only present in
+ * the authenticated catalog. Sending them to a bare `/login` loses that
+ * location; the login card honours the `r` parameter and returns them after
+ * authenticating. A path that is already the login route (with or without a
+ * query string) is returned unchanged so redirect loops cannot form.
+ */
+export const loginUrlFor = (path?: string | null): string => {
+  const target = typeof path === 'string' ? path : '';
+  if (!target || target === LOGIN_PATH || target.startsWith(`${LOGIN_PATH}?`)) {
+    return LOGIN_PATH;
+  }
+  return `${LOGIN_PATH}?r=${encodeURIComponent(target)}`;
+};
+
 export const isAnonymousSession = (reactory: Reactory.Client.ReactorySDK): boolean => {
   const user = reactory.getUser?.();
   //@ts-ignore
