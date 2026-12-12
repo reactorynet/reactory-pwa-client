@@ -91,7 +91,6 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
     setConnectionPreview,
     setEventHandlers,
     setGridVisible,
-    setInteracting,
     getMetrics,
     screenToWorld,
     worldToScreen,
@@ -122,10 +121,6 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
     sourcePortType: 'input' | 'output';
     startPoint: Point;
   } | null>(null);
-
-  // Ref for interaction debounce timer - hides labels during pan/drag
-  const interactionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isCurrentlyInteractingRef = useRef(false);
 
   // Ref for step drag offset (absolute drag calculation to prevent stickiness/drifting)
   const stepDragOffsetRef = useRef<Point | null>(null);
@@ -182,45 +177,11 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
     }
   }, [updateViewport, onViewportChange]);
 
-  // Helper to mark interaction start - hides labels immediately
-  const markInteractionStart = useCallback(() => {
-    // Clear any pending "end interaction" timer
-    if (interactionTimeoutRef.current) {
-      clearTimeout(interactionTimeoutRef.current);
-      interactionTimeoutRef.current = null;
-    }
-    
-    // Only call setInteracting if not already interacting
-    if (!isCurrentlyInteractingRef.current) {
-      isCurrentlyInteractingRef.current = true;
-      setInteracting(true);
-    }
-  }, [setInteracting]);
-
-  // Helper to mark interaction end - shows labels after debounce
-  const markInteractionEnd = useCallback(() => {
-    // Clear any existing timer
-    if (interactionTimeoutRef.current) {
-      clearTimeout(interactionTimeoutRef.current);
-    }
-    
-    // Set a small delay before showing labels to ensure positions are updated
-    interactionTimeoutRef.current = setTimeout(() => {
-      isCurrentlyInteractingRef.current = false;
-      setInteracting(false);
-      interactionTimeoutRef.current = null;
-    }, 100);
-  }, [setInteracting]);
-
   // Initialize on mount
   useEffect(() => {
     initialize();
     
     return () => {
-      // Clean up interaction timeout
-      if (interactionTimeoutRef.current) {
-        clearTimeout(interactionTimeoutRef.current);
-      }
       cancelPreviewFrame();
       cancelViewportFrame();
       dispose();
@@ -309,7 +270,6 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
   // Handle step drag
   const handleStepDragStart = useCallback((stepId: string, position: Point) => {
     if (readonly) return;
-    markInteractionStart();
     onStepSelect(stepId, false);
 
     // Calculate absolute drag offset to prevent grid-snapping stickiness/drifting
@@ -325,7 +285,7 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
         originalPosition: step.position
       };
     }
-  }, [readonly, definition.steps, onStepSelect, markInteractionStart]);
+  }, [readonly, definition.steps, onStepSelect]);
 
   const handleStepDrag = useCallback((stepId: string, position: Point, delta: Point) => {
     if (readonly) return;
@@ -370,8 +330,7 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
     )) {
       onStepMove(preview.stepId, preview.position);
     }
-    markInteractionEnd();
-  }, [markInteractionEnd, cancelPreviewFrame, onStepMove]);
+  }, [cancelPreviewFrame, onStepMove]);
 
   // Handle connection click
   const handleConnectionClick = useCallback((connectionId: string, event: WebGLInteractionEvent) => {
@@ -526,26 +485,16 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
   }, [onCanvasClick]);
 
   const handleCanvasDrag = useCallback((delta: Point) => {
-    // Hide labels during pan to prevent visual glitches
-    markInteractionStart();
-
-    // Pan the viewport
     const current = liveViewportRef.current;
     moveViewport({
       ...current,
       panX: current.panX + delta.x,
       panY: current.panY + delta.y
     });
-
-    // Schedule showing labels after pan stops (debounced)
-    markInteractionEnd();
-  }, [moveViewport, markInteractionStart, markInteractionEnd]);
+  }, [moveViewport]);
 
   // Handle zoom
   const handleZoom = useCallback((zoomDelta: number, center: Point) => {
-    // Hide labels during zoom to prevent visual glitches
-    markInteractionStart();
-
     const current = liveViewportRef.current;
     const newZoom = Math.max(0.1, Math.min(3, current.zoom * (1 + zoomDelta)));
 
@@ -560,10 +509,7 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
       panX: newPanX,
       panY: newPanY
     });
-
-    // Schedule showing labels after zoom stops (debounced)
-    markInteractionEnd();
-  }, [moveViewport, markInteractionStart, markInteractionEnd]);
+  }, [moveViewport]);
 
   // Handle context menu
   const handleStepContextMenu = useCallback((stepId: string, event: WebGLInteractionEvent) => {

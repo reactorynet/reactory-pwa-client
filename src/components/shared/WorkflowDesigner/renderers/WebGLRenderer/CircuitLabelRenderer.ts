@@ -37,6 +37,8 @@ export interface CircuitLabelOptions {
 export interface CircuitLabelRendererOptions {
   /** Called when a popup opens or closes, since CSS2D applies visibility when it renders. */
   onChange?: () => void;
+  /** Labels are hidden below this zoom level. */
+  minZoom?: number;
 }
 
 interface PopupData {
@@ -61,6 +63,20 @@ interface LabelData {
 
 const POPUP_FADE_MS = 250;
 
+/**
+ * Below this zoom, neighbouring step labels overlap one another and hide the
+ * steps they name, so none are shown.
+ */
+export const MIN_LABEL_ZOOM = 0.35;
+
+/**
+ * How far, in screen pixels, a label's anchor may lie outside the canvas while
+ * part of the label can still be on it: half the width of a long step id, and
+ * half a label's height.
+ */
+const CULL_MARGIN_X = 200;
+const CULL_MARGIN_Y = 30;
+
 export class CircuitLabelRenderer {
   private scene: THREE.Scene | null = null;
   private css2dRenderer: CSS2DRenderer | null = null;
@@ -70,9 +86,9 @@ export class CircuitLabelRenderer {
   private container: HTMLElement | null = null;
   private styleElement: HTMLStyleElement | null = null;
   private activePopup: string | null = null;
-  private isInteracting = false;
-  private showLabelsTimeout: ReturnType<typeof setTimeout> | null = null;
   private readonly onChange?: () => void;
+  private readonly minZoom: number;
+  private readonly projected = new THREE.Vector3();
 
   private readonly handleDocumentClick = (e: MouseEvent) => {
     const target = e.target as HTMLElement | null;
@@ -84,6 +100,7 @@ export class CircuitLabelRenderer {
 
   constructor(options: CircuitLabelRendererOptions = {}) {
     this.onChange = options.onChange;
+    this.minZoom = options.minZoom ?? MIN_LABEL_ZOOM;
     this.labelsGroup = new THREE.Group();
     this.labelsGroup.name = 'CircuitLabels';
   }
@@ -489,7 +506,7 @@ export class CircuitLabelRenderer {
   }
 
   /**
-   * Update zoom level.
+   * Update zoom level, which decides whether labels are shown.
    *
    * CSS2D owns each label's transform and rewrites it on every frame, so the
    * labels keep a constant on-screen size; writing a scale onto all of them
@@ -503,11 +520,32 @@ export class CircuitLabelRenderer {
    * Render the CSS2D layer
    */
   render(camera: THREE.Camera): void {
-    // Labels are hidden while the view moves, yet positioning them makes the
-    // browser lay out every label, on screen or not, on every frame.
-    if (this.isInteracting) return;
     if (this.css2dRenderer && this.scene) {
+      this.cullLabels(camera);
       this.css2dRenderer.render(this.scene, camera);
+    }
+  }
+
+  /**
+   * CSS2D positions, stacks and lays out every visible label on each frame, so
+   * only labels that can be seen stay visible: none when zoomed out too far,
+   * and otherwise only those on or near the canvas.
+   */
+  private cullLabels(camera: THREE.Camera): void {
+    if (this.currentZoom < this.minZoom) {
+      for (const labelData of this.labels.values()) labelData.labelObject.visible = false;
+      return;
+    }
+
+    const { width, height } = this.css2dRenderer!.getSize();
+    const limitX = 1 + (2 * CULL_MARGIN_X) / Math.max(width, 1);
+    const limitY = 1 + (2 * CULL_MARGIN_Y) / Math.max(height, 1);
+
+    if (camera.parent === null && camera.matrixWorldAutoUpdate) camera.updateMatrixWorld();
+    for (const labelData of this.labels.values()) {
+      // The labels group is never moved, so a label's position is its world position.
+      const ndc = this.projected.copy(labelData.labelObject.position).project(camera);
+      labelData.labelObject.visible = Math.abs(ndc.x) <= limitX && Math.abs(ndc.y) <= limitY;
     }
   }
 
@@ -526,49 +564,9 @@ export class CircuitLabelRenderer {
   }
 
   /**
-   * Set interaction state - hides labels during pan/drag to prevent
-   * visual glitches where labels appear to transition from origin
-   */
-  setInteracting(interacting: boolean): void {
-    this.isInteracting = interacting;
-
-    // Clear any pending show timeout
-    if (this.showLabelsTimeout) {
-      clearTimeout(this.showLabelsTimeout);
-      this.showLabelsTimeout = null;
-    }
-
-    if (interacting) {
-      // Immediately hide labels when interaction starts
-      if (this.css2dRenderer) {
-        this.css2dRenderer.domElement.style.opacity = '0';
-        this.css2dRenderer.domElement.style.transition = 'opacity 0.05s ease-out';
-      }
-    } else {
-      // The labels skipped every frame of the interaction; ask for one that
-      // puts them in place before they fade back in.
-      this.onChange?.();
-      // Show labels with a small delay after interaction ends
-      // This allows the CSS2DRenderer to update positions before showing
-      this.showLabelsTimeout = setTimeout(() => {
-        if (this.css2dRenderer && !this.isInteracting) {
-          this.css2dRenderer.domElement.style.transition = 'opacity 0.15s ease-in';
-          this.css2dRenderer.domElement.style.opacity = '1';
-        }
-      }, 50); // Small delay to allow position updates
-    }
-  }
-
-  /**
    * Dispose of all resources
    */
   dispose(): void {
-    // Clear any pending timeout
-    if (this.showLabelsTimeout) {
-      clearTimeout(this.showLabelsTimeout);
-      this.showLabelsTimeout = null;
-    }
-
     document.removeEventListener('click', this.handleDocumentClick);
 
     // Remove all labels
