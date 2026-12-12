@@ -504,6 +504,11 @@ export const CIRCUIT_CSS = `
     box-shadow: 0 2px 6px rgba(0,0,0,0.25);
     border: 1px solid rgba(0,0,0,0.1);
     letter-spacing: 0.3px;
+    /* The renderer caps the width so neighbouring labels do not overlap. */
+    box-sizing: border-box;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: top;
   }
   
   .circuit-label:hover .circuit-label-designator {

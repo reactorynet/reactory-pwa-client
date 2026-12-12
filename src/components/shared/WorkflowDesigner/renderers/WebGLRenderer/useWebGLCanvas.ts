@@ -95,8 +95,6 @@ export interface UseWebGLCanvasReturn {
   setEventHandlers: (handlers: Partial<WebGLCanvasEvents>) => void;
   /** Set grid visibility */
   setGridVisible: (visible: boolean) => void;
-  /** Set interaction state - hides labels during pan/drag */
-  setInteracting: (interacting: boolean) => void;
   /** Get performance metrics */
   getMetrics: () => WebGLPerformanceMetrics | null;
   /** Convert screen coordinates to world coordinates */
@@ -778,20 +776,6 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
   }, [requestRender]);
 
   /**
-   * Set interaction state - hides labels during pan/drag to prevent visual glitches
-   */
-  const setInteracting = useCallback((interacting: boolean) => {
-    const isCircuitMode = themeModeRef.current === 'circuit';
-    
-    if (isCircuitMode) {
-      circuitLabelRef.current?.setInteracting(interacting);
-    } else {
-      // For default theme, could also hide CSS2DLabelRenderer if needed
-      // css2dLabelRendererRef.current?.setInteracting(interacting);
-    }
-  }, []);
-
-  /**
    * Get performance metrics
    */
   const getMetrics = useCallback((): WebGLPerformanceMetrics | null => {
@@ -897,7 +881,6 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     setConnectionPreview,
     setEventHandlers,
     setGridVisible,
-    setInteracting,
     getMetrics,
     screenToWorld,
     worldToScreen,
