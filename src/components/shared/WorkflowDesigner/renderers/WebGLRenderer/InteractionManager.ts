@@ -21,6 +21,16 @@ import { Point, Bounds, WorkflowStepDefinition } from '../../types';
 
 const PORT_HIT_RADIUS = 15;
 const CONNECTION_HIT_DISTANCE = 10;
+/** Pixels a wheel "line" scrolls, for wheels that report lines rather than pixels. */
+const WHEEL_LINE_HEIGHT = 16;
+/**
+ * How far one wheel event zooms: a mouse notch (deltaY 100, capped at 40)
+ * zooms about 22%; a trackpad pinch sends many small deltas.
+ */
+const WHEEL_ZOOM_SPEED = 0.005;
+const WHEEL_ZOOM_MAX_DELTA = 40;
+/** Pointer travel, in pixels, beyond which a press is a drag rather than a click. */
+const CLICK_TOLERANCE = 5;
 
 interface PortTarget {
   stepId: string;
@@ -98,12 +108,16 @@ export class InteractionManager implements IInteractionManager {
   private touchStartDistance = 0;
   private touchStartZoom = 1;
   
+  /** The element the wheel listener is on: the canvas's container, so the labels over the canvas scroll it too. */
+  private wheelTarget: HTMLElement | null = null;
+
   // Bound event handlers (for cleanup)
   private boundHandlers: {
     mousedown?: (e: MouseEvent) => void;
     mousemove?: (e: MouseEvent) => void;
     mouseup?: (e: MouseEvent) => void;
     wheel?: (e: WheelEvent) => void;
+    click?: (e: MouseEvent) => void;
     contextmenu?: (e: MouseEvent) => void;
     touchstart?: (e: TouchEvent) => void;
     touchmove?: (e: TouchEvent) => void;
@@ -159,12 +173,15 @@ export class InteractionManager implements IInteractionManager {
     this.boundHandlers.mousemove = this.handleMouseMove.bind(this);
     this.boundHandlers.mouseup = this.handleMouseUp.bind(this);
     this.boundHandlers.wheel = this.handleWheel.bind(this);
+    this.boundHandlers.click = this.handleClick.bind(this);
     this.boundHandlers.contextmenu = this.handleContextMenu.bind(this);
     
     this.canvas.addEventListener('mousedown', this.boundHandlers.mousedown);
     window.addEventListener('mousemove', this.boundHandlers.mousemove);
     window.addEventListener('mouseup', this.boundHandlers.mouseup);
-    this.canvas.addEventListener('wheel', this.boundHandlers.wheel, { passive: false });
+    this.wheelTarget = this.canvas.parentElement ?? this.canvas;
+    this.wheelTarget.addEventListener('wheel', this.boundHandlers.wheel, { passive: false });
+    this.canvas.addEventListener('click', this.boundHandlers.click);
     this.canvas.addEventListener('contextmenu', this.boundHandlers.contextmenu);
     
     // Touch events
@@ -212,6 +229,10 @@ export class InteractionManager implements IInteractionManager {
     this.hoverKey = 'none';
 
     if (event.button === 0) { // Left click
+      if (hitResult.type === 'step_info') {
+        // The badge opens the details card on click (handleClick); it neither selects nor drags.
+        return;
+      }
       if (hitResult.type === 'step' && hitResult.id) {
         if (isDoubleClick) {
           this.eventHandlers.onStepDoubleClick?.(hitResult.id, interactionEvent);
@@ -337,7 +358,7 @@ export class InteractionManager implements IInteractionManager {
    */
   private reportHover(hitResult: HitTestResult | null): void {
     let key = 'none';
-    if (hitResult?.type === 'step' && hitResult.id) {
+    if ((hitResult?.type === 'step' || hitResult?.type === 'step_info') && hitResult.id) {
       key = `step:${hitResult.id}`;
     } else if (hitResult?.type === 'connection' && hitResult.id) {
       key = `connection:${hitResult.id}`;
@@ -347,7 +368,7 @@ export class InteractionManager implements IInteractionManager {
     if (key === this.hoverKey) return;
     this.hoverKey = key;
 
-    if (hitResult?.type === 'step' && hitResult.id) {
+    if ((hitResult?.type === 'step' || hitResult?.type === 'step_info') && hitResult.id) {
       this.eventHandlers.onStepHover?.(hitResult.id);
     } else if (hitResult?.type === 'connection' && hitResult.id) {
       this.eventHandlers.onConnectionHover?.(hitResult.id);
@@ -405,18 +426,51 @@ export class InteractionManager implements IInteractionManager {
   }
   
   /**
-   * Handle mouse wheel (zoom)
+   * The wheel scrolls the view as in design tools: up and down, sideways with
+   * Shift (or a trackpad's horizontal swipe), and zooms about the pointer with
+   * Ctrl or Cmd, which is also how browsers report a trackpad pinch.
    */
   private handleWheel(event: WheelEvent): void {
+    // A details card scrolls its own content.
+    if ((event.target as HTMLElement | null)?.closest?.('.circuit-component-popup')) return;
     event.preventDefault();
-    
-    const screenPosition = this.getScreenPosition(event);
-    const worldPosition = this.screenToWorld(screenPosition);
-    
-    // Calculate zoom change
-    const zoomDelta = -event.deltaY * 0.001;
-    
-    this.eventHandlers.onZoom?.(zoomDelta, worldPosition);
+
+    const unit = event.deltaMode === 1 ? WHEEL_LINE_HEIGHT
+      : event.deltaMode === 2 ? (this.canvas?.clientHeight || 600)
+        : 1;
+    let dx = event.deltaX * unit;
+    let dy = event.deltaY * unit;
+
+    if (event.ctrlKey || event.metaKey) {
+      const step = Math.max(-WHEEL_ZOOM_MAX_DELTA, Math.min(WHEEL_ZOOM_MAX_DELTA, dy));
+      const factor = Math.exp(-step * WHEEL_ZOOM_SPEED);
+      this.eventHandlers.onZoom?.(factor - 1, this.getScreenPosition(event));
+      return;
+    }
+
+    // Some browsers already turn Shift+wheel into a horizontal delta.
+    if (event.shiftKey && dx === 0) {
+      dx = dy;
+      dy = 0;
+    }
+    this.eventHandlers.onPan?.({ x: dx === 0 ? 0 : -dx, y: dy === 0 ? 0 : -dy });
+  }
+
+  /**
+   * A click on a step's info badge opens its details card. The click goes no
+   * further, or the page-wide listener that closes cards would close it again.
+   */
+  private handleClick(event: MouseEvent): void {
+    if (event.button !== 0 || !this.canvas) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const screenPosition = this.getScreenPosition(event, rect);
+    if (Math.hypot(screenPosition.x - this.dragStartPosition.x, screenPosition.y - this.dragStartPosition.y) > CLICK_TOLERANCE) {
+      return;
+    }
+    const hitResult = this.hitTestAt(screenPosition, this.screenToWorld(screenPosition, rect));
+    if (hitResult.type !== 'step_info' || !hitResult.id) return;
+    event.stopPropagation();
+    this.eventHandlers.onStepInfoClick?.(hitResult.id);
   }
   
   /**
@@ -431,7 +485,7 @@ export class InteractionManager implements IInteractionManager {
     
     const hitResult = this.hitTest(screenPosition);
     
-    if (hitResult.type === 'step' && hitResult.id) {
+    if ((hitResult.type === 'step' || hitResult.type === 'step_info') && hitResult.id) {
       this.eventHandlers.onStepContextMenu?.(hitResult.id, interactionEvent);
     } else if (hitResult.type === 'connection' && hitResult.id) {
       this.eventHandlers.onConnectionContextMenu?.(hitResult.id, interactionEvent);
@@ -487,13 +541,17 @@ export class InteractionManager implements IInteractionManager {
       
       const scale = currentDistance / this.touchStartDistance;
       const newZoom = this.touchStartZoom * scale;
-      
-      // Calculate center point
-      const centerX = (touch1.clientX + touch2.clientX) / 2;
-      const centerY = (touch1.clientY + touch2.clientY) / 2;
-      const center = this.screenToWorld({ x: centerX, y: centerY });
-      
-      this.eventHandlers.onZoom?.(newZoom - (this.renderState?.viewport.zoom || 1), center);
+      const currentZoom = this.renderState?.viewport.zoom || 1;
+
+      // The pinch's midpoint stays put; onZoom takes canvas pixels and a relative change.
+      const touch1Position = this.getScreenPosition(touch1);
+      const touch2Position = this.getScreenPosition(touch2);
+      const center = {
+        x: (touch1Position.x + touch2Position.x) / 2,
+        y: (touch1Position.y + touch2Position.y) / 2,
+      };
+
+      this.eventHandlers.onZoom?.(newZoom / currentZoom - 1, center);
     }
   }
   
@@ -640,6 +698,16 @@ export class InteractionManager implements IInteractionManager {
           screenPosition,
           distance: dist
         };
+      }
+    }
+
+    // A badge lies inside its step, so it is checked before the steps.
+    const badges = this.renderState.infoBadges ?? [];
+    for (let i = badges.length - 1; i >= 0; i--) {
+      const badge = badges[i];
+      const dist = Math.hypot(worldPosition.x - badge.center.x, worldPosition.y - badge.center.y);
+      if (dist <= badge.radius) {
+        return { type: 'step_info', id: badge.id, worldPosition, screenPosition, distance: dist };
       }
     }
 
@@ -828,6 +896,7 @@ export class InteractionManager implements IInteractionManager {
     switch (hitResult.type) {
       case 'step':
         return 'move';
+      case 'step_info':
       case 'port':
       case 'connection':
         return 'pointer';
@@ -874,7 +943,10 @@ export class InteractionManager implements IInteractionManager {
         window.removeEventListener('mouseup', this.boundHandlers.mouseup);
       }
       if (this.boundHandlers.wheel) {
-        this.canvas.removeEventListener('wheel', this.boundHandlers.wheel);
+        this.wheelTarget?.removeEventListener('wheel', this.boundHandlers.wheel);
+      }
+      if (this.boundHandlers.click) {
+        this.canvas.removeEventListener('click', this.boundHandlers.click);
       }
       if (this.boundHandlers.contextmenu) {
         this.canvas.removeEventListener('contextmenu', this.boundHandlers.contextmenu);
@@ -891,6 +963,7 @@ export class InteractionManager implements IInteractionManager {
     }
     
     this.canvas = null;
+    this.wheelTarget = null;
     this.camera = null;
     this.scene = null;
     this.renderState = null;

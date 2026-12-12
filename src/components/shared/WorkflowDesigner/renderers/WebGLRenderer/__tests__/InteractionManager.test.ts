@@ -252,4 +252,165 @@ describe('InteractionManager', () => {
     move(600, 500);
     expect(canvas.style.cursor).toBe('grab');
   });
+
+  describe('mouse wheel', () => {
+    function wheel(target: EventTarget, init: WheelEventInit) {
+      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 300, clientY: 200, ...init });
+      target.dispatchEvent(event);
+      return event;
+    }
+
+    function setupWheel() {
+      const container = document.createElement('div');
+      const { canvas } = makeCanvas();
+      container.appendChild(canvas);
+      document.body.appendChild(container);
+      manager = new InteractionManager();
+      manager.initialize(canvas, makeCamera(), new THREE.Scene());
+      manager.updateRenderState(makeState([makeStep('a', 100, 100)], []));
+      const onPan = jest.fn();
+      const onZoom = jest.fn();
+      manager.setEventHandlers({ onPan, onZoom });
+      return { container, canvas, onPan, onZoom };
+    }
+
+    afterEach(() => { document.body.innerHTML = ''; });
+
+    it('scrolls the view up and down and keeps the page from scrolling', () => {
+      const { canvas, onPan, onZoom } = setupWheel();
+
+      const event = wheel(canvas, { deltaY: 100 });
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(onPan).toHaveBeenCalledWith({ x: 0, y: -100 });
+      expect(onZoom).not.toHaveBeenCalled();
+    });
+
+    it('scrolls sideways with Shift, or with a horizontal swipe', () => {
+      const { canvas, onPan } = setupWheel();
+
+      wheel(canvas, { deltaY: 100, shiftKey: true });
+      wheel(canvas, { deltaX: 40, shiftKey: true });
+      wheel(canvas, { deltaX: 25, deltaY: 10 });
+
+      expect(onPan.mock.calls.map(([delta]) => delta)).toEqual([
+        { x: -100, y: 0 }, { x: -40, y: 0 }, { x: -25, y: -10 },
+      ]);
+    });
+
+    it('scrolls by lines for wheels that report lines', () => {
+      const { canvas, onPan } = setupWheel();
+
+      wheel(canvas, { deltaY: 3, deltaMode: 1 });
+
+      expect(onPan).toHaveBeenCalledWith({ x: 0, y: -48 });
+    });
+
+    it('zooms about the pointer, in canvas pixels, with Ctrl or Cmd (and trackpad pinches)', () => {
+      const { canvas, onPan, onZoom } = setupWheel();
+
+      wheel(canvas, { deltaY: -100, ctrlKey: true });
+      wheel(canvas, { deltaY: 100, metaKey: true });
+      wheel(canvas, { deltaY: -4, ctrlKey: true });
+
+      expect(onPan).not.toHaveBeenCalled();
+      const [[zoomIn, center], [zoomOut], [pinch]] = onZoom.mock.calls;
+      expect(center).toEqual({ x: 300, y: 200 });
+      expect(zoomIn).toBeCloseTo(Math.exp(0.2) - 1);
+      expect(zoomOut).toBeCloseTo(Math.exp(-0.2) - 1);
+      expect(pinch).toBeCloseTo(Math.exp(0.02) - 1);
+    });
+
+    it('handles the wheel over a label that sits on the canvas', () => {
+      const { container, onPan } = setupWheel();
+      const label = document.createElement('div');
+      container.appendChild(label);
+
+      const event = wheel(label, { deltaY: 50 });
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(onPan).toHaveBeenCalledWith({ x: 0, y: -50 });
+    });
+
+    it('lets an open details card scroll its own content', () => {
+      const { container, onPan } = setupWheel();
+      const card = document.createElement('div');
+      card.className = 'circuit-component-popup';
+      const row = document.createElement('div');
+      card.appendChild(row);
+      container.appendChild(card);
+
+      const event = wheel(row, { deltaY: 50 });
+
+      expect(event.defaultPrevented).toBe(false);
+      expect(onPan).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('info badge', () => {
+    function setupBadge() {
+      const state = makeState([makeStep('a', 100, 100)], []);
+      state.infoBadges = [{ id: 'a', center: { x: 270, y: 120 }, radius: 12 }];
+      const { canvas } = setup(state);
+      document.body.appendChild(canvas);
+      const handlers = {
+        onStepInfoClick: jest.fn(),
+        onStepClick: jest.fn(),
+        onStepDragStart: jest.fn(),
+      };
+      manager.setEventHandlers(handlers);
+      return { canvas, handlers };
+    }
+
+    function click(canvas: HTMLCanvasElement, from: Point, to: Point = from) {
+      canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: from.x, clientY: from.y, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('mouseup', { button: 0, clientX: to.x, clientY: to.y }));
+      const event = new MouseEvent('click', { button: 0, clientX: to.x, clientY: to.y, bubbles: true });
+      canvas.dispatchEvent(event);
+      return event;
+    }
+
+    afterEach(() => { document.body.innerHTML = ''; });
+
+    it('opens the details card without selecting or dragging the step, and keeps the click from the page', () => {
+      const { canvas, handlers } = setupBadge();
+      const pageClick = jest.fn();
+      document.addEventListener('click', pageClick);
+
+      click(canvas, { x: 272, y: 118 });
+
+      expect(handlers.onStepInfoClick).toHaveBeenCalledWith('a');
+      expect(handlers.onStepClick).not.toHaveBeenCalled();
+      expect(handlers.onStepDragStart).not.toHaveBeenCalled();
+      expect(pageClick).not.toHaveBeenCalled();
+      document.removeEventListener('click', pageClick);
+    });
+
+    it('leaves a click elsewhere on the step to select it', () => {
+      const { canvas, handlers } = setupBadge();
+
+      const event = click(canvas, { x: 150, y: 170 });
+
+      expect(handlers.onStepInfoClick).not.toHaveBeenCalled();
+      expect(handlers.onStepClick).toHaveBeenCalledWith('a', expect.anything());
+      expect(event.cancelBubble).toBe(false);
+    });
+
+    it('ignores a press that moved off before it was released', () => {
+      const { canvas, handlers } = setupBadge();
+
+      click(canvas, { x: 150, y: 170 }, { x: 270, y: 120 });
+
+      expect(handlers.onStepInfoClick).not.toHaveBeenCalled();
+    });
+
+    it('shows a pointer over the badge and a move cursor over the rest of the step', () => {
+      const { canvas } = setupBadge();
+
+      move(270, 120);
+      expect(canvas.style.cursor).toBe('pointer');
+      move(150, 170);
+      expect(canvas.style.cursor).toBe('move');
+    });
+  });
 });

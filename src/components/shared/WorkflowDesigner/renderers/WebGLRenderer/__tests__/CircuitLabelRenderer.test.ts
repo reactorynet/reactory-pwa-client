@@ -220,6 +220,27 @@ describe('CircuitLabelRenderer', () => {
     expect(isShown(container, 'a') && isShown(container, 'b')).toBe(true);
   });
 
+  it('opens a details card while labels are turned off, ranked above every label', () => {
+    const { renderer, scene, container, render } = setup();
+    ['a', 'b'].forEach((id, i) => renderer.updateLabel(id, { x: i * 300, y: 0 }, options()));
+    renderer.setVisible(false);
+    render();
+
+    renderer.togglePopup('a');
+    render();
+
+    expect(popups(container)).toHaveLength(1);
+    expect(isShown(container, 'a') || isShown(container, 'b')).toBe(false);
+    const card = scene.getObjectByName('popup_a')!;
+    const label = scene.getObjectByName('label_b')!;
+    // CSS2D stacks by renderOrder before distance from the camera.
+    expect(card.renderOrder).toBeGreaterThan(label.renderOrder);
+
+    renderer.togglePopup('a');
+    jest.runAllTimers();
+    expect(popups(container)).toHaveLength(0);
+  });
+
   it('never adds a label to the page before it is first shown', () => {
     const { renderer, container, render } = setup();
     renderer.updateZoom(0.05);

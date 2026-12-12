@@ -30,6 +30,10 @@ export interface WorkflowWebGLCanvasProps extends WorkflowCanvasProps {
 /**
  * Convert hex color string to number
  */
+/** Zoom limits for the wheel and pinch; zoom-to-fit also stops at 5%. */
+const MIN_ZOOM = 0.05;
+const MAX_ZOOM = 3;
+
 function hexToNumber(hex: string): number {
   return Number.parseInt(hex.replace('#', ''), 16);
 }
@@ -93,6 +97,7 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
     setEventHandlers,
     setGridVisible,
     setLabelsVisible,
+    toggleStepInfo,
     getMetrics,
     screenToWorld,
     worldToScreen,
@@ -505,9 +510,11 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
   // Handle zoom
   const handleZoom = useCallback((zoomDelta: number, center: Point) => {
     const current = liveViewportRef.current;
-    const newZoom = Math.max(0.1, Math.min(3, current.zoom * (1 + zoomDelta)));
+    // Zoom-to-fit goes down to 5%; never jump in from below the minimum.
+    const minZoom = Math.min(MIN_ZOOM, current.zoom);
+    const newZoom = Math.max(minZoom, Math.min(MAX_ZOOM, current.zoom * (1 + zoomDelta)));
 
-    // Zoom toward mouse position
+    // Keep the point under the pointer (canvas pixels) where it is
     const zoomRatio = newZoom / current.zoom;
     const newPanX = center.x - (center.x - current.panX) * zoomRatio;
     const newPanY = center.y - (center.y - current.panY) * zoomRatio;
@@ -645,7 +652,9 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
       onCanvasContextMenu: handleCanvasContextMenu,
       
       onSelectionChange: handleSelectionChange,
-      onZoom: handleZoom
+      onZoom: handleZoom,
+      onPan: handleCanvasDrag,
+      onStepInfoClick: toggleStepInfo
     });
   }, [
     isInitialized,
@@ -666,6 +675,7 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
     handleCanvasContextMenu,
     handleSelectionChange,
     handleZoom,
+    toggleStepInfo,
     setEventHandlers
   ]);
 

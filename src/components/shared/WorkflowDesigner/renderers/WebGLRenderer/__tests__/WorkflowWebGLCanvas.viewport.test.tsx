@@ -35,6 +35,7 @@ const mockCanvas = {
   setEventHandlers: jest.fn(),
   setGridVisible: jest.fn(),
   setLabelsVisible: jest.fn(),
+  toggleStepInfo: jest.fn(),
   getMetrics: jest.fn(() => null),
   screenToWorld: jest.fn((p: unknown) => p),
   worldToScreen: jest.fn((p: unknown) => p),
@@ -182,5 +183,40 @@ describe('WorkflowWebGLCanvas viewport', () => {
 
     expect(props.onViewportChange).toHaveBeenCalledTimes(1);
     expect(props.onViewportChange).toHaveBeenCalledWith(expect.objectContaining({ zoom: 2.25 }));
+  });
+
+  it('keeps the point under the pointer in place while zooming', () => {
+    const start: CanvasViewport = { ...initialViewport, zoom: 0.05, panX: 300, panY: 40 };
+    render(<WorkflowWebGLCanvas {...makeProps(start)} />);
+    const pointer = { x: 500, y: 300 };
+    const worldUnder = (v: CanvasViewport) => ({ x: (pointer.x - v.panX) / v.zoom, y: (pointer.y - v.panY) / v.zoom });
+    const before = worldUnder(start);
+
+    act(() => { handlers().onZoom!(0.25, pointer); });
+
+    const after = lastAppliedViewport();
+    expect(after.zoom).toBeCloseTo(0.0625);
+    expect(worldUnder(after).x).toBeCloseTo(before.x);
+    expect(worldUnder(after).y).toBeCloseTo(before.y);
+  });
+
+  it('zooms out from a 5% fit without jumping in, and no further', () => {
+    render(<WorkflowWebGLCanvas {...makeProps({ ...initialViewport, zoom: 0.05 })} />);
+
+    act(() => { handlers().onZoom!(-0.2, { x: 400, y: 300 }); });
+    expect(lastAppliedViewport().zoom).toBeCloseTo(0.05);
+
+    act(() => { handlers().onZoom!(0.2, { x: 400, y: 300 }); });
+    expect(lastAppliedViewport().zoom).toBeCloseTo(0.06);
+  });
+
+  it('scrolls the view by the wheel distance and opens a step card from its badge', () => {
+    render(<WorkflowWebGLCanvas {...makeProps()} />);
+
+    act(() => { handlers().onPan!({ x: 0, y: -120 }); });
+    expect(lastAppliedViewport()).toMatchObject({ zoom: 1, panX: 0, panY: -120 });
+
+    handlers().onStepInfoClick!('a');
+    expect(mockCanvas.toggleStepInfo).toHaveBeenCalledWith('a');
   });
 });

@@ -561,7 +561,8 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
   }, [viewport, setViewport]);
 
   const zoomOut = useCallback(() => {
-    const newZoom = Math.max(0.1, viewport.zoom / 1.2);
+    // Zoom-to-fit goes down to 5%, so zooming out does too.
+    const newZoom = Math.max(Math.min(0.05, viewport.zoom), viewport.zoom / 1.2);
     setViewport({ ...viewport, zoom: newZoom });
   }, [viewport, setViewport]);
 

@@ -72,6 +72,10 @@ export interface CircuitColors {
   // Capacitor
   capacitorBody: number;
   capacitorBand: number;
+
+  // Info badge (opens a component's details card)
+  infoBadge: number;
+  infoBadgeGlyph: number;
 }
 
 export const CIRCUIT_COLORS: CircuitColors = {
@@ -145,6 +149,10 @@ export const CIRCUIT_COLORS: CircuitColors = {
   // Capacitor
   capacitorBody: 0x1a1a2e,      // Dark blue-black
   capacitorBand: 0x808080,       // Silver band
+
+  // Info badge
+  infoBadge: 0xd9e2ec,          // Pale silver disc
+  infoBadgeGlyph: 0x1a1a1a,     // Dark "i"
 };
 
 export interface CircuitDimensions {
@@ -356,6 +364,27 @@ export function calculateComponentBodyDimensions(
       return { bodyHalfWidth: width / 2, bodyHalfHeight: height / 2 };
     }
   }
+}
+
+/** Radius of the info badge drawn on every component, in world units. */
+export const INFO_BADGE_RADIUS = 9;
+
+/**
+ * Where the info badge sits on a component, relative to the step's centre
+ * with y pointing down: in the body's top-right corner, clear of the IC's
+ * pin-1 mark (top left) and of the pins on the sides.
+ */
+export function infoBadgeOffset(
+  stepWidth: number,
+  stepHeight: number,
+  elementType: CircuitElementType
+): { x: number; y: number } {
+  const { bodyHalfWidth, bodyHalfHeight } = calculateComponentBodyDimensions(stepWidth, stepHeight, elementType);
+  const inset = INFO_BADGE_RADIUS + 4;
+  return {
+    x: Math.max(0, bodyHalfWidth - inset),
+    y: -Math.max(0, bodyHalfHeight - inset),
+  };
 }
 
 /**

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CircuitComponentRenderer } from '../CircuitComponentRenderer';
-import { CIRCUIT_COLORS } from '../CircuitTheme';
+import { CIRCUIT_COLORS, getCircuitElement, infoBadgeOffset, INFO_BADGE_RADIUS } from '../CircuitTheme';
 import type { PortGeometryData, StepGeometryData } from '../types';
 
 function port(id: string): PortGeometryData {
@@ -150,6 +150,34 @@ describe('CircuitComponentRenderer', () => {
     renderer.setPinHovered('a', 'a_in', false);
     renderer.setPinHovered('a', 'a_in', true);
     expect(extentOfColour(CIRCUIT_COLORS.componentPinHover).width).toBeCloseTo(hovered.width);
+  });
+
+  it('draws an info badge on every element type where the hit test looks for it', () => {
+    const scene = new THREE.Scene();
+    const renderer = new CircuitComponentRenderer(scene);
+    renderer.updateComponents(ELEMENT_TYPES.map((type, i) => step(`s${i}`, type, { position: { x: i * 300, y: 0 } })));
+
+    ELEMENT_TYPES.forEach((type, i) => {
+      const solid = drawables(componentGroup(scene, `s${i}`)).find(p => p instanceof THREE.Mesh && !(p.material as THREE.Material).transparent)!;
+      const positions = solid.geometry.getAttribute('position');
+      const badge: THREE.Vector3[] = [];
+      for (let v = 0; v < positions.count; v++) {
+        if (vertexColor(solid.geometry, v) === CIRCUIT_COLORS.infoBadge) badge.push(new THREE.Vector3().fromBufferAttribute(positions, v));
+      }
+      expect(badge.length).toBeGreaterThan(0);
+
+      // Group space has y up; the hit test's offset has y down.
+      const offset = infoBadgeOffset(200, 100, getCircuitElement(type).circuitElement);
+      const xs = badge.map(p => p.x);
+      const ys = badge.map(p => p.y);
+      expect((Math.min(...xs) + Math.max(...xs)) / 2).toBeCloseTo(offset.x);
+      expect((Math.min(...ys) + Math.max(...ys)) / 2).toBeCloseTo(-offset.y);
+      expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(2 * INFO_BADGE_RADIUS, 0);
+      // Inside the step, and in front of the body.
+      expect(Math.abs(offset.x) + INFO_BADGE_RADIUS).toBeLessThanOrEqual(100);
+      expect(Math.abs(offset.y) + INFO_BADGE_RADIUS).toBeLessThanOrEqual(50);
+      expect(Math.min(...badge.map(p => p.z))).toBeGreaterThan(1.1);
+    });
   });
 
   it('disposes the geometry of removed steps', () => {

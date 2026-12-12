@@ -36,6 +36,7 @@ const mockCanvas = {
   setEventHandlers: jest.fn(),
   setGridVisible: jest.fn(),
   setLabelsVisible: jest.fn(),
+  toggleStepInfo: jest.fn(),
   getMetrics: jest.fn(() => null),
   screenToWorld: jest.fn((p: unknown) => p),
   worldToScreen: jest.fn((p: unknown) => p),

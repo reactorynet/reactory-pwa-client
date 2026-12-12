@@ -325,6 +325,10 @@ export class CircuitLabelRenderer {
 
     const object = new CSS2DObject(element);
     object.name = `popup_${labelData.id}`;
+    // CSS2D rewrites every element's z-index each frame, ranking objects by
+    // renderOrder and then by distance from the camera's centre, so a label
+    // near the middle of the view outranked an open card; renderOrder wins.
+    object.renderOrder = 1;
     const popup = { object, element };
     this.positionPopup(labelData, popup);
     this.labelsGroup.add(object);
