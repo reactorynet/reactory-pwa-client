@@ -59,6 +59,10 @@ function setup() {
   return { renderer, scene, container, camera, onChange, render };
 }
 
+function designator(container: HTMLElement, id: string): HTMLElement {
+  return labelElement(container, id).querySelector<HTMLElement>('.circuit-label-designator')!;
+}
+
 function isShown(container: HTMLElement, id: string): boolean {
   const label = labelElement(container, id);
   return Boolean(label) && label.style.display !== 'none';
@@ -223,6 +227,47 @@ describe('CircuitLabelRenderer', () => {
 
     expect(isShown(container, 'farRight')).toBe(true);
     expect(isShown(container, 'centre')).toBe(false);
+  });
+
+  it('cuts each label to the room left by its nearest neighbour in the row', () => {
+    const { renderer, container, render } = setup();
+    renderer.updateLabel('a', { x: 0, y: 0 }, options());
+    renderer.updateLabel('b', { x: 120, y: 0 }, options());
+    renderer.updateLabel('c', { x: 300, y: 10 }, options());
+    renderer.updateLabel('nextRow', { x: 60, y: 100 }, options());
+    render();
+
+    expect(designator(container, 'a').style.maxWidth).toBe('112px');
+    expect(designator(container, 'b').style.maxWidth).toBe('112px');
+    expect(designator(container, 'c').style.maxWidth).toBe('172px');
+    expect(designator(container, 'nextRow').style.maxWidth).toBe('');
+    expect(designator(container, 'a').title).toBe('a');
+  });
+
+  it('widens the labels as the view zooms in and frees them once their neighbour moves away', () => {
+    const { renderer, container, camera, render } = setup();
+    renderer.updateLabel('a', { x: 0, y: 0 }, options());
+    renderer.updateLabel('b', { x: 120, y: 0 }, options());
+    render();
+    expect(designator(container, 'a').style.maxWidth).toBe('112px');
+
+    camera.zoom = 2;
+    camera.updateProjectionMatrix();
+    render();
+    expect(designator(container, 'a').style.maxWidth).toBe('232px');
+
+    renderer.updateLabel('b', { x: 120, y: 100 }, options());
+    render();
+    expect(designator(container, 'a').style.maxWidth).toBe('');
+  });
+
+  it('keeps a few characters of a label whose neighbour is almost on top of it', () => {
+    const { renderer, container, render } = setup();
+    renderer.updateLabel('a', { x: 0, y: 0 }, options());
+    renderer.updateLabel('b', { x: 10, y: 0 }, options());
+    render();
+
+    expect(designator(container, 'a').style.maxWidth).toBe('40px');
   });
 
   it('keeps the popup open while its label is hidden', () => {

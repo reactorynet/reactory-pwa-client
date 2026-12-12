@@ -59,6 +59,11 @@ interface LabelData {
   popupHideTimer: ReturnType<typeof setTimeout> | null;
   isHovered: boolean;
   isPopupVisible: boolean;
+  /** Where the anchor was drawn on the last frame, in pixels from the canvas centre. */
+  screenX: number;
+  screenY: number;
+  /** The width the label was last cut to, in pixels, or null when it has room. */
+  maxWidth: number | null;
 }
 
 const POPUP_FADE_MS = 250;
@@ -76,6 +81,13 @@ export const MIN_LABEL_ZOOM = 0.35;
  */
 const CULL_MARGIN_X = 200;
 const CULL_MARGIN_Y = 30;
+
+/** Labels whose anchors are closer than this vertically, in pixels, share a row: a label is about 30 px tall. */
+const LABEL_ROW_HEIGHT = 32;
+/** Space kept clear between neighbouring labels in a row, in pixels. */
+const LABEL_GAP = 8;
+/** Narrowest a label is cut to, so that a few characters of the id stay readable. */
+const MIN_LABEL_WIDTH = 40;
 
 export class CircuitLabelRenderer {
   private scene: THREE.Scene | null = null;
@@ -202,6 +214,8 @@ export class CircuitLabelRenderer {
     designatorElement.className = 'circuit-label-designator';
     // Use the actual step ID as the designator label instead of a generated code (S1, X2, etc.)
     designatorElement.textContent = id;
+    // A label cut short to fit between its neighbours shows the whole id on hover.
+    designatorElement.title = id;
     labelElement.appendChild(designatorElement);
 
     // Create CSS2D objects
@@ -249,6 +263,9 @@ export class CircuitLabelRenderer {
       popupHideTimer: null,
       isHovered: false,
       isPopupVisible: false,
+      screenX: 0,
+      screenY: 0,
+      maxWidth: null,
     };
     this.applyLabelColor(labelData, options);
     return labelData;
@@ -542,10 +559,46 @@ export class CircuitLabelRenderer {
     const limitY = 1 + (2 * CULL_MARGIN_Y) / Math.max(height, 1);
 
     if (camera.parent === null && camera.matrixWorldAutoUpdate) camera.updateMatrixWorld();
+    const visible: LabelData[] = [];
     for (const labelData of this.labels.values()) {
       // The labels group is never moved, so a label's position is its world position.
       const ndc = this.projected.copy(labelData.labelObject.position).project(camera);
-      labelData.labelObject.visible = Math.abs(ndc.x) <= limitX && Math.abs(ndc.y) <= limitY;
+      const isVisible = Math.abs(ndc.x) <= limitX && Math.abs(ndc.y) <= limitY;
+      labelData.labelObject.visible = isVisible;
+      if (!isVisible) continue;
+      labelData.screenX = (ndc.x * width) / 2;
+      labelData.screenY = (ndc.y * height) / 2;
+      visible.push(labelData);
+    }
+    this.fitLabelWidths(visible);
+  }
+
+  /**
+   * Steps in a row can sit closer together on screen than their ids are wide,
+   * so each label is cut to the room left by its nearest neighbour in the row.
+   * Labels are centred on their anchors: two of them cannot meet while each is
+   * narrower than the distance between the anchors, less a gap.
+   */
+  private fitLabelWidths(visible: LabelData[]): void {
+    visible.sort((a, b) => a.screenX - b.screenX);
+    for (let i = 0; i < visible.length; i++) {
+      const label = visible[i];
+      let room = Infinity;
+      for (let j = i - 1; j >= 0 && label.screenX - visible[j].screenX < room; j--) {
+        if (Math.abs(label.screenY - visible[j].screenY) < LABEL_ROW_HEIGHT) {
+          room = label.screenX - visible[j].screenX;
+        }
+      }
+      for (let j = i + 1; j < visible.length && visible[j].screenX - label.screenX < room; j++) {
+        if (Math.abs(label.screenY - visible[j].screenY) < LABEL_ROW_HEIGHT) {
+          room = visible[j].screenX - label.screenX;
+        }
+      }
+
+      const maxWidth = room === Infinity ? null : Math.max(MIN_LABEL_WIDTH, Math.floor(room - LABEL_GAP));
+      if (maxWidth === label.maxWidth) continue;
+      label.maxWidth = maxWidth;
+      label.designatorElement.style.maxWidth = maxWidth === null ? '' : `${maxWidth}px`;
     }
   }
 
