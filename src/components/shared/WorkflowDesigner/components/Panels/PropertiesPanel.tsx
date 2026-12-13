@@ -193,6 +193,14 @@ function PropertiesPanel(props: PropertiesPanelProps) {
     setActiveTab(newValue);
   }, []);
 
+  // The runtime reads a step's config, not its inputs, so most steps declare
+  // no inputs form; with no step selected the tab edits the workflow's inputs.
+  const inputsTabAvailable = !selectedStep || Boolean(stepDefinition?.inputsSchema);
+
+  React.useEffect(() => {
+    if (activeTab === 'inputs' && !inputsTabAvailable) setActiveTab('config');
+  }, [activeTab, inputsTabAvailable]);
+
   // Handle step execution
   const handleRunStep = useCallbackReact(async () => {
     if (!selectedStep) return;
@@ -384,6 +392,7 @@ function PropertiesPanel(props: PropertiesPanelProps) {
             value="inputs"
             icon={<Info />}
             iconPosition="start"
+            disabled={!inputsTabAvailable}
           />
           <Tab
             label={
