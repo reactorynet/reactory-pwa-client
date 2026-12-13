@@ -55,6 +55,21 @@ export const toJsonText = (value: unknown): string => {
   }
 };
 
+/**
+ * Text for a field that holds either JSON or plain text. A string that would
+ * itself parse as JSON (such as "42" or "true") is shown quoted, so saving it
+ * unchanged does not turn it into a number or a boolean.
+ */
+export const toJsonOrText = (value: unknown): string => {
+  if (typeof value !== 'string') return toJsonText(value);
+  try {
+    JSON.parse(value);
+    return JSON.stringify(value);
+  } catch {
+    return value;
+  }
+};
+
 export const JsonEditorWidget: React.FC<JsonEditorWidgetProps> = (props) => {
   const {
     id,
@@ -74,21 +89,25 @@ export const JsonEditorWidget: React.FC<JsonEditorWidgetProps> = (props) => {
   } = props;
 
   const current = value !== undefined ? value : formData;
-  const isStringField = schema?.type === 'string';
   const options = (uiSchema['ui:options'] || {}) as Record<string, any>;
+  // Workflow values are often a ${...} template rather than JSON; with
+  // allowText such text is kept as a string instead of being rejected.
+  const allowText = options.allowText === true;
+  const isStringField = schema?.type === 'string' && !allowText;
+  const asText = allowText ? toJsonOrText : toJsonText;
   const minRows = Number(options.minRows ?? options.rows ?? 8);
   const isReadOnly = Boolean(disabled || readonly);
 
-  const [text, setText] = useState<string>(() => toJsonText(current));
+  const [text, setText] = useState<string>(() => asText(current));
   const [error, setError] = useState<string | null>(null);
 
   // The last text we emitted upstream. When the incoming value corresponds to
   // it we leave the user's buffer alone; when it changes for another reason
   // (dialog opened on a different record) we re-seed.
-  const lastEmitted = useRef<string>(toJsonText(current));
+  const lastEmitted = useRef<string>(asText(current));
 
   useEffect(() => {
-    const incoming = toJsonText(current);
+    const incoming = asText(current);
     if (incoming !== lastEmitted.current) {
       setText(incoming);
       lastEmitted.current = incoming;
@@ -112,6 +131,12 @@ export const JsonEditorWidget: React.FC<JsonEditorWidgetProps> = (props) => {
       lastEmitted.current = next;
       if (typeof onChange === 'function') onChange(isStringField ? next : parsed);
     } catch (err: any) {
+      if (allowText) {
+        setError(null);
+        lastEmitted.current = next;
+        if (typeof onChange === 'function') onChange(next);
+        return;
+      }
       setError(err?.message ? `Invalid JSON: ${err.message}` : 'Invalid JSON');
     }
   };
@@ -134,7 +159,7 @@ export const JsonEditorWidget: React.FC<JsonEditorWidgetProps> = (props) => {
     error
     || helperText
     || (schema?.description as string | undefined)
-    || 'JSON value — validated as you type';
+    || (allowText ? 'JSON, or plain text such as ${variables.name}' : 'JSON value — validated as you type');
 
   const inputId = idSchema?.$id || id || name || 'json-editor';
 
@@ -147,7 +172,9 @@ export const JsonEditorWidget: React.FC<JsonEditorWidgetProps> = (props) => {
         value={text}
         onChange={(event) => commit(event.target.value)}
         onBlur={() => {
-          if (typeof onBlur === 'function') onBlur(inputId, isStringField ? text : safeParse(text));
+          if (typeof onBlur === 'function') {
+            onBlur(inputId, isStringField ? text : (allowText ? parseJsonOrText(text) : safeParse(text)));
+          }
         }}
         variant="outlined"
         fullWidth
@@ -191,6 +218,15 @@ export const JsonEditorWidget: React.FC<JsonEditorWidgetProps> = (props) => {
       )}
     </Box>
   );
+};
+
+const parseJsonOrText = (text: string): unknown => {
+  if (text.trim() === '') return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
 };
 
 /** Parse helper that never throws (used on blur). */

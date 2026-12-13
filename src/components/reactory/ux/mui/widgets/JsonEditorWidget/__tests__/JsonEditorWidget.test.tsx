@@ -4,7 +4,8 @@
 import * as React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import JsonEditorWidget, { toJsonText } from '../JsonEditorWidget';
+import JsonEditorWidget, { toJsonText, toJsonOrText } from '../JsonEditorWidget';
+import JsonValueField from '../../../fields/JsonValueField';
 
 const baseProps = (overrides: Partial<React.ComponentProps<typeof JsonEditorWidget>> = {}) => ({
   id: 'root_props',
@@ -92,5 +93,51 @@ describe('JsonEditorWidget', () => {
 
     rerender(<JsonEditorWidget {...baseProps({ value: { b: 2 } })} />);
     expect((screen.getByLabelText('Props') as HTMLTextAreaElement).value).toContain('"b": 2');
+  });
+});
+
+describe('JsonEditorWidget with allowText', () => {
+  const textProps = (overrides: Partial<React.ComponentProps<typeof JsonEditorWidget>> = {}) =>
+    baseProps({ schema: { title: 'Value' }, uiSchema: { 'ui:options': { allowText: true } }, ...overrides });
+
+  it('keeps text that is not JSON as a string', () => {
+    const onChange = jest.fn();
+    render(<JsonEditorWidget {...textProps({ value: '', onChange })} />);
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: '${input.olderThanDays || 180}' } });
+    expect(onChange).toHaveBeenLastCalledWith('${input.olderThanDays || 180}');
+    expect(screen.queryByText(/Invalid JSON/i)).not.toBeInTheDocument();
+  });
+
+  it('still emits JSON values typed', () => {
+    const onChange = jest.fn();
+    render(<JsonEditorWidget {...textProps({ value: '', onChange })} />);
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: '[10, 20, 30]' } });
+    expect(onChange).toHaveBeenLastCalledWith([10, 20, 30]);
+  });
+
+  it('shows a string that looks like JSON quoted, so it stays a string', () => {
+    expect(toJsonOrText('42')).toBe('"42"');
+    expect(toJsonOrText('${x}')).toBe('${x}');
+    render(<JsonEditorWidget {...textProps({ value: 'true' })} />);
+    expect((screen.getByLabelText('Value') as HTMLTextAreaElement).value).toBe('"true"');
+  });
+});
+
+describe('JsonValueField', () => {
+  it('edits a value of any type as JSON or text', () => {
+    const onChange = jest.fn();
+    render(
+      <JsonValueField
+        schema={{ title: 'Items' }}
+        uiSchema={{}}
+        idSchema={{ $id: 'root_items' }}
+        formData="${variables.rows}"
+        onChange={onChange}
+      />,
+    );
+    const textarea = screen.getByLabelText('Items') as HTMLTextAreaElement;
+    expect(textarea.value).toBe('${variables.rows}');
+    fireEvent.change(textarea, { target: { value: '["a", "b"]' } });
+    expect(onChange).toHaveBeenLastCalledWith(['a', 'b']);
   });
 });
