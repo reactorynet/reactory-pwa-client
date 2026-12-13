@@ -9,6 +9,7 @@ import MaterialStringField from './MaterialStringField';
 import MaterialTabbedField from "./MaterialTabbedField";
 import MaterialTitleField from "./MaterialTitleField";
 import MaterialUnsupportedField from './MaterialUnsupportedField';
+import JsonValueField from './JsonValueField';
 
 const fields: Reactory.Forms.IReactoryFields = {
   // @ts-ignore
@@ -16,6 +17,7 @@ const fields: Reactory.Forms.IReactoryFields = {
   BooleanField: MaterialBooleanField,
   DescriptionField: MaterialDescriptionField,
   GridLayout: MaterialGridField,  
+  JsonValueField,
   NumberField: MaterialNumberfield,
   ObjectField: MaterialObjectField,
   SchemaField: MaterialSchemaField,

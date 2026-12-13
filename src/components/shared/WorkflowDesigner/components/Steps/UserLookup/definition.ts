@@ -18,15 +18,18 @@ export const UserLookupStepDefinition: StepDefinition = {
     type: 'object',
     properties: {
       name: { type: 'string', title: 'Step Name', default: 'User Lookup' },
-      email: { type: 'string', title: 'Email', description: 'Look up by email address' },
-      id: { type: 'string', title: 'Id', description: 'Look up by user id' },
-      username: { type: 'string', title: 'Username', description: 'Look up by username' },
+      id: { type: 'string', title: 'Id' },
+      email: { type: 'string', title: 'Email' },
+      username: { type: 'string', title: 'Username' },
     },
     required: ['name'],
   },
   defaultProperties: { name: 'User Lookup' },
   uiSchema: {
-    'ui:order': ['name', 'email', 'id', 'username'],
+    'ui:order': ['name', 'id', 'email', 'username', '*'],
+    id: { 'ui:help': 'At least one of id, email or username is required. When several are set, id wins, then email, then username. Supports ${...} templates.' },
+    email: { 'ui:help': 'Used when id is empty. Supports ${...} templates.' },
+    username: { 'ui:help': 'Used when id and email are empty. Supports ${...} templates.' },
   },
   tags: ['integration', 'user', 'lookup', 'identity'],
   rendering: {

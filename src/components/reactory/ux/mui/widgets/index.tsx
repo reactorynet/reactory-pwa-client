@@ -38,6 +38,8 @@ export { default as RichEditorWidget } from './RichEditor';
 // `JSONEditorWidget` spelling some forms referenced.
 export { default as JsonEditorWidget } from './JsonEditorWidget';
 export { default as JSONEditorWidget } from './JsonEditorWidget';
+// Inline editor for object maps (headers, env) and arrays of objects (rules).
+export { default as EditableTableWidget } from './EditableTableWidget';
 export { default as SchemaSelectorWidget } from './SchemaSelectorWidget';
 export { default as SearchWidget } from './SearchWidget';
 export { default as SelectWidget } from './Select';

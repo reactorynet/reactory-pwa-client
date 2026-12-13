@@ -38,6 +38,7 @@ import SelectWithDataWidgetOriginal from '../../ux/mui/widgets/SelectWithData';
 import SliderWidgetOriginal from '../../ux/mui/widgets/SliderWidget';
 import { StaticContentWidget as StaticContentWidgetOriginal } from '../../ux/mui/widgets/StaticContentWidget';
 import JsonEditorWidgetOriginal from '../../ux/mui/widgets/JsonEditorWidget';
+import EditableTableWidgetOriginal from '../../ux/mui/widgets/EditableTableWidget';
 import StepperWidgetOriginal from '../../ux/mui/widgets/StepperWidget';
 import ToolbarWidgetOriginal from '../../ux/mui/widgets/ToolbarWidget';
 import ReactorChatButtonWidgetOriginal from '../../ux/mui/widgets/ReactorChatButtonWidget';
@@ -97,6 +98,7 @@ const AdaptedSliderWidget = adaptWidget(SliderWidgetOriginal as React.ComponentT
 const AdaptedStaticContentWidget = adaptWidget(StaticContentWidgetOriginal as React.ComponentType<any>, 'StaticContentWidget');
 const AdaptedStepperWidget = adaptWidget(StepperWidgetOriginal as React.ComponentType<any>, 'StepperWidget');
 const AdaptedJsonEditorWidget = adaptWidget(JsonEditorWidgetOriginal as React.ComponentType<any>, 'JsonEditorWidget');
+const AdaptedEditableTableWidget = adaptWidget(EditableTableWidgetOriginal as React.ComponentType<any>, 'EditableTableWidget');
 const AdaptedToolbarWidget = adaptWidget(ToolbarWidgetOriginal as React.ComponentType<any>, 'ToolbarWidget');
 const AdaptedReactorChatButtonWidget = adaptWidget(ReactorChatButtonWidgetOriginal as unknown as React.ComponentType<any>, 'ReactorChatButtonWidget');
 const AdaptedUserSelectorWidget = adaptWidget(UserSelectorWidgetOriginal as React.ComponentType<any>, 'UserSelectorWidget');
@@ -160,6 +162,7 @@ export function reactoryWidgets(): Record<string, React.ComponentType<WidgetProp
     StepperWidget: AdaptedStepperWidget,
     JsonEditorWidget: AdaptedJsonEditorWidget,
     JSONEditorWidget: AdaptedJsonEditorWidget,
+    EditableTableWidget: AdaptedEditableTableWidget,
     ToolbarWidget: AdaptedToolbarWidget,
     ReactorChatButtonWidget: AdaptedReactorChatButtonWidget,
     UserSelectorWidget: AdaptedUserSelectorWidget,

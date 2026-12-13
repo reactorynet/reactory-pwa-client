@@ -17,27 +17,16 @@ import { getStepDefinition } from './components/Steps';
 import { layoutYamlSteps } from './utils/yamlAutoLayout';
 
 /**
- * Maps YAML workflow step types to designer step definition IDs.
- * Used when importing YAML workflows into the visual designer.
+ * Maps older YAML step type spellings to designer step definition IDs. The
+ * original spelling is kept in metadata.yamlType, so a saved step keeps it.
+ * `custom` is not mapped: the runtime treats it as a pass-through step, not a
+ * service call, so it opens with its own form.
  */
 export const YAML_TO_DESIGNER_TYPE_MAP: Record<string, string> = {
   conditional: 'condition',
-  custom: 'service_invoke',
   forEach: 'for_each',
   cliCommand: 'cli_command',
   fileOperation: 'file_operation',
-};
-
-/**
- * Maps designer step definition IDs back to YAML step types.
- * Used when exporting from the visual designer to YAML format.
- */
-export const DESIGNER_TO_YAML_TYPE_MAP: Record<string, string> = {
-  condition: 'conditional',
-  service_invoke: 'custom',
-  for_each: 'forEach',
-  cli_command: 'cliCommand',
-  file_operation: 'fileOperation',
 };
 
 /**

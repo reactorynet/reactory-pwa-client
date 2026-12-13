@@ -26,17 +26,19 @@ export const MongoWriteStepDefinition: StepDefinition = {
         enum: ['insertOne', 'insertMany', 'updateOne', 'updateMany', 'deleteOne', 'deleteMany'],
         default: 'insertOne',
       },
-      document: { type: 'object', title: 'Document', additionalProperties: true },
+      document: { type: 'object', title: 'Document' },
       documents: { type: 'array', title: 'Documents', items: { type: 'object' } },
-      filter: { type: 'object', title: 'Filter', additionalProperties: true },
-      update: { type: 'object', title: 'Update', additionalProperties: true },
+      filter: { type: 'object', title: 'Filter' },
+      update: { type: 'object', title: 'Update' },
       upsert: { type: 'boolean', title: 'Upsert', default: false },
     },
     required: ['name', 'collection', 'operation'],
   },
   defaultProperties: { name: 'MongoDB Write', connectionId: 'default', operation: 'insertOne', upsert: false },
   uiSchema: {
-    'ui:order': ['name', 'connectionId', 'collection', 'operation', 'document', 'documents', 'filter', 'update', 'upsert'],
+    'ui:order': ['name', 'connectionId', 'collection', 'operation', 'document', 'documents', 'filter', 'update', 'upsert', '*'],
+    connectionId: { 'ui:help': 'Named MongoDB connection. Supports ${...} templates.' },
+    collection: { 'ui:help': 'Supports ${...} templates.' },
     operation: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
@@ -50,6 +52,27 @@ export const MongoWriteStepDefinition: StepDefinition = {
         ],
       },
     },
+    document: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 6 },
+      'ui:help': 'The document to insert. Used by insertOne. String values may use ${...} templates.',
+    },
+    documents: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 8 },
+      'ui:help': 'A JSON array of documents. Used by insertMany, which needs at least one.',
+    },
+    filter: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 6 },
+      'ui:help': 'Selects the documents to change. Used by updateOne, updateMany, deleteOne and deleteMany.',
+    },
+    update: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 6 },
+      'ui:help': 'Update operators, for example {"$set": {"status": "done"}}. Used by updateOne and updateMany.',
+    },
+    upsert: { 'ui:help': 'Insert a document when none matches. Used by updateOne and updateMany.' },
   },
   tags: ['integration', 'mongodb', 'database', 'write'],
   rendering: {

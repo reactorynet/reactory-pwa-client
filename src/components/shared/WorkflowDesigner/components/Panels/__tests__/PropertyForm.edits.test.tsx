@@ -260,19 +260,24 @@ describe('<PropertyForm /> step edits', () => {
     expect(onStepUpdate).toHaveBeenCalledTimes(1);
   });
 
-  it('writes only the edited config field, keeping an alias the step already stores in step', async () => {
+  it('writes an aliased field back under the name the step already uses', async () => {
     const user = setup();
-    renderForm({ step: makeStep({ config: { command: 'ls', workingDirectory: '/tmp' } }) });
+    const withAlias = {
+      ...stepDefinition,
+      configAliases: { cwd: ['cwd', 'workingDirectory'] },
+    } as unknown as StepDefinition;
+    renderForm({ stepDefinition: withAlias, step: makeStep({ config: { command: 'ls', workingDirectory: '/tmp' } }) });
 
     const cwd = screen.getByLabelText('cwd');
+    expect(cwd).toHaveValue('/tmp');
     await user.clear(cwd);
     await user.type(cwd, '/srv');
     settle();
 
     expect(onStepUpdate).toHaveBeenCalledTimes(1);
     const updated: WorkflowStepDefinition = onStepUpdate.mock.calls[0][0];
-    expect(updated.config).toEqual({ command: 'ls', cwd: '/srv', workingDirectory: '/srv' });
-    expect(updated.properties).toEqual({ cwd: '/srv', workingDirectory: '/srv' });
+    expect(updated.config).toEqual({ command: 'ls', workingDirectory: '/srv' });
+    expect(updated.properties).toEqual({ workingDirectory: '/srv' });
     expect(updated.name).toBe('Fetch data');
   });
 
@@ -281,6 +286,8 @@ describe('<PropertyForm /> step edits', () => {
     // Enter submits a form only when it has a single text field.
     const nameOnly = {
       ...stepDefinition,
+      // Start gets none of the settings every other step's form adds.
+      id: 'start',
       propertySchema: { type: 'object', properties: { name: { type: 'string' } } },
     } as unknown as StepDefinition;
     renderForm({ stepDefinition: nameOnly });

@@ -40,40 +40,25 @@ export const CustomStepDefinition: StepDefinition = {
     properties: {
       name: {
         type: 'string',
-        title: 'Step Name',
-        description: 'Name of the workflow step',
-        default: 'Custom Step'
+        title: 'Step Name'
       },
-      handler: {
-        type: 'string',
-        title: 'Handler',
-        description: 'Custom handler identifier (service FQN, script path, etc.)'
-      },
-      configuration: {
+      customConfig: {
         type: 'object',
-        title: 'Configuration',
-        description: 'Custom configuration passed to the handler',
-        properties: {},
-        additionalProperties: true
+        title: 'Config',
+        description: 'Every key here is passed to the step\'s outputs, with ${...} expressions resolved. The step runs nothing itself.'
       }
     },
     required: ['name']
   },
   defaultProperties: {
-    name: 'Custom Step',
-    configuration: {}
+    name: 'Custom Step'
   },
+  freeformConfigField: 'customConfig',
   uiSchema: {
-    'ui:order': ['name', 'handler', 'configuration'],
-    handler: {
-      'ui:placeholder': 'e.g. namespace.ServiceName@1.0.0'
-    },
-    configuration: {
-      'ui:widget': 'RichEditorWidget',
-      'ui:options': {
-        format: 'json',
-        rows: 8
-      }
+    'ui:order': ['name', 'customConfig', '*'],
+    customConfig: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 8 }
     }
   },
   tags: ['action', 'custom', 'extensible', 'plugin'],

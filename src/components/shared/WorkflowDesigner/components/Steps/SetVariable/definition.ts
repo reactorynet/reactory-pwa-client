@@ -19,22 +19,21 @@ export const SetVariableStepDefinition: StepDefinition = {
     properties: {
       name: { type: 'string', title: 'Step Name', default: 'Set Variable' },
       action: { type: 'string', title: 'Action', enum: ['set', 'get', 'delete'], default: 'set' },
-      key: { type: 'string', title: 'Variable Key', description: 'Name of the workflow variable' },
-      value: { type: 'string', title: 'Value', description: 'Literal value (when source = literal)' },
+      key: { type: 'string', title: 'Variable Key' },
       source: {
         type: 'string',
         title: 'Source',
         enum: ['literal', 'step_output', 'input', 'env'],
         default: 'literal',
-        description: 'Where to read the value from',
       },
-      sourcePath: { type: 'string', title: 'Source Path', description: 'Dot-path for step_output / input / env sources' },
+      value: { title: 'Value' },
+      sourcePath: { type: 'string', title: 'Source Path' },
     },
     required: ['name', 'action', 'key'],
   },
   defaultProperties: { name: 'Set Variable', action: 'set', source: 'literal' },
   uiSchema: {
-    'ui:order': ['name', 'action', 'key', 'source', 'value', 'sourcePath'],
+    'ui:order': ['name', 'action', 'key', 'source', 'value', 'sourcePath', '*'],
     action: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
@@ -45,6 +44,7 @@ export const SetVariableStepDefinition: StepDefinition = {
         ],
       },
     },
+    key: { 'ui:help': 'Name of the workflow variable. Supports ${...} templates.' },
     source: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
@@ -55,8 +55,16 @@ export const SetVariableStepDefinition: StepDefinition = {
           { key: 'env', value: 'env', label: 'Environment' },
         ],
       },
+      'ui:help': 'Where set reads its value from. Ignored by get and delete.',
     },
-    sourcePath: { 'ui:help': 'e.g. fetchUser.outputs.id (for step_output)' },
+    value: {
+      'ui:field': 'JsonValueField',
+      'ui:options': { rows: 3 },
+      'ui:help': 'Used when action is set and source is literal. Any JSON value; strings may use ${...} templates.',
+    },
+    sourcePath: {
+      'ui:help': 'Required when source is not literal. Dot path, for example fetchUser.outputs.id for step output.',
+    },
   },
   tags: ['logic', 'variable', 'state', 'data'],
   rendering: {

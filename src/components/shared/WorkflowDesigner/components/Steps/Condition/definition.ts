@@ -47,24 +47,23 @@ export const ConditionStepDefinition: StepDefinition = {
       condition: {
         type: 'string',
         title: 'Condition Expression',
-        description: 'JavaScript expression to evaluate',
-        default: 'input.value > 0'
+        description: 'JavaScript expression evaluated to true or false'
       }
     },
-    required: ['name', 'condition']
+    required: ['name']
   },
   defaultProperties: {
-    name: 'Condition',
-    condition: 'input.value > 0'
+    name: 'Condition'
   },
   uiSchema: {
+    'ui:order': ['name', 'condition', '*'],
     condition: {
       'ui:widget': 'RichEditorWidget',
       'ui:options': {
         format: 'javascript',
         rows: 6
       },
-      'ui:help': 'JavaScript expression that evaluates to true or false. Access current input via the `input` variable. Example: `input.status === "active" && input.count > 0`'
+      'ui:help': 'Scope: input and inputs (workflow inputs), variables, env, steps (step outputs by id), stepResults, workflow. Example: input.status === "active" && steps.fetch.count > 0. A ${...} wrapper is unwrapped only when it wraps the whole expression. An empty condition is always false.'
     }
   },
   tags: ['logic', 'condition', 'branch', 'if'],

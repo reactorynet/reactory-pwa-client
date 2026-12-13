@@ -180,6 +180,17 @@ export interface StepDefinition {
   /** UI schema for the dynamic inputs form. */
   inputsUiSchema?: Reactory.Schema.IUISchema;
   defaultProperties: Record<string, unknown>;
+  /**
+   * Form field name to the config keys the runtime accepts for it, in the
+   * order it reads them. The form shows the first one present and writes an
+   * edit back to the key the step already uses, or to the first one.
+   */
+  configAliases?: Record<string, string[]>;
+  /**
+   * A form field that holds, as one object, every config key the schema does
+   * not list, for steps whose config is free-form (custom).
+   */
+  freeformConfigField?: string;
   tags?: string[];
   // Rendering configuration for different renderers
   rendering?: StepRenderConfig;

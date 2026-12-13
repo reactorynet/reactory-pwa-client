@@ -48,6 +48,7 @@ describe('convertYamlToDesignerDefinition step config', () => {
     const schema = getStepDefinition(step.type)!.propertySchema as { properties: Record<string, unknown>; required: string[] };
 
     expect(Object.keys(schema.properties)).toContain('condition');
-    expect(schema.required).toContain('condition');
+    // The runtime treats a missing condition as false, so the form may leave it empty.
+    expect(schema.required).not.toContain('condition');
   });
 });

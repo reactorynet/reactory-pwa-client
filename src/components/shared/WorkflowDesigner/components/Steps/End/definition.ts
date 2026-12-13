@@ -26,25 +26,33 @@ export const EndStepDefinition: StepDefinition = {
         default: 'End'
       },
       returnValue: {
-        type: 'string',
         title: 'Return Value',
-        description: 'Value to return when workflow completes'
+        description: 'Value returned when the workflow completes. Any JSON value.'
+      },
+      reason: {
+        type: 'string',
+        title: 'Reason',
+        description: 'Why the workflow ends here. Kept as documentation; the runtime does not read it.'
       }
-    }
+    },
+    required: ['name']
   },
   defaultProperties: {
-    name: 'End',
-    returnValue: 'success'
+    name: 'End'
   },
   uiSchema: {
-    'ui:order': ['name', 'returnValue'],
+    'ui:order': ['name', 'returnValue', 'reason', '*'],
     name: {
       'ui:autofocus': true,
       'ui:placeholder': 'e.g. Workflow Complete'
     },
     returnValue: {
-      'ui:placeholder': 'success',
-      'ui:help': 'The value returned to the workflow caller when this endpoint is reached'
+      'ui:field': 'JsonValueField',
+      'ui:options': { rows: 3 },
+      'ui:help': 'Defaults to "success" when empty. Used as given: ${...} templates are not resolved here.'
+    },
+    reason: {
+      'ui:widget': 'textarea'
     }
   },
   tags: ['control', 'end', 'exit'],

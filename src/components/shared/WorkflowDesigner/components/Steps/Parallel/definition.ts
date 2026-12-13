@@ -39,30 +39,30 @@ export const ParallelStepDefinition: StepDefinition = {
         default: 'Parallel'
       },
       maxConcurrency: {
-        type: 'number',
+        type: 'integer',
         title: 'Max Concurrency',
-        description: 'Maximum number of parallel executions',
-        minimum: 1,
-        maximum: 10,
-        default: 2
+        description: 'Maximum branches running at once',
+        minimum: 1
+      },
+      failFast: {
+        type: 'boolean',
+        title: 'Fail Fast',
+        description: 'Stop on the first branch failure',
+        default: false
       }
     },
     required: ['name']
   },
   defaultProperties: {
-    name: 'Parallel',
-    maxConcurrency: 2
+    name: 'Parallel'
   },
   uiSchema: {
+    'ui:order': ['name', 'maxConcurrency', 'failFast', '*'],
     maxConcurrency: {
-      'ui:widget': 'SliderWidget',
-      'ui:options': {
-        min: 1,
-        max: 10,
-        step: 1,
-        marks: true
-      },
-      'ui:help': 'Number of parallel branches that can execute simultaneously (1–10)'
+      'ui:help': 'Leave empty for unlimited. Recorded by the step, but the durable runtime does not enforce it: all branches start together.'
+    },
+    failFast: {
+      'ui:help': 'Recorded by the step, but the durable runtime does not enforce it: branches are not cancelled when one fails.'
     }
   },
   tags: ['flow', 'parallel', 'concurrent', 'split'],
