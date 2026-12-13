@@ -54,6 +54,21 @@ export { InvokeWorkflowStepDefinition } from './InvokeWorkflow/definition';
 // Interaction Step Definitions
 export { WaitEventStepDefinition } from './WaitEvent/definition';
 
+// Step types that server modules register. A definition here wins over the one
+// in the server's step catalog, so these forms bind the keys each step reads
+// even when the catalog's definition is missing or older.
+export { AgentConversationStepDefinition } from './AgentConversation/definition';
+export { ProcessConversationStepDefinition } from './ProcessConversation/definition';
+export { GraphQueryStepDefinition } from './GraphQuery/definition';
+export { CrossInstanceVariableStepDefinition } from './CrossInstanceVariable/definition';
+export { PythonScriptStepDefinition } from './PythonScript/definition';
+export { TemporalWorkflowStepDefinition } from './TemporalWorkflow/definition';
+export { TemporalAwaitStepDefinition } from './TemporalAwait/definition';
+export { TemporalSignalStepDefinition } from './TemporalSignal/definition';
+export { TemporalQueryStepDefinition } from './TemporalQuery/definition';
+export { TemporalDescribeStepDefinition } from './TemporalDescribe/definition';
+export { TemporalCancelStepDefinition } from './TemporalCancel/definition';
+
 import { StepDefinition } from '../../types';
 import { StartStepDefinition } from './Start/definition';
 import { EndStepDefinition } from './End/definition';
@@ -91,6 +106,17 @@ import { GraphQLMutationStepDefinition } from './GraphQLMutation/definition';
 import { SagaStepDefinition } from './Saga/definition';
 import { InvokeWorkflowStepDefinition } from './InvokeWorkflow/definition';
 import { WaitEventStepDefinition } from './WaitEvent/definition';
+import { AgentConversationStepDefinition } from './AgentConversation/definition';
+import { ProcessConversationStepDefinition } from './ProcessConversation/definition';
+import { GraphQueryStepDefinition } from './GraphQuery/definition';
+import { CrossInstanceVariableStepDefinition } from './CrossInstanceVariable/definition';
+import { PythonScriptStepDefinition } from './PythonScript/definition';
+import { TemporalWorkflowStepDefinition } from './TemporalWorkflow/definition';
+import { TemporalAwaitStepDefinition } from './TemporalAwait/definition';
+import { TemporalSignalStepDefinition } from './TemporalSignal/definition';
+import { TemporalQueryStepDefinition } from './TemporalQuery/definition';
+import { TemporalDescribeStepDefinition } from './TemporalDescribe/definition';
+import { TemporalCancelStepDefinition } from './TemporalCancel/definition';
 
 /**
  * All available workflow step definitions
@@ -103,6 +129,7 @@ export const ALL_STEP_DEFINITIONS: StepDefinition[] = [
   // Actions
   TaskStepDefinition,
   CliCommandStepDefinition,
+  PythonScriptStepDefinition,
   FileOperationStepDefinition,
   CustomStepDefinition,
   TodoStepDefinition,
@@ -112,6 +139,7 @@ export const ALL_STEP_DEFINITIONS: StepDefinition[] = [
   ValidationStepDefinition,
   DataTransformStepDefinition,
   SetVariableStepDefinition,
+  CrossInstanceVariableStepDefinition,
 
   // Flow control
   ParallelStepDefinition,
@@ -137,6 +165,19 @@ export const ALL_STEP_DEFINITIONS: StepDefinition[] = [
   MSSQLStepDefinition,
   GraphQLQueryStepDefinition,
   GraphQLMutationStepDefinition,
+  GraphQueryStepDefinition,
+
+  // AI
+  AgentConversationStepDefinition,
+  ProcessConversationStepDefinition,
+
+  // Temporal
+  TemporalWorkflowStepDefinition,
+  TemporalAwaitStepDefinition,
+  TemporalSignalStepDefinition,
+  TemporalQueryStepDefinition,
+  TemporalDescribeStepDefinition,
+  TemporalCancelStepDefinition,
 
   // Interaction
   UserActivityStepDefinition,
