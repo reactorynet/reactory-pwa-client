@@ -100,6 +100,11 @@ export const RESTStepDefinition: StepDefinition = {
         title: 'Timeout (ms)',
         minimum: 0
       },
+      expectedStatusCodes: {
+        type: 'array',
+        title: 'Expected Status Codes',
+        items: { type: 'integer', minimum: 100, maximum: 599 }
+      },
       retry: {
         type: 'object',
         title: 'Retry',
@@ -124,8 +129,8 @@ export const RESTStepDefinition: StepDefinition = {
           },
           expectedStatus: {
             type: 'array',
-            title: 'Expected Status Codes',
-            items: { type: 'integer' }
+            title: 'Expected Status (override)',
+            items: { type: 'integer', minimum: 100, maximum: 599 }
           },
           extract: {
             type: 'array',
@@ -142,7 +147,7 @@ export const RESTStepDefinition: StepDefinition = {
     method: 'GET'
   },
   uiSchema: {
-    'ui:order': ['name', 'method', 'url', 'headers', 'params', 'body', 'auth', 'timeout', 'retry', 'response', '*'],
+    'ui:order': ['name', 'method', 'url', 'headers', 'params', 'body', 'auth', 'timeout', 'expectedStatusCodes', 'retry', 'response', '*'],
     method: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
@@ -201,6 +206,9 @@ export const RESTStepDefinition: StepDefinition = {
     timeout: {
       'ui:help': 'Milliseconds before the request is abandoned.'
     },
+    expectedStatusCodes: {
+      'ui:help': 'Status codes that count as success, such as 200 and 404 for a lookup. Any other status fails the step. Empty accepts any 2xx.'
+    },
     retry: {
       delay: { 'ui:help': 'Milliseconds between attempts.' }
     },
@@ -215,7 +223,7 @@ export const RESTStepDefinition: StepDefinition = {
           ]
         }
       },
-      expectedStatus: { 'ui:help': 'Any other status fails the step. Empty accepts any 2xx.' },
+      expectedStatus: { 'ui:help': 'Used instead of Expected Status Codes when set. Usually left empty.' },
       extract: { 'ui:help': 'Paths into the response body to return as outputs.' }
     }
   },

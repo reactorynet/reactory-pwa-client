@@ -68,10 +68,7 @@ const STRUCTURAL_KEYS = new Set(['thenSteps', 'elseSteps', 'steps', 'branches', 
 
 // Keys real workflows set that the runtime does not read under that name, so a
 // field for them would suggest an effect they do not have.
-const NOT_READ_BY_RUNTIME: Record<string, string[]> = {
-  // ApiCallStep reads response.expectedStatus.
-  api_call: ['expectedStatusCodes'],
-};
+const NOT_READ_BY_RUNTIME: Record<string, string[]> = {};
 
 const REGISTERED_WIDGETS = new Set([
   'EditableTableWidget',
