@@ -120,6 +120,8 @@ export interface WebGLRenderState {
   connections: WorkflowConnection[];
   /** Processed step geometry data with calculated port positions (for hit testing) */
   stepGeometry?: StepGeometryData[];
+  /** Each step's info badge, in world coordinates (for hit testing); the circuit theme draws them */
+  infoBadges?: Array<{ id: string; center: Point; radius: number }>;
   /** Drawn path of each connection, in world coordinates (for hit testing) */
   connectionPaths?: Array<{ id: string; points: Point[] }>;
   /** Current viewport */
@@ -240,7 +242,7 @@ export interface ConnectionGeometryData {
 
 export interface HitTestResult {
   /** Type of object hit */
-  type: 'step' | 'connection' | 'port' | 'canvas';
+  type: 'step' | 'step_info' | 'connection' | 'port' | 'canvas';
   /** Object ID (if applicable) */
   id?: string;
   /** Port info (if port hit) */
@@ -265,6 +267,8 @@ export interface WebGLCanvasEvents {
   onStepDragEnd: (stepId: string, position: Point) => void;
   onStepHover: (stepId: string | null) => void;
   onStepContextMenu: (stepId: string, event: WebGLInteractionEvent) => void;
+  /** A click on a step's info badge. */
+  onStepInfoClick: (stepId: string) => void;
   
   onConnectionClick: (connectionId: string, event: WebGLInteractionEvent) => void;
   onConnectionHover: (connectionId: string | null) => void;
@@ -277,10 +281,13 @@ export interface WebGLCanvasEvents {
   
   onCanvasClick: (position: Point, event: WebGLInteractionEvent) => void;
   onCanvasDrag: (delta: Point) => void;
+  /** Scroll the view by a screen distance, as the mouse wheel or a trackpad does. */
+  onPan: (delta: Point) => void;
   onCanvasContextMenu: (position: Point, event: WebGLInteractionEvent) => void;
   
   onSelectionChange: (bounds: Bounds | null) => void;
   onViewportChange: (viewport: CanvasViewport) => void;
+  /** Zoom by a factor of 1 + zoom, keeping `center` (canvas pixels) where it is on screen. */
   onZoom: (zoom: number, center: Point) => void;
 }
 

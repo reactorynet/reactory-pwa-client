@@ -491,6 +491,8 @@ export interface WorkflowCanvasProps {
   dragState: DragState;
   validationResult: ValidationResult;
   showGrid: boolean;
+  /** Show step labels (default true) */
+  showLabels?: boolean;
   snapToGrid: boolean;
   readonly: boolean;
   onStepMove: (stepId: string, position: Point) => void;
