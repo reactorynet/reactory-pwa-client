@@ -72,21 +72,21 @@ describe('convertYamlToDesignerDefinition loop bodies', () => {
       definition.connections.filter(c => c.sourceStepId === source && c.targetStepId === target);
 
     it('wires the loop body steps the saved set does not mention', () => {
-      const definition = convert(steps, [saved('first', 'poll')]);
+      const definition = convert(steps, [saved('first', 'poll'), saved('first', 'loose')]);
 
       expect(between(definition, 'first', 'poll')).toHaveLength(1);
       expect(between(definition, 'poll', 'tick')).toHaveLength(1);
       expect(between(definition, 'tick', 'tock')).toHaveLength(1);
-      // Outside a loop body the saved set stays the authority.
+      // Steps the saved set mentions keep only their saved wiring.
       expect(between(definition, 'poll', 'loose')).toHaveLength(0);
     });
 
     it('does not repeat wiring a later save recorded', () => {
-      const definition = convert(steps, [saved('first', 'poll'), saved('poll', 'tick'), saved('tick', 'tock')]);
+      const definition = convert(steps, [saved('first', 'poll'), saved('poll', 'tick'), saved('tick', 'tock'), saved('poll', 'loose')]);
 
       expect(between(definition, 'poll', 'tick')).toHaveLength(1);
       expect(between(definition, 'tick', 'tock')).toHaveLength(1);
-      expect(definition.connections.filter(c => c.sourceStepId !== '__start__')).toHaveLength(3);
+      expect(definition.connections.filter(c => c.sourceStepId !== '__start__')).toHaveLength(4);
     });
   });
 

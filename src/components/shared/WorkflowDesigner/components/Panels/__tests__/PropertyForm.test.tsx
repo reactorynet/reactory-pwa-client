@@ -65,14 +65,26 @@ function makeProps(overrides: Partial<PropertyFormProps> = {}): PropertyFormProp
   };
 }
 
+// The form mounts once the browser has painted the selection (see
+// PropertyForm.mount.test.tsx); a frame and a task later it is there.
+const mountForm = () => act(() => {
+  jest.advanceTimersByTime(20);
+});
+
 describe('PropertyForm', () => {
   beforeEach(() => {
+    jest.useFakeTimers();
     mockFormRenders.length = 0;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   it('does not re-render the form when the step only moved', () => {
     const props = makeProps();
     const { rerender } = render(<PropertyForm {...props} />);
+    mountForm();
     expect(mockFormRenders).toHaveLength(1);
 
     const moved = { ...step, position: { x: 400, y: 260 } };
@@ -84,6 +96,7 @@ describe('PropertyForm', () => {
   it('re-renders the form with the new data when the configuration changes', () => {
     const props = makeProps();
     const { rerender } = render(<PropertyForm {...props} />);
+    mountForm();
 
     rerender(<PropertyForm {...props} step={{ ...step, config: { command: 'npm' } }} />);
 
@@ -94,6 +107,7 @@ describe('PropertyForm', () => {
   it('submits against the latest step even when the form was not re-rendered', () => {
     const props = makeProps();
     const { rerender } = render(<PropertyForm {...props} />);
+    mountForm();
     const moved = { ...step, position: { x: 400, y: 260 } };
     rerender(<PropertyForm {...props} step={moved} />);
 
