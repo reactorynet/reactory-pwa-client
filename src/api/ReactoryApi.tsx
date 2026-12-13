@@ -56,6 +56,7 @@ import * as queryString from '@reactory/client-core/components/utility/query-str
 import humanNumber from 'human-number';
 import humanDate from 'human-date';
 import { withReactory, ReactoryProvider } from './ApiProvider';
+import { isSessionExpiredApiStatus } from '../app/authStatus';
 
 /**
  * One withReactory wrapper per registered component. Wrapping on every
@@ -2398,6 +2399,18 @@ class ReactoryApi extends EventEmitter implements Reactory.Client.IReactoryApi {
       }
 
       if (apiStatus.status === "API OK") {
+        // The server rejected the bearer token as an ended session but still
+        // answered the request as the anonymous account with HTTP 200 (the
+        // `['jwt', 'anonymous']` strategy chain falls through). Treat it as the
+        // sign-out it is: emit the logout event so the shell redirects to the
+        // login route instead of rendering the anonymous catalog in place.
+        if (isSessionExpiredApiStatus(apiStatus)) {
+          that.log('Session expired (authReason on status), logging out with session_expired reason');
+          await that.logout(false, 'session_expired');
+          that.setUser(anonUser);
+          return anonUser;
+        }
+
         that.setUser({ ...apiStatus });
         that.lastValidation = moment().valueOf();
         that.tokenValidated = true;

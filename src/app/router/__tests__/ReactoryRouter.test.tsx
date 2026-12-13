@@ -308,6 +308,157 @@ describe('ReactoryRouter', () => {
     expect(screen.queryByTestId('login-page')).toBeNull();
   });
 
+  it('redirects an anonymous user from a protected path that left the catalog on sign-out', async () => {
+    // A token that expires is rejected by the server's JWT strategy, but the
+    // `['jwt', 'anonymous']` chain still answers the request as the anonymous
+    // account with HTTP 200. The client therefore never sees a 401 / onLogout:
+    // status() swaps the session to ANON and the router drops the protected
+    // catalog. The current URL no longer matches anything, so the catch-all
+    // rendered "No route matched" instead of the login page.
+    const protectedPath = '/deep/protected/page';
+    const protectedDeepRoute: Reactory.Routing.IReactoryRoute = {
+      id: 'deep-protected',
+      key: 'deep-protected',
+      path: protectedPath,
+      public: false,
+      roles: ['USER'],
+      componentFqn: 'core.Home@1.0.0',
+    };
+    const reactory = createMockReactory({
+      routes: [publicLoginRoute(), protectedDeepRoute],
+      components: { 'core.Login@1.0.0': Login, 'core.Home@1.0.0': Home },
+      isAnon: false,
+      roles: ['USER'],
+    });
+
+    const view = renderRouter(reactory, protectedPath, {
+      authenticating: false,
+      auth_validated: true,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('home-page')).toBeTruthy();
+    });
+
+    // Token expires: the server's status call answers as the anonymous
+    // account, so the route catalog loses the protected route.
+    reactory.isAnon.mockReturnValue(true);
+    reactory.getUser.mockReturnValue({
+      routes: [publicLoginRoute()],
+      anon: true,
+      roles: ['ANON'],
+      loggedIn: null,
+      plugins: [],
+    });
+    view.rerender(
+      <ReactoryContext.Provider value={reactory}>
+        <MemoryRouter initialEntries={[protectedPath]}>
+          <ReactoryRouter
+            reactory={reactory}
+            auth_validated={true}
+            authenticating={false}
+            user={reactory.getUser()}
+            header={null}
+            footer={null}
+          />
+        </MemoryRouter>
+      </ReactoryContext.Provider>,
+    );
+
+    // The login route exists in the anonymous catalog, so the user is sent
+    // there with the dead path preserved as the return location.
+    await waitFor(() => {
+      expect(screen.getByTestId('login-page')).toBeTruthy();
+    });
+    expect(screen.queryByTestId('route-failure')).toBeNull();
+  });
+
+  it('does not redirect an anonymous user away from a public route that exists in the catalog', async () => {
+    const PublicPage = () => <div data-testid="public-page">public</div>;
+    const reactory = createMockReactory({
+      routes: [
+        publicLoginRoute(),
+        {
+          id: 'public-page',
+          key: 'public-page',
+          path: '/public',
+          public: true,
+          roles: ['ANON'],
+          componentFqn: 'core.PublicPage@1.0.0',
+        },
+      ],
+      components: {
+        'core.Login@1.0.0': Login,
+        'core.PublicPage@1.0.0': PublicPage,
+      },
+      isAnon: true,
+      roles: ['ANON'],
+    });
+
+    renderRouter(reactory, '/public', {
+      authenticating: false,
+      auth_validated: true,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('public-page')).toBeTruthy();
+    });
+    expect(screen.queryByTestId('login-page')).toBeNull();
+  });
+
+  it('redirects to the login route when the logout event fires', async () => {
+    let routes: Reactory.Routing.IReactoryRoute[] = [protectedHomeRoute()];
+    const reactory = createMockReactory({
+      routes,
+      components: { 'core.Login@1.0.0': Login, 'core.Home@1.0.0': Home },
+      isAnon: false,
+      roles: ['USER'],
+    });
+    reactory.getRoutes.mockImplementation(() => routes);
+
+    const view = renderRouter(reactory, '/', {
+      authenticating: false,
+      auth_validated: true,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('home-page')).toBeTruthy();
+    });
+
+    routes = [publicLoginRoute()];
+    reactory.isAnon.mockReturnValue(true);
+    reactory.getUser.mockReturnValue({
+      routes,
+      anon: true,
+      roles: ['ANON'],
+      loggedIn: null,
+      plugins: [],
+    });
+
+    view.rerender(
+      <ReactoryContext.Provider value={reactory}>
+        <MemoryRouter initialEntries={['/']}>
+          <ReactoryRouter
+            reactory={reactory}
+            auth_validated={true}
+            authenticating={false}
+            user={reactory.getUser()}
+            header={null}
+            footer={null}
+          />
+        </MemoryRouter>
+      </ReactoryContext.Provider>,
+    );
+    act(() => {
+      reactory.emit('loggedOut');
+    });
+
+    // `/` is not in the anonymous catalog for this client, so the logout must
+    // land on /login rather than leaving the user on a dead URL.
+    await waitFor(() => {
+      expect(screen.getByTestId('login-page')).toBeTruthy();
+    });
+    expect(screen.queryByTestId('route-failure')).toBeNull();
+  });
+
   it('swaps authenticated routes for anonymous catalog and redirects on logout', async () => {
     const guestHome: Reactory.Routing.IReactoryRoute = {
       id: 'home_guest',
@@ -365,7 +516,7 @@ describe('ReactoryRouter', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId('guest-home')).toBeTruthy();
+      expect(screen.getByTestId('login-page')).toBeTruthy();
     });
     expect(screen.queryByTestId('home-page')).toBeNull();
   });
