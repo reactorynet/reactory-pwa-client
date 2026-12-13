@@ -72,6 +72,10 @@ export interface CircuitColors {
   // Capacitor
   capacitorBody: number;
   capacitorBand: number;
+
+  // Info badge (opens a component's details card)
+  infoBadge: number;
+  infoBadgeGlyph: number;
 }
 
 export const CIRCUIT_COLORS: CircuitColors = {
@@ -145,6 +149,10 @@ export const CIRCUIT_COLORS: CircuitColors = {
   // Capacitor
   capacitorBody: 0x1a1a2e,      // Dark blue-black
   capacitorBand: 0x808080,       // Silver band
+
+  // Info badge
+  infoBadge: 0xd9e2ec,          // Pale silver disc
+  infoBadgeGlyph: 0x1a1a1a,     // Dark "i"
 };
 
 export interface CircuitDimensions {
@@ -358,6 +366,27 @@ export function calculateComponentBodyDimensions(
   }
 }
 
+/** Radius of the info badge drawn on every component, in world units. */
+export const INFO_BADGE_RADIUS = 9;
+
+/**
+ * Where the info badge sits on a component, relative to the step's centre
+ * with y pointing down: in the body's top-right corner, clear of the IC's
+ * pin-1 mark (top left) and of the pins on the sides.
+ */
+export function infoBadgeOffset(
+  stepWidth: number,
+  stepHeight: number,
+  elementType: CircuitElementType
+): { x: number; y: number } {
+  const { bodyHalfWidth, bodyHalfHeight } = calculateComponentBodyDimensions(stepWidth, stepHeight, elementType);
+  const inset = INFO_BADGE_RADIUS + 4;
+  return {
+    x: Math.max(0, bodyHalfWidth - inset),
+    y: -Math.max(0, bodyHalfHeight - inset),
+  };
+}
+
 /**
  * CSS styles for circuit-themed HTML elements
  */
@@ -504,6 +533,11 @@ export const CIRCUIT_CSS = `
     box-shadow: 0 2px 6px rgba(0,0,0,0.25);
     border: 1px solid rgba(0,0,0,0.1);
     letter-spacing: 0.3px;
+    /* The renderer caps the width so neighbouring labels do not overlap. */
+    box-sizing: border-box;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: top;
   }
   
   .circuit-label:hover .circuit-label-designator {

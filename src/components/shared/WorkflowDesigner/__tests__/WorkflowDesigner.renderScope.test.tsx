@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, act } from '@testing-library/react';
+import { render, act, fireEvent, screen } from '@testing-library/react';
 import { createMockReactorySDK } from '../../../reactory/form-engine/testing/mockReactorySDK';
 import WorkflowDesigner from '../WorkflowDesigner';
 import {
@@ -22,8 +22,9 @@ const stubComponents = new Map<string | symbol, React.ComponentType>();
 const stubLibrary = new Proxy({}, {
   get: (_target, name) => {
     if (!stubComponents.has(name)) {
-      const Stub = React.forwardRef<HTMLDivElement, { children?: React.ReactNode }>(
-        ({ children }, ref) => <div ref={ref}>{children}</div>
+      // Clicks and labels pass through, so a test can press a toolbar button.
+      const Stub = React.forwardRef<HTMLDivElement, { children?: React.ReactNode; onClick?: () => void; 'aria-label'?: string }>(
+        ({ children, onClick, 'aria-label': label }, ref) => <div ref={ref} onClick={onClick} aria-label={label}>{children}</div>
       );
       Stub.displayName = String(name);
       stubComponents.set(name, Stub as unknown as React.ComponentType);
@@ -210,6 +211,27 @@ describe('WorkflowDesigner render scope', () => {
     act(() => { mockLatest.properties!.onStepUpdate({ ...staleStep, config: { command: 'npm' } }); });
 
     expect(stepInCanvas('s0')).toMatchObject({ position: { x: 500, y: 40 }, config: { command: 'npm' } });
+  });
+
+  it('shows and hides the step labels on the canvas', () => {
+    expect(canvas().showLabels).toBe(true);
+
+    fireEvent.click(screen.getByLabelText('Hide Labels'));
+    expect(canvas().showLabels).toBe(false);
+
+    fireEvent.click(screen.getByLabelText('Show Labels'));
+    expect(canvas().showLabels).toBe(true);
+  });
+
+  it('lays every step out again, ignoring the positions it has', () => {
+    act(() => { canvas().onStepMove('s1', { x: 700, y: 200 }); });
+
+    fireEvent.click(screen.getByLabelText('Auto Layout'));
+
+    expect(canvas().definition.steps.map(step => step.position)).toEqual([
+      { x: 100, y: 100 }, { x: 100, y: 250 }, { x: 100, y: 400 },
+    ]);
+    expect(canvas().definition.connections).toHaveLength(2);
   });
 
   it('applies connection edits to the latest definition', () => {

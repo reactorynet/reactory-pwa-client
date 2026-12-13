@@ -17,7 +17,14 @@ import { CircuitComponentRenderer } from './CircuitComponentRenderer';
 import { CircuitTraceRenderer } from './CircuitTraceRenderer';
 import { CircuitLabelRenderer } from './CircuitLabelRenderer';
 import { calculateManhattanRoute } from './circuitRouting';
-import { CIRCUIT_COLORS, CIRCUIT_DIMENSIONS, getCircuitElement, calculateComponentBodyDimensions } from './CircuitTheme';
+import {
+  CIRCUIT_COLORS,
+  CIRCUIT_DIMENSIONS,
+  getCircuitElement,
+  calculateComponentBodyDimensions,
+  infoBadgeOffset,
+  INFO_BADGE_RADIUS,
+} from './CircuitTheme';
 import {
   SceneConfig,
   WebGLRendererConfig,
@@ -59,6 +66,8 @@ export interface UseWebGLCanvasOptions {
   rendererConfig?: Partial<WebGLRendererConfig>;
   /** Show grid */
   showGrid?: boolean;
+  /** Show step labels */
+  showLabels?: boolean;
   /** Theme mode: 'default' or 'circuit' */
   themeMode?: CanvasThemeMode;
   /** Theme colors */
@@ -95,8 +104,10 @@ export interface UseWebGLCanvasReturn {
   setEventHandlers: (handlers: Partial<WebGLCanvasEvents>) => void;
   /** Set grid visibility */
   setGridVisible: (visible: boolean) => void;
-  /** Set interaction state - hides labels during pan/drag */
-  setInteracting: (interacting: boolean) => void;
+  /** Show or hide step labels */
+  setLabelsVisible: (visible: boolean) => void;
+  /** Open or close a step's details card */
+  toggleStepInfo: (stepId: string) => void;
   /** Get performance metrics */
   getMetrics: () => WebGLPerformanceMetrics | null;
   /** Convert screen coordinates to world coordinates */
@@ -121,6 +132,7 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     sceneConfig = {},
     rendererConfig = {},
     showGrid = true,
+    showLabels = true,
     themeMode = 'circuit', // Default to circuit theme
     theme = {},
     enableMetrics = false
@@ -134,6 +146,9 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
   // The canvas whose restored WebGL context needs a fresh frame
   const contextCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const themeModeRef = useRef<CanvasThemeMode>(themeMode);
+  // Read when the label renderers are created, which a toggle must not trigger.
+  const showLabelsRef = useRef(showLabels);
+  showLabelsRef.current = showLabels;
   
   // Core renderers (always used)
   const sceneManagerRef = useRef<SceneManager | null>(null);
@@ -235,6 +250,7 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
       if (container) {
         const circuitLabel = new CircuitLabelRenderer({ onChange: requestRender });
         circuitLabel.initialize(scene, container, camera);
+        circuitLabel.setVisible(showLabelsRef.current);
         circuitLabelRef.current = circuitLabel;
         
         // Set up post-render callback for CSS2D
@@ -273,6 +289,7 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
       if (container) {
         const css2dLabelRenderer = new CSS2DLabelRenderer();
         css2dLabelRenderer.initialize(scene, container, camera);
+        css2dLabelRenderer.setVisible(showLabelsRef.current);
         css2dLabelRendererRef.current = css2dLabelRenderer;
         
         // Set up post-render callback for CSS2D
@@ -652,12 +669,29 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
           ?? [connection.startPoint, connection.endPoint]
     }));
 
+    // Only the circuit theme draws info badges; clicks on them open the details card.
+    const infoBadges = isCircuitMode
+      ? stepGeometry.map(step => {
+        const offset = infoBadgeOffset(step.size.width, step.size.height, getCircuitElement(step.stepType).circuitElement);
+        return {
+          id: step.id,
+          center: {
+            x: step.position.x + step.size.width / 2 + offset.x,
+            y: step.position.y + step.size.height / 2 + offset.y,
+          },
+          // A little larger than drawn, so the badge is easy to hit.
+          radius: INFO_BADGE_RADIUS + 3,
+        };
+      })
+      : undefined;
+
     currentStateRef.current = {
       ...currentStateRef.current,
       steps,
       connections,
       stepGeometry,
       connectionPaths,
+      infoBadges,
       selection,
       validation
     } as WebGLRenderState;
@@ -777,19 +811,15 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     requestRender();
   }, [requestRender]);
 
-  /**
-   * Set interaction state - hides labels during pan/drag to prevent visual glitches
-   */
-  const setInteracting = useCallback((interacting: boolean) => {
-    const isCircuitMode = themeModeRef.current === 'circuit';
-    
-    if (isCircuitMode) {
-      circuitLabelRef.current?.setInteracting(interacting);
-    } else {
-      // For default theme, could also hide CSS2DLabelRenderer if needed
-      // css2dLabelRendererRef.current?.setInteracting(interacting);
-    }
+  const toggleStepInfo = useCallback((stepId: string) => {
+    circuitLabelRef.current?.togglePopup(stepId);
   }, []);
+
+  const setLabelsVisible = useCallback((visible: boolean) => {
+    circuitLabelRef.current?.setVisible(visible);
+    css2dLabelRendererRef.current?.setVisible(visible);
+    requestRender();
+  }, [requestRender]);
 
   /**
    * Get performance metrics
@@ -897,7 +927,8 @@ export function useWebGLCanvas(options: UseWebGLCanvasOptions = {}): UseWebGLCan
     setConnectionPreview,
     setEventHandlers,
     setGridVisible,
-    setInteracting,
+    setLabelsVisible,
+    toggleStepInfo,
     getMetrics,
     screenToWorld,
     worldToScreen,

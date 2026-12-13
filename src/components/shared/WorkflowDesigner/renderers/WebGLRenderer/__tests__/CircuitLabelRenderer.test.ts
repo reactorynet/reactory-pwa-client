@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { CircuitLabelRenderer, CircuitLabelOptions } from '../CircuitLabelRenderer';
+import { CircuitLabelRenderer, CircuitLabelOptions, MIN_LABEL_ZOOM } from '../CircuitLabelRenderer';
 
 // Stands in for three's CSS2DRenderer (shipped as untransformed ESM): it positions
-// each object through its element's transform, appends it, and drops the element
-// when the object leaves the scene, which is all the label renderer relies on.
+// each visible object through its element's transform and appends it, hides an
+// invisible one without adding it to the page, and drops the element when the
+// object leaves the scene, which is all the label renderer relies on.
 jest.mock('three/examples/jsm/renderers/CSS2DRenderer.js', () => {
   const ActualTHREE = jest.requireActual('three');
   class CSS2DObject extends ActualTHREE.Object3D {
@@ -15,11 +16,14 @@ jest.mock('three/examples/jsm/renderers/CSS2DRenderer.js', () => {
   }
   class CSS2DRenderer {
     readonly domElement = document.createElement('div');
-    setSize() {}
+    private size = { width: 0, height: 0 };
+    getSize() { return { ...this.size }; }
+    setSize(width: number, height: number) { this.size = { width, height }; }
     render(scene: THREE.Scene) {
       scene.traverse((object: THREE.Object3D & { isCSS2DObject?: boolean; element?: HTMLElement }) => {
         if (!object.isCSS2DObject || !object.element) return;
         object.element.style.display = object.visible ? '' : 'none';
+        if (!object.visible) return;
         object.element.style.transform = `translate(${object.position.x}px, ${-object.position.y}px)`;
         if (object.element.parentNode !== this.domElement) this.domElement.appendChild(object.element);
       });
@@ -34,17 +38,34 @@ function options(overrides: Partial<CircuitLabelOptions> = {}): CircuitLabelOpti
 
 const renderers: CircuitLabelRenderer[] = [];
 
+const CANVAS = { width: 800, height: 600 };
+
+// An 800x600 canvas at zoom 1, centred on the world origin, as SceneManager
+// sets the camera up: one world unit is one pixel.
 function setup() {
   const scene = new THREE.Scene();
-  const camera = new THREE.OrthographicCamera();
+  const camera = new THREE.OrthographicCamera(
+    -CANVAS.width / 2, CANVAS.width / 2, CANVAS.height / 2, -CANVAS.height / 2, 0.1, 2000
+  );
+  camera.position.set(0, 0, 1000);
   const container = document.createElement('div');
   document.body.appendChild(container);
   const onChange = jest.fn();
   const renderer = new CircuitLabelRenderer({ onChange });
   renderer.initialize(scene, container, camera);
+  renderer.resize(CANVAS.width, CANVAS.height);
   renderers.push(renderer);
   const render = () => renderer.render(camera);
-  return { renderer, scene, container, onChange, render };
+  return { renderer, scene, container, camera, onChange, render };
+}
+
+function designator(container: HTMLElement, id: string): HTMLElement {
+  return labelElement(container, id).querySelector<HTMLElement>('.circuit-label-designator')!;
+}
+
+function isShown(container: HTMLElement, id: string): boolean {
+  const label = labelElement(container, id);
+  return Boolean(label) && label.style.display !== 'none';
 }
 
 function popups(container: HTMLElement) {
@@ -148,23 +169,162 @@ describe('CircuitLabelRenderer', () => {
     expect(label.style.transform).toBe(positioned);
   });
 
-  it('leaves labels in place while the view moves and asks for a frame when it stops', () => {
-    const { renderer, container, onChange, render } = setup();
+  it('moves a label with its step on the next frame', () => {
+    const { renderer, container, render } = setup();
     renderer.updateLabel('a', { x: 200, y: 100 }, options());
     render();
     const label = labelElement(container, 'a');
     const before = label.style.transform;
 
-    renderer.setInteracting(true);
-    renderer.updateLabel('a', { x: 600, y: 400 }, options());
+    renderer.updateLabel('a', { x: 260, y: 140 }, options());
     render();
-    expect(label.style.transform).toBe(before);
 
-    onChange.mockClear();
-    renderer.setInteracting(false);
-    expect(onChange).toHaveBeenCalled();
-    render();
     expect(label.style.transform).not.toBe(before);
+  });
+
+  it('hides every label while zoomed out past the threshold', () => {
+    const { renderer, container, render } = setup();
+    ['a', 'b'].forEach((id, i) => renderer.updateLabel(id, { x: i * 100, y: 0 }, options()));
+    render();
+    expect(isShown(container, 'a') && isShown(container, 'b')).toBe(true);
+
+    renderer.updateZoom(MIN_LABEL_ZOOM - 0.01);
+    render();
+    expect(isShown(container, 'a') || isShown(container, 'b')).toBe(false);
+
+    renderer.updateZoom(MIN_LABEL_ZOOM);
+    render();
+    expect(isShown(container, 'a') && isShown(container, 'b')).toBe(true);
+  });
+
+  it('hides every label and its open popup while labels are turned off, at any zoom', () => {
+    const { renderer, container, onChange, render } = setup();
+    ['a', 'b'].forEach((id, i) => renderer.updateLabel(id, { x: i * 300, y: 0 }, options()));
+    render();
+    renderer.showPopup('a');
+    onChange.mockClear();
+
+    renderer.setVisible(false);
+    render();
+    expect(onChange).toHaveBeenCalled();
+    expect(isShown(container, 'a') || isShown(container, 'b')).toBe(false);
+    jest.runAllTimers();
+    expect(popups(container)).toHaveLength(0);
+
+    renderer.updateZoom(2);
+    render();
+    expect(isShown(container, 'a') || isShown(container, 'b')).toBe(false);
+
+    renderer.setVisible(true);
+    render();
+    expect(isShown(container, 'a') && isShown(container, 'b')).toBe(true);
+  });
+
+  it('opens a details card while labels are turned off, ranked above every label', () => {
+    const { renderer, scene, container, render } = setup();
+    ['a', 'b'].forEach((id, i) => renderer.updateLabel(id, { x: i * 300, y: 0 }, options()));
+    renderer.setVisible(false);
+    render();
+
+    renderer.togglePopup('a');
+    render();
+
+    expect(popups(container)).toHaveLength(1);
+    expect(isShown(container, 'a') || isShown(container, 'b')).toBe(false);
+    const card = scene.getObjectByName('popup_a')!;
+    const label = scene.getObjectByName('label_b')!;
+    // CSS2D stacks by renderOrder before distance from the camera.
+    expect(card.renderOrder).toBeGreaterThan(label.renderOrder);
+
+    renderer.togglePopup('a');
+    jest.runAllTimers();
+    expect(popups(container)).toHaveLength(0);
+  });
+
+  it('never adds a label to the page before it is first shown', () => {
+    const { renderer, container, render } = setup();
+    renderer.updateZoom(0.05);
+    ['a', 'b', 'c'].forEach((id, i) => renderer.updateLabel(id, { x: i * 100, y: 0 }, options()));
+    render();
+
+    expect(container.querySelectorAll('.circuit-label')).toHaveLength(0);
+  });
+
+  it('shows only labels on or near the canvas, following the view as it pans', () => {
+    const { renderer, container, camera, render } = setup();
+    // The canvas spans x -400..400 and y -300..300 here; each label sits 50 below its step.
+    renderer.updateLabel('centre', { x: 0, y: 0 }, options());
+    renderer.updateLabel('pastRightEdge', { x: 550, y: 0 }, options());
+    renderer.updateLabel('farRight', { x: 700, y: 0 }, options());
+    renderer.updateLabel('pastBottomEdge', { x: 0, y: 270 }, options());
+    renderer.updateLabel('farBelow', { x: 0, y: 400 }, options());
+    render();
+
+    expect(isShown(container, 'centre')).toBe(true);
+    expect(isShown(container, 'pastRightEdge')).toBe(true);
+    expect(isShown(container, 'pastBottomEdge')).toBe(true);
+    expect(isShown(container, 'farRight')).toBe(false);
+    expect(isShown(container, 'farBelow')).toBe(false);
+
+    camera.position.x = 700;
+    render();
+
+    expect(isShown(container, 'farRight')).toBe(true);
+    expect(isShown(container, 'centre')).toBe(false);
+  });
+
+  it('cuts each label to the room left by its nearest neighbour in the row', () => {
+    const { renderer, container, render } = setup();
+    renderer.updateLabel('a', { x: 0, y: 0 }, options());
+    renderer.updateLabel('b', { x: 120, y: 0 }, options());
+    renderer.updateLabel('c', { x: 300, y: 10 }, options());
+    renderer.updateLabel('nextRow', { x: 60, y: 100 }, options());
+    render();
+
+    expect(designator(container, 'a').style.maxWidth).toBe('112px');
+    expect(designator(container, 'b').style.maxWidth).toBe('112px');
+    expect(designator(container, 'c').style.maxWidth).toBe('172px');
+    expect(designator(container, 'nextRow').style.maxWidth).toBe('');
+    expect(designator(container, 'a').title).toBe('a');
+  });
+
+  it('widens the labels as the view zooms in and frees them once their neighbour moves away', () => {
+    const { renderer, container, camera, render } = setup();
+    renderer.updateLabel('a', { x: 0, y: 0 }, options());
+    renderer.updateLabel('b', { x: 120, y: 0 }, options());
+    render();
+    expect(designator(container, 'a').style.maxWidth).toBe('112px');
+
+    camera.zoom = 2;
+    camera.updateProjectionMatrix();
+    render();
+    expect(designator(container, 'a').style.maxWidth).toBe('232px');
+
+    renderer.updateLabel('b', { x: 120, y: 100 }, options());
+    render();
+    expect(designator(container, 'a').style.maxWidth).toBe('');
+  });
+
+  it('keeps a few characters of a label whose neighbour is almost on top of it', () => {
+    const { renderer, container, render } = setup();
+    renderer.updateLabel('a', { x: 0, y: 0 }, options());
+    renderer.updateLabel('b', { x: 10, y: 0 }, options());
+    render();
+
+    expect(designator(container, 'a').style.maxWidth).toBe('40px');
+  });
+
+  it('keeps the popup open while its label is hidden', () => {
+    const { renderer, container, render } = setup();
+    renderer.updateLabel('a', { x: 0, y: 0 }, options());
+    renderer.showPopup('a');
+
+    renderer.updateZoom(0.1);
+    render();
+
+    expect(isShown(container, 'a')).toBe(false);
+    expect(popups(container)).toHaveLength(1);
+    expect((popups(container)[0] as HTMLElement).style.display).toBe('');
   });
 
   it('shows step ids as text', () => {

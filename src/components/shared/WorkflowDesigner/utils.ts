@@ -14,6 +14,7 @@ import {
   StepDefinition,
 } from './types';
 import { getStepDefinition } from './components/Steps';
+import { layoutYamlSteps } from './utils/yamlAutoLayout';
 
 /**
  * Maps YAML workflow step types to designer step definition IDs.
@@ -495,8 +496,10 @@ export function zoomToSelection(selectedBounds: Bounds, viewportBounds: Bounds):
  * stores visual layout in `step.designer` and `metadata.designer`.
  * The designer format uses explicit connections, ports, and positions.
  * 
- * Steps without designer.position metadata are auto-laid out in a
- * top-to-bottom arrangement with 250px vertical spacing.
+ * When no step has a saved designer.position, all steps are placed by the
+ * branch-aware layout in utils/yamlAutoLayout.ts. Otherwise steps without one
+ * go in a single column (150 px rows), and loop and saga bodies the saved
+ * layout lacks get a column of their own beside it.
  * 
  * This function also:
  * - Maps YAML step types to designer step IDs (e.g. `conditional` → `condition`)
@@ -529,6 +532,16 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
     || hasSavedPosition(compensationSteps(step))
     || (step?.config?.branches || []).some((branch: any) => hasSavedPosition(branch?.steps)));
   const hasSavedLayout = hasSavedPosition(yamlDef.steps);
+
+  // With nothing saved, every step takes its place in a branch-aware layout;
+  // a saved layout keeps the single auto column below for steps it lacks.
+  const autoLayout = hasSavedLayout ? null : layoutYamlSteps(yamlDef.steps || [], {
+    resolveType: resolveDesignerType,
+    stepSize: DEFAULT_STEP_SIZE,
+    gapX: STEP_GAP_X,
+    gapY: STEP_SPACING_Y - DEFAULT_STEP_SIZE.height,
+    origin: { x: 100, y: 100 },
+  });
 
   /**
    * Resolve the designer type for a YAML step type.
@@ -658,9 +671,10 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
     const designer = step.designer || {};
     const designerType = resolveDesignerType(step.type);
 
+    const autoPosition = autoLayout?.positions.get(step);
     const position: Point = designer.position
       ? { x: designer.position.x, y: designer.position.y }
-      : { x: 100, y: yOffset };
+      : autoPosition ? { ...autoPosition } : { x: 100, y: yOffset };
     if (!designer.position) autoPlacedStepIds.add(step.id);
 
     const size: Size = designer.size
@@ -1053,7 +1067,7 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
       id: '__end__',
       name: 'End',
       type: 'end',
-      position: { x: 100, y: lastY + STEP_SPACING_Y },
+      position: autoLayout ? { ...autoLayout.tail } : { x: 100, y: lastY + STEP_SPACING_Y },
       size: endStepSize,
       config: {},
       inputs: {},

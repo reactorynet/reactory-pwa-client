@@ -12,6 +12,8 @@ import {
   CIRCUIT_DIMENSIONS,
   getCircuitElement,
   calculateComponentBodyDimensions,
+  infoBadgeOffset,
+  INFO_BADGE_RADIUS,
   type CircuitElementType
 } from './CircuitTheme';
 import { VertexColorBuffer, setRangeColor, type VertexRange } from './VertexColorBuffer';
@@ -84,6 +86,8 @@ export class CircuitComponentRenderer {
     resistorBody: THREE.MeshBasicMaterial;
     capacitorBody: THREE.MeshBasicMaterial;
     capacitorBand: THREE.MeshBasicMaterial;
+    infoBadge: THREE.MeshBasicMaterial;
+    infoBadgeGlyph: THREE.MeshBasicMaterial;
   };
 
   // Each component is baked into a few vertex-coloured geometries; every
@@ -133,6 +137,8 @@ export class CircuitComponentRenderer {
       resistorBody: new THREE.MeshBasicMaterial({ color: CIRCUIT_COLORS.resistorBody }),
       capacitorBody: new THREE.MeshBasicMaterial({ color: CIRCUIT_COLORS.capacitorBody }),
       capacitorBand: new THREE.MeshBasicMaterial({ color: CIRCUIT_COLORS.capacitorBand }),
+      infoBadge: new THREE.MeshBasicMaterial({ color: CIRCUIT_COLORS.infoBadge }),
+      infoBadgeGlyph: new THREE.MeshBasicMaterial({ color: CIRCUIT_COLORS.infoBadgeGlyph }),
     };
 
     this.bakedMaterials = {
@@ -229,6 +235,7 @@ export class CircuitComponentRenderer {
     }
 
     group.add(bodyMesh);
+    this.addInfoBadge(group, step, elementType);
 
     // Create pins with element-type-aware positioning
     this.createPins(step, pins, group, elementType);
@@ -340,6 +347,25 @@ export class CircuitComponentRenderer {
     }
 
     return { solidMesh, overlayMesh, lineMesh, bodyRange, bodyColor, pins };
+  }
+
+  /**
+   * A small "i" disc in the body's corner. It opens the component's details
+   * card, which otherwise only its label opens, and labels can be hidden.
+   */
+  private addInfoBadge(group: THREE.Group, step: StepGeometryData, elementType: CircuitElementType): void {
+    const offset = infoBadgeOffset(step.size.width, step.size.height, elementType);
+    // The group's y points up, the offset's down.
+    const x = offset.x;
+    const y = -offset.y;
+
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(INFO_BADGE_RADIUS, 20), this.materials.infoBadge);
+    disc.position.set(x, y, 2);
+    const stem = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 7), this.materials.infoBadgeGlyph);
+    stem.position.set(x, y - 1.5, 2.1);
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(1.5, 10), this.materials.infoBadgeGlyph);
+    dot.position.set(x, y + 4, 2.1);
+    group.add(disc, stem, dot);
   }
 
   // ─── Existing Components ─────────────────────────────────────────────
