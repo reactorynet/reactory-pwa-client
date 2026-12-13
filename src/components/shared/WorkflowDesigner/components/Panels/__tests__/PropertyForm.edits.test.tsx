@@ -135,6 +135,7 @@ describe('<PropertyForm /> step edits', () => {
       ...overrides,
     };
     const utils = render(<PropertyForm {...props} />);
+    mountForm();
     return {
       ...utils,
       rerenderWith: (next: Partial<PropertyFormProps>) =>
@@ -143,6 +144,12 @@ describe('<PropertyForm /> step edits', () => {
   };
 
   const setup = () => userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+  // The form mounts once the browser has painted the selection (see
+  // PropertyForm.mount.test.tsx); a frame and a task later it is there.
+  const mountForm = () => act(() => {
+    jest.advanceTimersByTime(20);
+  });
 
   const settle = () => act(() => {
     jest.advanceTimersByTime(COMMIT_DELAY_MS);
@@ -208,6 +215,7 @@ describe('<PropertyForm /> step edits', () => {
       );
     };
     render(<Harness />);
+    mountForm();
     return commits;
   };
 

@@ -48,6 +48,40 @@ interface EditSession {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
+// Mounting a step's ReactoryForm takes several frames' worth of work. Waiting
+// until the browser has painted lets the selection and the panel header show
+// first. The animation frame runs just before that paint and the timeout just
+// after it. Hidden pages run no animation frames, so the fallback timeout
+// mounts the form there.
+const FORM_MOUNT_FALLBACK_MS = 100;
+
+const afterNextPaint = (callback: () => void): (() => void) => {
+  let done = false;
+  let afterPaint: ReturnType<typeof setTimeout> | null = null;
+  const run = () => {
+    if (done) return;
+    done = true;
+    callback();
+  };
+  const frame = requestAnimationFrame(() => {
+    afterPaint = setTimeout(run, 0);
+  });
+  const fallback = setTimeout(run, FORM_MOUNT_FALLBACK_MS);
+  return () => {
+    done = true;
+    cancelAnimationFrame(frame);
+    clearTimeout(fallback);
+    if (afterPaint !== null) clearTimeout(afterPaint);
+  };
+};
+
+const placeholderBarSx = (height: number) => ({
+  height,
+  mt: 2,
+  borderRadius: 1,
+  bgcolor: 'action.hover',
+});
+
 const isFormValues = (value: unknown): value is FormValues =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -292,6 +326,7 @@ export default function PropertyForm(props: Readonly<PropertyFormProps>) {
     useCallback: useCallbackReact,
     useEffect: useEffectReact,
     useRef: useRefReact,
+    useState: useStateReact,
   } = React;
 
   // A moved step is a new object with the same config, inputs and name; the
@@ -428,6 +463,28 @@ export default function PropertyForm(props: Readonly<PropertyFormProps>) {
     return () => commitSession(session);
   }, [sessionKey, commitSession]);
 
+  // The session whose form has mounted. A key that differs, even for one
+  // render, shows the placeholder, so the form of a step selected earlier is
+  // never shown for the one selected now.
+  const [mountedKey, setMountedKey] = useStateReact<string | null>(null);
+  const formMounted = mountedKey === sessionKey;
+
+  useEffectReact(() => {
+    if (formMounted) return undefined;
+    // Selecting another step before this fires cancels it, so only the last
+    // selection mounts a form.
+    return afterNextPaint(() => setMountedKey(sessionKey));
+  }, [sessionKey, formMounted]);
+
+  // Stands in for the form until it mounts; about the height of its first fields.
+  const formPlaceholder = useMemoReact(() => (
+    <div role="status" aria-busy="true" aria-label="Loading step properties">
+      <Box sx={placeholderBarSx(40)} />
+      <Box sx={placeholderBarSx(40)} />
+      <Box sx={placeholderBarSx(80)} />
+    </div>
+  ), []);
+
   // Transform validation errors to the format expected by ReactoryForm
   const formErrors = useMemoReact(() => {
     if (!errors || errors.length === 0) return undefined;
@@ -495,7 +552,7 @@ export default function PropertyForm(props: Readonly<PropertyFormProps>) {
       onMouseDownCapture={handleUserInput}
       onBlur={handleBlur}
     >
-      {form}
+      {formMounted ? form : formPlaceholder}
 
       {/* Show warnings if any */}
       {warnings && warnings.length > 0 && (
