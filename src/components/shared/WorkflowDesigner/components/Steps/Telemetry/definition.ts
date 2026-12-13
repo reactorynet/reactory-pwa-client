@@ -41,142 +41,68 @@ export const TelemetryStepDefinition: StepDefinition = {
       name: {
         type: 'string',
         title: 'Step Name',
-        description: 'Name of the workflow step',
         default: 'Telemetry'
       },
-      telemetryType: {
+      metricName: {
         type: 'string',
-        title: 'Telemetry Type',
-        enum: ['metric', 'trace', 'log', 'event'],
-        default: 'metric'
+        title: 'Metric Name'
       },
-      metricConfig: {
+      metricType: {
+        type: 'string',
+        title: 'Metric Type',
+        enum: ['counter', 'histogram', 'gauge'],
+        default: 'counter'
+      },
+      value: {
+        type: 'number',
+        title: 'Value',
+        default: 1
+      },
+      labels: {
         type: 'object',
-        title: 'Metric Configuration',
-        properties: {
-          name: {
-            type: 'string',
-            title: 'Metric Name'
-          },
-          type: {
-            type: 'string',
-            title: 'Type',
-            enum: ['counter', 'gauge', 'histogram'],
-            default: 'counter'
-          },
-          value: {
-            type: 'number',
-            title: 'Value',
-            default: 1
-          },
-          tags: {
-            type: 'object',
-            title: 'Tags',
-            properties: {},
-            additionalProperties: { type: 'string' }
-          }
-        }
+        title: 'Labels',
+        additionalProperties: { type: 'string' }
       },
-      logConfig: {
-        type: 'object',
-        title: 'Log Configuration',
-        properties: {
-          level: {
-            type: 'string',
-            title: 'Level',
-            enum: ['debug', 'info', 'warn', 'error'],
-            default: 'info'
-          },
-          message: {
-            type: 'string',
-            title: 'Message'
-          },
-          attributes: {
-            type: 'object',
-            title: 'Attributes',
-            properties: {},
-            additionalProperties: true
-          }
-        }
-      },
-      traceConfig: {
-        type: 'object',
-        title: 'Trace Configuration',
-        properties: {
-          spanName: {
-            type: 'string',
-            title: 'Span Name'
-          },
-          attributes: {
-            type: 'object',
-            title: 'Span Attributes',
-            properties: {},
-            additionalProperties: { type: 'string' }
-          }
-        }
-      },
-      exporters: {
-        type: 'array',
-        title: 'Exporters',
-        items: {
-          type: 'string',
-          enum: ['console', 'otlp', 'prometheus', 'jaeger']
-        },
-        default: ['console']
+      description: {
+        type: 'string',
+        title: 'Description'
       }
     },
-    required: ['name', 'telemetryType']
+    required: ['name', 'metricName']
   },
   defaultProperties: {
     name: 'Telemetry',
-    telemetryType: 'metric',
-    exporters: ['console']
+    metricName: ''
   },
   uiSchema: {
-    'ui:order': ['name', 'telemetryType', 'metricConfig', 'logConfig', 'traceConfig', 'exporters'],
-    telemetryType: {
+    'ui:order': ['name', 'metricName', 'metricType', 'value', 'labels', 'description', '*'],
+    metricName: {
+      'ui:placeholder': 'workflow_orders_processed',
+      'ui:help': 'Required. ${...} expressions are resolved.'
+    },
+    metricType: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
         selectOptions: [
-          { key: 'metric', value: 'metric', label: 'Metric', icon: 'speed' },
-          { key: 'trace', value: 'trace', label: 'Trace', icon: 'route' },
-          { key: 'log', value: 'log', label: 'Log', icon: 'terminal' },
-          { key: 'event', value: 'event', label: 'Event', icon: 'event' }
+          { key: 'counter', value: 'counter', label: 'Counter', icon: 'add_circle' },
+          { key: 'histogram', value: 'histogram', label: 'Histogram', icon: 'bar_chart' },
+          { key: 'gauge', value: 'gauge', label: 'Gauge', icon: 'speed' }
         ]
       }
     },
-    metricConfig: {
-      'ui:help': 'Configuration for metric collection (visible when Telemetry Type is Metric)',
-      type: {
-        'ui:widget': 'SelectWidget',
-        'ui:options': {
-          selectOptions: [
-            { key: 'counter', value: 'counter', label: 'Counter', icon: 'add_circle' },
-            { key: 'gauge', value: 'gauge', label: 'Gauge', icon: 'speed' },
-            { key: 'histogram', value: 'histogram', label: 'Histogram', icon: 'bar_chart' }
-          ]
-        }
-      }
+    value: {
+      'ui:help': 'A number. ${...} expressions are not resolved here.'
     },
-    logConfig: {
-      'ui:help': 'Configuration for log entries (visible when Telemetry Type is Log)',
-      level: {
-        'ui:widget': 'SelectWidget',
-        'ui:options': {
-          selectOptions: [
-            { key: 'debug', value: 'debug', label: 'Debug', icon: 'bug_report' },
-            { key: 'info', value: 'info', label: 'Info', icon: 'info' },
-            { key: 'warn', value: 'warn', label: 'Warn', icon: 'warning' },
-            { key: 'error', value: 'error', label: 'Error', icon: 'error' }
-          ]
-        }
-      }
-    },
-    traceConfig: {
-      'ui:help': 'Configuration for trace spans (visible when Telemetry Type is Trace)',
-      spanName: {
-        'ui:placeholder': 'e.g. workflow.step.operation'
-      }
+    labels: {
+      'ui:widget': 'EditableTableWidget',
+      'ui:options': {
+        keyTitle: 'Label',
+        valueTitle: 'Value',
+        valuePlaceholder: '${input.region}',
+        addLabel: 'Add label',
+        emptyText: 'No labels.'
+      },
+      'ui:help': 'Label values may use ${...}. Keep the number of distinct values small.'
     }
   },
   tags: ['observability', 'telemetry', 'metrics', 'tracing', 'logging'],

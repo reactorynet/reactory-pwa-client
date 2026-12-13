@@ -47,147 +47,104 @@ export const UserActivityStepDefinition: StepDefinition = {
       name: {
         type: 'string',
         title: 'Step Name',
-        description: 'Name of the workflow step',
         default: 'User Activity'
       },
       activityType: {
         type: 'string',
         title: 'Activity Type',
-        enum: ['approval', 'form', 'notification', 'task'],
-        default: 'approval'
+        enum: ['approval', 'input', 'review', 'acknowledgement'],
+        default: 'input'
       },
-      assignTo: {
-        type: 'object',
-        title: 'Assign To',
-        properties: {
-          type: {
-            type: 'string',
-            enum: ['user', 'role', 'group'],
-            default: 'user'
-          },
-          id: {
-            type: 'string',
-            title: 'User/Role/Group ID'
-          }
-        }
-      },
-      title: {
+      assignee: {
         type: 'string',
-        title: 'Title',
-        description: 'Activity title shown to user'
+        title: 'Assignee'
       },
-      description: {
+      message: {
         type: 'string',
-        title: 'Description',
-        description: 'Activity description'
+        title: 'Message'
       },
-      formSchema: {
+      fqn: {
+        type: 'string',
+        title: 'Component FQN'
+      },
+      formSchemaId: {
+        type: 'string',
+        title: 'Form Schema ID'
+      },
+      props: {
         type: 'object',
-        title: 'Form Schema',
-        description: 'JSON schema for user input form',
-        properties: {},
-        additionalProperties: true
+        title: 'Component Props',
+        additionalProperties: {}
+      },
+      propsMap: {
+        type: 'object',
+        title: 'Props From Context',
+        additionalProperties: { type: 'string' }
       },
       timeout: {
         type: 'number',
-        title: 'Timeout (hours)',
-        description: 'Hours before activity times out',
-        minimum: 1,
-        maximum: 168,
-        default: 24
-      },
-      notifications: {
-        type: 'object',
-        title: 'Notifications',
-        properties: {
-          email: {
-            type: 'boolean',
-            title: 'Send Email',
-            default: true
-          },
-          slack: {
-            type: 'boolean',
-            title: 'Send Slack Message',
-            default: false
-          }
-        }
+        title: 'Timeout (ms)',
+        minimum: 0
       }
     },
-    required: ['name', 'activityType', 'assignTo']
+    required: ['name']
   },
   defaultProperties: {
     name: 'User Activity',
-    activityType: 'approval',
-    timeout: 24,
-    notifications: {
-      email: true,
-      slack: false
-    }
+    activityType: 'input'
   },
   uiSchema: {
-    'ui:order': ['name', 'activityType', 'assignTo', 'title', 'description', 'formSchema', 'timeout', 'notifications'],
+    'ui:order': ['name', 'activityType', 'assignee', 'message', 'fqn', 'formSchemaId', 'props', 'propsMap', 'timeout', '*'],
     activityType: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
         selectOptions: [
           { key: 'approval', value: 'approval', label: 'Approval', icon: 'check_circle' },
-          { key: 'form', value: 'form', label: 'Form Input', icon: 'dynamic_form' },
-          { key: 'notification', value: 'notification', label: 'Notification', icon: 'notifications' },
-          { key: 'task', value: 'task', label: 'Task', icon: 'task_alt' }
+          { key: 'input', value: 'input', label: 'Input', icon: 'edit' },
+          { key: 'review', value: 'review', label: 'Review', icon: 'rate_review' },
+          { key: 'acknowledgement', value: 'acknowledgement', label: 'Acknowledgement', icon: 'thumb_up' }
         ]
       }
     },
-    assignTo: {
-      type: {
-        'ui:widget': 'SelectWidget',
-        'ui:options': {
-          selectOptions: [
-            { key: 'user', value: 'user', label: 'Specific User', icon: 'person' },
-            { key: 'role', value: 'role', label: 'Role', icon: 'badge' },
-            { key: 'group', value: 'group', label: 'Group', icon: 'group' }
-          ]
-        }
-      },
-      id: {
-        'ui:placeholder': 'user@domain.com, role-name, or group-id',
-        'ui:help': 'Identifier of the user, role, or group to assign this activity to'
-      }
+    assignee: {
+      'ui:placeholder': 'user id or email',
+      'ui:help': 'A user id or email. Leave empty to assign the task to the user who started the workflow.'
     },
-    title: {
-      'ui:placeholder': 'e.g. Approve Purchase Request'
+    message: {
+      'ui:widget': 'textarea',
+      'ui:options': { rows: 3 },
+      'ui:help': 'Becomes the task title. ${...} expressions are resolved.'
     },
-    description: {
-      'ui:widget': 'RichEditorWidget',
+    fqn: {
+      'ui:placeholder': 'namespace.Component@1.0.0',
+      'ui:help': 'The component rendered for the task.'
+    },
+    formSchemaId: {
+      'ui:help': 'A Reactory form schema to present to the user.'
+    },
+    props: {
+      'ui:widget': 'EditableTableWidget',
       'ui:options': {
-        rows: 4
+        keyTitle: 'Prop',
+        valueTitle: 'Value',
+        addLabel: 'Add prop',
+        emptyText: 'No static props.'
       },
-      'ui:help': 'Detailed description of what the user needs to do'
+      'ui:help': 'Static props passed to the component. Values may be JSON.'
     },
-    formSchema: {
-      'ui:widget': 'RichEditorWidget',
+    propsMap: {
+      'ui:widget': 'EditableTableWidget',
       'ui:options': {
-        format: 'json',
-        rows: 8
+        keyTitle: 'Prop',
+        valueTitle: 'Context path',
+        valuePlaceholder: 'input.orderId',
+        addLabel: 'Add mapping',
+        emptyText: 'No mappings.'
       },
-      'ui:help': 'JSON Schema definition for the user input form (used when activityType is "form")'
+      'ui:help': 'Fills a prop from a workflow context path.'
     },
     timeout: {
-      'ui:widget': 'SliderWidget',
-      'ui:options': {
-        min: 1,
-        max: 168,
-        step: 1,
-        marks: true
-      },
-      'ui:help': 'Hours before this activity automatically times out (1h–1 week / 168h)'
-    },
-    notifications: {
-      email: {
-        'ui:help': 'Send an email notification when this activity is assigned'
-      },
-      slack: {
-        'ui:help': 'Send a Slack message when this activity is assigned (requires Slack integration to be configured)'
-      }
+      'ui:help': 'Milliseconds before the task times out. Leave empty for no timeout.'
     }
   },
   tags: ['interaction', 'user', 'approval', 'manual', 'activity'],

@@ -38,22 +38,48 @@ export const JoinStepDefinition: StepDefinition = {
         description: 'Name of the workflow step',
         default: 'Join'
       },
-      waitForAll: {
-        type: 'boolean',
-        title: 'Wait for All Branches',
-        description: 'Wait for all branches to complete before continuing',
-        default: true
+      strategy: {
+        type: 'string',
+        title: 'Strategy',
+        enum: ['all', 'any', 'n_of'],
+        default: 'all'
+      },
+      count: {
+        type: 'integer',
+        title: 'Count',
+        description: 'Branches required (n_of only)',
+        minimum: 1
+      },
+      timeout: {
+        type: 'number',
+        title: 'Timeout',
+        description: 'Milliseconds to wait',
+        minimum: 0
       }
     },
     required: ['name']
   },
   defaultProperties: {
-    name: 'Join',
-    waitForAll: true
+    name: 'Join'
   },
   uiSchema: {
-    waitForAll: {
-      'ui:help': 'Enabled: waits for every branch to finish before proceeding. Disabled: continues as soon as the first branch completes.'
+    'ui:order': ['name', 'strategy', 'count', 'timeout', '*'],
+    strategy: {
+      'ui:widget': 'SelectWidget',
+      'ui:options': {
+        selectOptions: [
+          { key: 'all', value: 'all', label: 'All branches' },
+          { key: 'any', value: 'any', label: 'Any branch' },
+          { key: 'n_of', value: 'n_of', label: 'N of the branches' }
+        ]
+      },
+      'ui:help': 'The durable runtime treats a standalone join as a no-op: the parallel step already waits for every branch, so strategy, count and timeout are recorded but not enforced.'
+    },
+    count: {
+      'ui:help': 'Only used when strategy is n_of, where it is required.'
+    },
+    timeout: {
+      'ui:help': 'Milliseconds to wait before timing out.'
     }
   },
   tags: ['flow', 'join', 'merge', 'synchronize'],

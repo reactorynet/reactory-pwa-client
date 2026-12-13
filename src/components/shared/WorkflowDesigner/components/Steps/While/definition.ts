@@ -47,12 +47,12 @@ export const WhileStepDefinition: StepDefinition = {
       condition: {
         type: 'string',
         title: 'Condition',
-        description: 'JavaScript expression evaluated each iteration (must return truthy to continue)'
+        description: 'JavaScript expression evaluated each iteration'
       },
       maxIterations: {
-        type: 'number',
+        type: 'integer',
         title: 'Max Iterations',
-        description: 'Safety limit on maximum iterations',
+        description: 'Safety limit on iterations',
         minimum: 1,
         default: 1000
       }
@@ -64,24 +64,17 @@ export const WhileStepDefinition: StepDefinition = {
     maxIterations: 1000
   },
   uiSchema: {
-    'ui:order': ['name', 'condition', 'maxIterations'],
+    'ui:order': ['name', 'condition', 'maxIterations', '*'],
     condition: {
       'ui:widget': 'RichEditorWidget',
       'ui:options': {
         format: 'javascript',
         rows: 3
       },
-      'ui:help': 'Expression returning true/false. Access variables, env, input, steps context.'
+      'ui:help': 'The loop continues while this is truthy. Scope: input and inputs, variables, env, steps, stepResults, workflow. A ${...} wrapper is unwrapped only when it wraps the whole expression.'
     },
     maxIterations: {
-      'ui:widget': 'SliderWidget',
-      'ui:options': {
-        min: 1,
-        max: 10000,
-        step: 100,
-        marks: true
-      },
-      'ui:help': 'Safety limit to prevent infinite loops'
+      'ui:help': 'Recorded by the step, but the durable runtime does not enforce it: the loop runs until the condition is false.'
     }
   },
   tags: ['flow', 'loop', 'while', 'repeat', 'condition'],

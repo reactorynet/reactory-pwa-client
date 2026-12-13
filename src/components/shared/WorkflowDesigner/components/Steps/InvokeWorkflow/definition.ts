@@ -21,90 +21,85 @@ export const InvokeWorkflowStepDefinition: StepDefinition = {
     properties: {
       name: {
         type: 'string',
-        title: 'Step Name',
-        description: 'Name of the workflow step',
-        default: 'Invoke Workflow',
+        title: 'Step Name'
       },
       workflowId: {
         type: 'string',
-        title: 'Workflow',
-        description: 'Target workflow id, e.g. "reactory-examples.WaitEvent@1.0.0". Supports ${variable} substitution.',
+        title: 'Workflow'
+      },
+      workflowNameSpace: {
+        type: 'string',
+        title: 'Namespace'
+      },
+      workflowName: {
+        type: 'string',
+        title: 'Workflow Name'
+      },
+      workflowVersion: {
+        type: 'string',
+        title: 'Version'
+      },
+      input: {
+        type: 'object',
+        title: 'Input',
+        additionalProperties: {}
       },
       waitForCompletion: {
         type: 'boolean',
-        title: 'Await Completion',
-        description: 'Block this step until the child workflow reaches a terminal state, then surface its result data.',
-        default: false,
+        title: 'Wait for completion'
       },
       timeout: {
         type: 'number',
         title: 'Timeout (ms)',
-        description: 'Maximum time to wait when Await Completion is enabled.',
-        default: 300000,
-        minimum: 1000,
+        minimum: 0
       },
       pollInterval: {
         type: 'number',
-        title: 'Poll Interval (ms)',
-        description: 'How often to check the child workflow while awaiting completion.',
-        default: 1000,
-        minimum: 100,
-      },
+        title: 'Poll interval (ms)',
+        minimum: 0
+      }
     },
-    required: ['name', 'workflowId'],
+    required: ['name']
   },
   defaultProperties: {
-    name: 'Invoke Workflow',
-    waitForCompletion: false,
-    timeout: 300000,
-    pollInterval: 1000,
-  },
-  inputsSchema: {
-    type: 'object',
-    title: 'Step Inputs',
-    description: 'Input payload passed to the child workflow. Supports ${variable} substitution from workflow context.',
-    properties: {
-      input: {
-        type: 'object',
-        title: 'Workflow Input',
-        description: 'The input object handed to the invoked workflow. Supports ${variable} substitution.',
-        additionalProperties: true,
-      },
-    },
-  },
-  inputsUiSchema: {
-    'ui:order': ['input'],
-    input: {
-      'ui:widget': 'RichEditorWidget',
-      'ui:options': { format: 'json', rows: 6 },
-      'ui:help': 'Supports ${variable} substitution from workflow context',
-    },
+    name: 'Invoke Workflow'
   },
   uiSchema: {
-    'ui:order': ['name', 'workflowId', 'waitForCompletion', 'timeout', 'pollInterval'],
+    'ui:order': ['name', 'workflowId', 'workflowNameSpace', 'workflowName', 'workflowVersion', 'input', 'waitForCompletion', 'timeout', 'pollInterval', '*'],
     workflowId: {
-      'ui:placeholder': 'e.g. reactory-examples.WaitEvent@1.0.0',
-      'ui:help': 'The workflow to invoke (nameSpace.Name@version). Supports ${variable} substitution.',
+      'ui:placeholder': 'core.ProcessOrder@1.0.0',
+      'ui:help': 'As namespace.Name@version. Set this, or both Namespace and Workflow Name below.'
+    },
+    workflowNameSpace: {
+      'ui:help': 'Used with Workflow Name when Workflow is empty.'
+    },
+    workflowName: {
+      'ui:help': 'Used with Namespace when Workflow is empty.'
+    },
+    workflowVersion: {
+      'ui:placeholder': '1.0.0',
+      'ui:help': 'Blank uses 1.0.0.'
+    },
+    input: {
+      'ui:widget': 'EditableTableWidget',
+      'ui:options': {
+        keyTitle: 'Input',
+        valueTitle: 'Value',
+        valuePlaceholder: '${input.orderId}',
+        addLabel: 'Add input',
+        emptyText: 'No input.'
+      },
+      'ui:help': 'Passed to the child workflow as its input. Values may be ${...} expressions or JSON.'
     },
     waitForCompletion: {
-      'ui:options': {
-        yesLabel: 'Await',
-        noLabel: 'Fire & forget',
-        yesIcon: 'hourglass_top',
-        noIcon: 'flash_on',
-        showLabels: true,
-      },
+      'ui:help': 'Block until the child workflow ends. A workflow cannot wait for itself.'
     },
     timeout: {
-      'ui:widget': 'SliderWidget',
-      'ui:options': { min: 1000, max: 600000, step: 1000 },
-      'ui:help': 'Max wait when awaiting completion (ms)',
+      'ui:help': 'Longest wait in milliseconds when waiting for completion. Blank uses 300000.'
     },
     pollInterval: {
-      'ui:widget': 'SliderWidget',
-      'ui:options': { min: 100, max: 10000, step: 100 },
-      'ui:help': 'Poll cadence while awaiting completion (ms)',
-    },
+      'ui:help': 'How often to check the child in milliseconds when waiting. Blank uses 1000.'
+    }
   },
   tags: ['flow control', 'composition', 'workflow', 'invoke', 'orchestration'],
   rendering: {

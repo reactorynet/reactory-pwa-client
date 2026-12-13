@@ -57,9 +57,8 @@ export const ForEachStepDefinition: StepDefinition = {
         default: 'For Each'
       },
       items: {
-        type: 'string',
-        title: 'Items Expression',
-        description: 'Expression that resolves to the collection (supports ${variable})'
+        title: 'Items',
+        description: 'Expression resolving to the collection, or an array literal'
       },
       itemVariable: {
         type: 'string',
@@ -74,9 +73,9 @@ export const ForEachStepDefinition: StepDefinition = {
         default: 'index'
       },
       maxConcurrency: {
-        type: 'number',
+        type: 'integer',
         title: 'Max Concurrency',
-        description: 'Max parallel iterations (1 = sequential)',
+        description: 'Maximum parallel iterations (1 = sequential)',
         minimum: 1,
         default: 1
       }
@@ -90,30 +89,21 @@ export const ForEachStepDefinition: StepDefinition = {
     maxConcurrency: 1
   },
   uiSchema: {
-    'ui:order': ['name', 'items', 'itemVariable', 'indexVariable', 'maxConcurrency'],
+    'ui:order': ['name', 'items', 'itemVariable', 'indexVariable', 'maxConcurrency', '*'],
     items: {
-      'ui:widget': 'RichEditorWidget',
-      'ui:options': {
-        format: 'javascript',
-        rows: 3
-      },
-      'ui:help': 'Expression resolving to an array, e.g. ${steps.previous.output} or context.myList'
+      'ui:field': 'JsonValueField',
+      'ui:options': { rows: 3 },
+      'ui:help': 'A JavaScript expression or an array literal. Expression scope: input and inputs, variables, env, steps, stepResults, workflow, for example steps.fetch.items. A ${...} wrapper is unwrapped only when it wraps the whole expression. A non-array result iterates nothing.'
     },
     itemVariable: {
-      'ui:placeholder': 'item'
+      'ui:placeholder': 'item',
+      'ui:help': 'Variable that holds the current item inside the loop body.'
     },
     indexVariable: {
       'ui:placeholder': 'index'
     },
     maxConcurrency: {
-      'ui:widget': 'SliderWidget',
-      'ui:options': {
-        min: 1,
-        max: 20,
-        step: 1,
-        marks: true
-      },
-      'ui:help': 'Number of iterations to run in parallel (1 = sequential, fully ordered)'
+      'ui:help': 'Recorded by the step; the durable runtime iterates sequentially and does not enforce it.'
     }
   },
   tags: ['flow', 'loop', 'iteration', 'forEach', 'repeat'],

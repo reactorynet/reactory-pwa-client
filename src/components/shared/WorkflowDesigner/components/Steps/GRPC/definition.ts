@@ -43,124 +43,63 @@ export const GRPCStepDefinition: StepDefinition = {
   ],
   propertySchema: {
     type: 'object',
-    title: 'gRPC Call',
-    description: 'gRPC call properties',
     properties: {
       name: {
         type: 'string',
-        title: 'Step Name',
-        description: 'Name of the workflow step',
-        default: 'gRPC Call'
-      },
-      host: {
-        type: 'string',
-        title: 'Server Host',
-        description: 'gRPC server host address'
-      },
-      port: {
-        type: 'number',
-        title: 'Server Port',
-        description: 'gRPC server port',
-        default: 50051
+        title: 'Step Name'
       },
       service: {
         type: 'string',
-        title: 'Service Name',
-        description: 'Fully qualified service name'
+        title: 'Service'
       },
       method: {
         type: 'string',
-        title: 'Method Name',
-        description: 'Service method to call'
+        title: 'Method'
       },
-      protoPath: {
-        type: 'string',
-        title: 'Proto File Path',
-        description: 'Path to .proto definition file'
+      payload: {
+        type: 'object',
+        title: 'Payload'
       },
       metadata: {
-        type: 'array',
+        type: 'object',
         title: 'Metadata',
-        description: 'gRPC metadata headers',
-        items: {
-          type: 'object',
-          properties: {
-            key: {
-              type: 'string',
-              title: 'Key'
-            },
-            value: {
-              type: 'string',
-              title: 'Value'
-            }
-          }
-        }
+        additionalProperties: { type: 'string' }
       },
-      timeout: {
+      deadline: {
         type: 'number',
-        title: 'Timeout (ms)',
-        description: 'Request timeout in milliseconds',
-        default: 30000,
-        minimum: 1000
-      },
-      ssl: {
-        type: 'boolean',
-        title: 'Use SSL/TLS',
-        description: 'Enable SSL/TLS encryption',
-        default: false
+        title: 'Deadline (ms)',
+        minimum: 0
       }
     },
-    required: ['name', 'host', 'port', 'service', 'method']
+    required: ['name', 'service', 'method']
   },
   defaultProperties: {
-    name: 'gRPC Call',
-    port: 50051,
-    metadata: [],
-    timeout: 30000,
-    ssl: false
+    name: 'gRPC Call'
   },
   uiSchema: {
-    'ui:order': ['name', 'host', 'port', 'service', 'method', 'protoPath', 'metadata', 'timeout', 'ssl'],
-    host: {
-      'ui:placeholder': 'grpc.example.com',
-      'ui:help': 'gRPC server hostname or IP address'
-    },
-    port: {
-      'ui:placeholder': '50051'
-    },
+    'ui:order': ['name', 'service', 'method', 'payload', 'metadata', 'deadline', '*'],
     service: {
-      'ui:placeholder': 'e.g. myapp.UserService',
-      'ui:help': 'Fully qualified service name as defined in the .proto file'
+      'ui:help': 'The gRPC service to call.'
     },
     method: {
-      'ui:placeholder': 'e.g. GetUser',
-      'ui:help': 'Name of the service method to invoke'
+      'ui:help': 'The method to call on the service.'
     },
-    protoPath: {
-      'ui:placeholder': '/path/to/service.proto',
-      'ui:help': 'Path to the .proto definition file'
+    payload: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 6 },
+      'ui:help': 'The request message, as a JSON object.'
     },
     metadata: {
-      'ui:widget': 'MaterialTableWidget',
+      'ui:widget': 'EditableTableWidget',
       'ui:options': {
-        columns: [
-          { title: 'Key', field: 'key' },
-          { title: 'Value', field: 'value' }
-        ]
-      },
-      'ui:help': 'gRPC metadata key-value pairs (equivalent to HTTP headers)'
+        keyTitle: 'Key',
+        valueTitle: 'Value',
+        addLabel: 'Add metadata',
+        emptyText: 'No metadata.'
+      }
     },
-    timeout: {
-      'ui:widget': 'SliderWidget',
-      'ui:options': {
-        min: 1000,
-        max: 120000,
-        step: 1000
-      },
-      'ui:help': 'Request timeout in milliseconds (1 000 ms = 1s — 120 000 ms = 120s)'
-    },
-    ssl: {
-      'ui:help': 'Enable SSL/TLS encryption for the gRPC connection. Ensure the server certificate is trusted by the runtime environment.'
+    deadline: {
+      'ui:help': 'Call deadline in milliseconds.'
     }
   },
   tags: ['integration', 'grpc', 'rpc', 'microservices'],

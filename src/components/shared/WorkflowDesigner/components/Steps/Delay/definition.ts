@@ -33,17 +33,18 @@ export const DelayStepDefinition: StepDefinition = {
         default: 'Delay'
       },
       duration: {
-        type: 'number',
         title: 'Duration',
-        description: 'How long to pause workflow execution',
-        minimum: 0,
-        default: 1000
+        description: 'Milliseconds to pause'
       },
-      durationUnit: {
+      durationText: {
         type: 'string',
-        title: 'Unit',
-        enum: ['ms', 'seconds', 'minutes'],
-        default: 'ms'
+        title: 'Duration Text',
+        description: 'Human-readable duration'
+      },
+      message: {
+        type: 'string',
+        title: 'Message',
+        description: 'Logged while the delay runs'
       },
       reason: {
         type: 'string',
@@ -51,33 +52,30 @@ export const DelayStepDefinition: StepDefinition = {
         description: 'Why this delay is needed'
       }
     },
-    required: ['name', 'duration']
+    required: ['name']
   },
   defaultProperties: {
     name: 'Delay',
-    duration: 1000,
-    durationUnit: 'ms'
+    duration: 1000
   },
   uiSchema: {
-    'ui:order': ['name', 'duration', 'durationUnit', 'reason'],
+    'ui:order': ['name', 'duration', 'durationText', 'message', 'reason', '*'],
     duration: {
-      'ui:placeholder': '1000',
-      'ui:help': 'Numeric amount of time to pause (interpreted according to the selected unit)'
+      'ui:field': 'JsonValueField',
+      'ui:options': { rows: 1 },
+      'ui:help': 'A number of milliseconds. A ${...} template is currently not resolved and falls back to Duration Text, or 1000 ms. Takes precedence over Duration Text.'
     },
-    durationUnit: {
-      'ui:widget': 'SelectWidget',
-      'ui:options': {
-        selectOptions: [
-          { key: 'ms', value: 'ms', label: 'Milliseconds (ms)', icon: 'access_time' },
-          { key: 'seconds', value: 'seconds', label: 'Seconds', icon: 'timer' },
-          { key: 'minutes', value: 'minutes', label: 'Minutes', icon: 'schedule' }
-        ]
-      }
+    durationText: {
+      'ui:placeholder': '5s',
+      'ui:help': 'A number with a unit: s, m, h or d (5s, 1m, 2h, 3d). No unit means seconds. Used when Duration is empty.'
+    },
+    message: {
+      'ui:help': 'Written to the log when the delay starts. ${...} templates are resolved.'
     },
     reason: {
       'ui:widget': 'textarea',
       'ui:options': { rows: 2 },
-      'ui:help': 'Optional explanation for the delay (useful for workflow documentation)'
+      'ui:help': 'Documentation only; not read at runtime.'
     }
   },
   tags: ['flow', 'delay', 'wait', 'pause', 'timer'],

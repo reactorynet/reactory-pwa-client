@@ -17,48 +17,98 @@ export const TodoStepDefinition: StepDefinition = {
   propertySchema: {
     type: 'object',
     properties: {
-      name: { type: 'string', title: 'Step Name', default: 'Todo' },
-      action: { type: 'string', title: 'Action', enum: ['create', 'update', 'list', 'get'], default: 'create' },
-      listId: { type: 'string', title: 'List Id', description: 'Identifier of the todo list' },
-      title: { type: 'string', title: 'Title' },
-      description: { type: 'string', title: 'Description' },
+      name: {
+        type: 'string',
+        title: 'Step Name',
+        default: 'Todo'
+      },
+      action: {
+        type: 'string',
+        title: 'Action',
+        enum: ['create', 'update', 'list', 'get']
+      },
+      listId: {
+        type: 'string',
+        title: 'List ID'
+      },
+      itemName: {
+        type: 'string',
+        title: 'Todo item name'
+      },
+      todoId: {
+        type: 'string',
+        title: 'Todo ID'
+      },
+      title: {
+        type: 'string',
+        title: 'Title'
+      },
+      description: {
+        type: 'string',
+        title: 'Description'
+      },
       status: {
         type: 'string',
         title: 'Status',
-        enum: ['pending', 'in_progress', 'completed', 'failed', 'cancelled'],
-        default: 'pending',
+        enum: ['pending', 'in_progress', 'completed', 'failed', 'cancelled']
       },
-      todoId: { type: 'string', title: 'Todo Id', description: 'Identifier of an existing todo (update/get)' },
-      assignee: { type: 'string', title: 'Assignee' },
+      assignee: {
+        type: 'string',
+        title: 'Assignee'
+      }
     },
-    required: ['name', 'action', 'listId'],
+    required: ['name', 'action', 'listId']
   },
-  defaultProperties: { name: 'Todo', action: 'create', status: 'pending' },
+  defaultProperties: { name: 'Todo', action: 'create', listId: '' },
+  configAliases: {
+    itemName: ['name']
+  },
   uiSchema: {
-    'ui:order': ['name', 'action', 'listId', 'title', 'description', 'status', 'todoId', 'assignee'],
+    'ui:order': ['name', 'action', 'listId', 'itemName', 'todoId', 'title', 'description', 'status', 'assignee', '*'],
     action: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
         selectOptions: [
-          { key: 'create', value: 'create', label: 'Create' },
-          { key: 'update', value: 'update', label: 'Update' },
-          { key: 'list', value: 'list', label: 'List' },
-          { key: 'get', value: 'get', label: 'Get' },
-        ],
-      },
+          { key: 'create', value: 'create', label: 'Create', icon: 'add' },
+          { key: 'update', value: 'update', label: 'Update', icon: 'edit' },
+          { key: 'list', value: 'list', label: 'List', icon: 'list' },
+          { key: 'get', value: 'get', label: 'Get', icon: 'search' }
+        ]
+      }
+    },
+    listId: {
+      'ui:help': 'The todo list to act on. ${...} expressions are resolved.'
+    },
+    itemName: {
+      'ui:help': 'Create only: the item name. A title or an item name is required. ${...} works.'
+    },
+    todoId: {
+      'ui:help': 'Update and get: the item id or item name. ${...} works.'
+    },
+    title: {
+      'ui:help': 'Create and update. ${...} works.'
+    },
+    description: {
+      'ui:widget': 'textarea',
+      'ui:options': { rows: 3 },
+      'ui:help': 'Create and update. ${...} works.'
     },
     status: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
         selectOptions: [
-          { key: 'pending', value: 'pending', label: 'Pending' },
-          { key: 'in_progress', value: 'in_progress', label: 'In Progress' },
-          { key: 'completed', value: 'completed', label: 'Completed' },
-          { key: 'failed', value: 'failed', label: 'Failed' },
-          { key: 'cancelled', value: 'cancelled', label: 'Cancelled' },
-        ],
+          { key: 'pending', value: 'pending', label: 'Pending', icon: 'schedule' },
+          { key: 'in_progress', value: 'in_progress', label: 'In progress', icon: 'play_arrow' },
+          { key: 'completed', value: 'completed', label: 'Completed', icon: 'check_circle' },
+          { key: 'failed', value: 'failed', label: 'Failed', icon: 'error' },
+          { key: 'cancelled', value: 'cancelled', label: 'Cancelled', icon: 'cancel' }
+        ]
       },
+      'ui:help': 'Create and update. New items default to pending when empty.'
     },
+    assignee: {
+      'ui:help': 'Create and update. ${...} works.'
+    }
   },
   tags: ['action', 'todo', 'task', 'checklist'],
   rendering: {

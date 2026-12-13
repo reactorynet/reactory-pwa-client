@@ -41,50 +41,43 @@ export const TaskStepDefinition: StepDefinition = {
       name: {
         type: 'string',
         title: 'Step Name',
-        description: 'Name of the workflow step',
         default: 'Task'
+      },
+      taskName: {
+        type: 'string',
+        title: 'Task name'
       },
       taskType: {
         type: 'string',
-        title: 'Task Type',
-        description: 'Type of task to execute',
-        enum: ['http_request', 'data_transform', 'custom_script'],
-        default: 'custom_script'
+        title: 'Task Type'
       },
       configuration: {
         type: 'object',
-        title: 'Configuration',
-        description: 'Task-specific configuration',
-        properties: {},
-        additionalProperties: true
+        title: 'Configuration'
       }
     },
-    required: ['name', 'taskType']
+    required: ['name']
   },
   defaultProperties: {
     name: 'Task',
-    taskType: 'custom_script',
-    configuration: {}
+    taskType: 'custom'
+  },
+  configAliases: {
+    taskName: ['name']
   },
   uiSchema: {
-    'ui:order': ['name', 'taskType', 'configuration'],
+    'ui:order': ['name', 'taskName', 'taskType', 'configuration', '*'],
+    taskName: {
+      'ui:help': 'Stored as the step config name. Set either the task name or the task type.'
+    },
     taskType: {
-      'ui:widget': 'SelectWidget',
-      'ui:options': {
-        selectOptions: [
-          { key: 'http_request', value: 'http_request', label: 'HTTP Request', icon: 'http' },
-          { key: 'data_transform', value: 'data_transform', label: 'Data Transform', icon: 'transform' },
-          { key: 'custom_script', value: 'custom_script', label: 'Custom Script', icon: 'code' }
-        ]
-      }
+      'ui:placeholder': 'custom',
+      'ui:help': 'Any value is accepted, for example custom, build or notify. This step is a stub: it only echoes its configuration.'
     },
     configuration: {
-      'ui:widget': 'RichEditorWidget',
-      'ui:options': {
-        format: 'json',
-        rows: 8
-      },
-      'ui:help': 'Task-specific configuration as a JSON object'
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 6 },
+      'ui:help': 'JSON object echoed back by the step. Nothing else reads it.'
     }
   },
   tags: ['action', 'task', 'execute'],
