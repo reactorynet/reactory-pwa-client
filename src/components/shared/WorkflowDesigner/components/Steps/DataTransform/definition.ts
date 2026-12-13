@@ -82,6 +82,9 @@ export const DataTransformStepDefinition: StepDefinition = {
     },
     required: ['name']
   },
+  configItemAliases: {
+    transformations: { type: ['type', 'operation'] }
+  },
   defaultProperties: {
     name: 'Data Transform',
     transformations: []

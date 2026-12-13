@@ -1,4 +1,5 @@
 import { StepDefinition, PortType } from '../../../types';
+import { fieldsByValue } from '../conditionalFields';
 
 export const SetVariableStepDefinition: StepDefinition = {
   id: 'set_variable',
@@ -20,20 +21,30 @@ export const SetVariableStepDefinition: StepDefinition = {
       name: { type: 'string', title: 'Step Name', default: 'Set Variable' },
       action: { type: 'string', title: 'Action', enum: ['set', 'get', 'delete'], default: 'set' },
       key: { type: 'string', title: 'Variable Key' },
-      source: {
-        type: 'string',
-        title: 'Source',
-        enum: ['literal', 'step_output', 'input', 'env'],
-        default: 'literal',
-      },
-      value: { title: 'Value' },
-      sourcePath: { type: 'string', title: 'Source Path' },
     },
     required: ['name', 'action', 'key'],
+    dependencies: fieldsByValue('action', [
+      {
+        values: ['set'],
+        properties: {
+          source: {
+            type: 'string',
+            title: 'Source',
+            enum: ['literal', 'step_output', 'input', 'env'],
+            default: 'literal',
+          },
+        },
+        dependencies: fieldsByValue('source', [
+          { values: ['literal'], properties: { value: { title: 'Value' } } },
+          { values: ['step_output', 'input', 'env'], properties: { sourcePath: { type: 'string', title: 'Source Path' } } },
+        ]),
+      },
+      { values: ['get', 'delete'] },
+    ]),
   },
   defaultProperties: { name: 'Set Variable', action: 'set', source: 'literal' },
   uiSchema: {
-    'ui:order': ['name', 'action', 'key', 'source', 'value', 'sourcePath', '*'],
+    'ui:order': ['name', 'action', 'key', '*'],
     action: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
@@ -55,15 +66,15 @@ export const SetVariableStepDefinition: StepDefinition = {
           { key: 'env', value: 'env', label: 'Environment' },
         ],
       },
-      'ui:help': 'Where set reads its value from. Ignored by get and delete.',
+      'ui:help': 'Where the value comes from.',
     },
     value: {
       'ui:field': 'JsonValueField',
       'ui:options': { rows: 3 },
-      'ui:help': 'Used when action is set and source is literal. Any JSON value; strings may use ${...} templates.',
+      'ui:help': 'Any JSON value; strings may use ${...} templates.',
     },
     sourcePath: {
-      'ui:help': 'Required when source is not literal. Dot path, for example fetchUser.outputs.id for step output.',
+      'ui:help': 'Required. Dot path, for example fetchUser.outputs.id for step output.',
     },
   },
   tags: ['logic', 'variable', 'state', 'data'],

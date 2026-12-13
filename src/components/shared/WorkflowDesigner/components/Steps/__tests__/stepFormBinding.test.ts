@@ -1,5 +1,10 @@
 import { ALL_STEP_DEFINITIONS } from '..';
 import { StepDefinition } from '../../../types';
+import { schemaFieldKeys } from '../conditionalFields';
+import { withStepSettings } from '../../Panels/PropertyForm';
+import { getDefaultFormState, orderProperties, retrieveSchema } from '@reactory/client-core/components/reactory/form/utils';
+
+jest.mock('@reactory/client-core/components/reactory/ReactoryForm/ReactoryForm', () => ({ ReactoryForm: () => null }));
 
 /**
  * The config keys real workflows use, per step type, gathered from the YAML in
@@ -39,11 +44,13 @@ const CATALOG_CONFIG_KEYS: Record<string, string[]> = {
   set_variable: ['action', 'key', 'source', 'sourcePath', 'value'],
   telemetry: ['labels', 'metricName', 'metricType', 'value'],
   temporal_await: ['awaitMode', 'awaitTimeout', 'failOnWorkflowFailure', 'resultPath', 'workflowId'],
-  // No workflow uses these two yet; listed so that losing their form still fails here.
+  // No workflow uses these yet; listed so that losing their form still fails here.
   temporal_cancel: [],
   temporal_describe: [],
   temporal_query: ['queryType', 'workflowId'],
   temporal_signal: ['args', 'signalName', 'workflowId'],
+  temporal_terminate: [],
+  temporal_update: [],
   temporal_workflow: [
     'args', 'awaitMode', 'awaitTimeout', 'failOnWorkflowFailure', 'resultPath', 'signalOnStart', 'taskQueue',
     'workflowId', 'workflowType',
@@ -64,8 +71,6 @@ const STRUCTURAL_KEYS = new Set(['thenSteps', 'elseSteps', 'steps', 'branches', 
 const NOT_READ_BY_RUNTIME: Record<string, string[]> = {
   // ApiCallStep reads response.expectedStatus.
   api_call: ['expectedStatusCodes'],
-  // FileOperationStep folds a top-level overwrite into options.overwrite.
-  file_operation: ['overwrite'],
 };
 
 const REGISTERED_WIDGETS = new Set([
@@ -85,6 +90,16 @@ const byId = new Map<string, StepDefinition>(definitions.map((definition) => [de
 const schemaKeys = (definition: StepDefinition): string[] =>
   Object.keys((definition.propertySchema as { properties?: Record<string, unknown> }).properties || {});
 
+/** Every property schema a form can show, those in dependency branches included. */
+const allProperties = (schema: unknown): Array<[string, { type?: string }]> => {
+  if (!schema || typeof schema !== 'object') return [];
+  const node = schema as { properties?: Record<string, { type?: string }>; dependencies?: Record<string, { oneOf?: unknown[] }> };
+  return [
+    ...Object.entries(node.properties || {}),
+    ...Object.values(node.dependencies || {}).flatMap((dependency) => (dependency.oneOf || []).flatMap(allProperties)),
+  ];
+};
+
 /** Every uiSchema node, nested ones included, with its path. */
 const uiNodes = (node: unknown, path: string[] = []): Array<{ path: string; node: Record<string, unknown> }> => {
   if (!node || typeof node !== 'object' || Array.isArray(node)) return [];
@@ -101,8 +116,11 @@ describe('step forms bind the config keys real workflows use', () => {
   it.each(Object.entries(CATALOG_CONFIG_KEYS))('%s', (stepType, keys) => {
     const definition = byId.get(stepType);
     expect(definition).toBeDefined();
-    const fields = new Set(schemaKeys(definition!));
-    const aliased = new Set(Object.values(definition!.configAliases || {}).flat());
+    const fields = new Set(schemaFieldKeys(definition!.propertySchema));
+    const aliased = new Set([
+      ...Object.values(definition!.configAliases || {}).flat(),
+      ...Object.values(definition!.configFolds || {}).flat(),
+    ]);
     const ignored = new Set(NOT_READ_BY_RUNTIME[stepType] || []);
     const freeform = Boolean(definition!.freeformConfigField);
 
@@ -126,6 +144,8 @@ const RUNTIME_REQUIRED_KEYS: Record<string, string[]> = {
   temporal_describe: ['workflowId'],
   temporal_query: ['queryType', 'workflowId'],
   temporal_signal: ['signalName', 'workflowId'],
+  temporal_terminate: ['workflowId'],
+  temporal_update: ['updateName', 'workflowId'],
   temporal_workflow: ['workflowId', 'workflowType'],
 };
 
@@ -160,9 +180,8 @@ describe('step definitions', () => {
   it.each(definitions.map((definition) => [definition.id, definition] as const))(
     '%s never edits an object or array as rich text',
     (_id, definition) => {
-      const properties = (definition.propertySchema as { properties?: Record<string, { type?: string }> }).properties || {};
       const uiSchema = (definition.uiSchema || {}) as Record<string, Record<string, unknown> | undefined>;
-      const richTextObjects = Object.entries(properties)
+      const richTextObjects = allProperties(definition.propertySchema)
         .filter(([key, property]) =>
           (property.type === 'object' || property.type === 'array') && uiSchema[key]?.['ui:widget'] === 'RichEditorWidget')
         .map(([key]) => key);
@@ -183,8 +202,116 @@ describe('step definitions', () => {
   it.each(definitions.map((definition) => [definition.id, definition] as const))(
     '%s names only config keys it has as aliases',
     (_id, definition) => {
-      const fields = new Set(schemaKeys(definition));
-      Object.keys(definition.configAliases || {}).forEach((field) => expect(fields.has(field)).toBe(true));
+      const fields = new Set(schemaFieldKeys(definition.propertySchema));
+      Object.keys({ ...definition.configAliases, ...definition.configFolds, ...definition.configItemAliases })
+        .forEach((field) => expect(fields.has(field)).toBe(true));
     },
   );
 });
+
+// The fields each operation shows, after the ones every operation shows, as
+// the designer's form engine resolves and orders them.
+const FIELDS_BY_VALUE: Record<string, Array<[Record<string, string>, string[]]>> = {
+  search: [
+    [{ operation: 'search' }, ['query', 'fields', 'filters', 'sort', 'limit', 'offset']],
+    [{ operation: 'index' }, ['documents']],
+    [{ operation: 'createIndex' }, ['searchableAttributes', 'filterableAttributes', 'sortableAttributes']],
+    [{ operation: 'deleteIndex' }, []],
+  ],
+  mongo_write: [
+    [{ operation: 'insertOne' }, ['document']],
+    [{ operation: 'insertMany' }, ['documents']],
+    [{ operation: 'updateOne' }, ['filter', 'update', 'upsert']],
+    [{ operation: 'updateMany' }, ['filter', 'update', 'upsert']],
+    [{ operation: 'deleteOne' }, ['filter']],
+    [{ operation: 'deleteMany' }, ['filter']],
+  ],
+  file_operation: [
+    [{ operation: 'read' }, ['encoding', 'options']],
+    [{ operation: 'write' }, ['content', 'encoding', 'options']],
+    [{ operation: 'copy' }, ['destination', 'options']],
+    [{ operation: 'move' }, ['destination', 'options']],
+    [{ operation: 'delete' }, ['options']],
+    [{ operation: 'mkdir' }, ['options']],
+    [{ operation: 'rmdir' }, ['options']],
+    [{ operation: 'exists' }, []],
+    [{ operation: 'stat' }, []],
+    [{ operation: 'list' }, ['options']],
+  ],
+  set_variable: [
+    [{ action: 'set', source: 'literal' }, ['source', 'value']],
+    [{ action: 'set', source: 'step_output' }, ['source', 'sourcePath']],
+    [{ action: 'set', source: 'input' }, ['source', 'sourcePath']],
+    [{ action: 'set', source: 'env' }, ['source', 'sourcePath']],
+    [{ action: 'get' }, []],
+    [{ action: 'delete' }, []],
+  ],
+  todo: [
+    [{ action: 'create' }, ['itemName', 'title', 'description', 'status', 'assignee']],
+    [{ action: 'update' }, ['todoId', 'title', 'description', 'status', 'assignee']],
+    [{ action: 'get' }, ['todoId']],
+    [{ action: 'list' }, []],
+  ],
+};
+
+// The file options each operation reads (FileOperationStep).
+const FILE_OPTIONS: Record<string, string[]> = {
+  read: ['maxSize'],
+  write: ['createParents', 'overwrite', 'mode'],
+  copy: ['createParents', 'overwrite', 'recursive'],
+  move: ['createParents'],
+  delete: ['recursive'],
+  mkdir: ['recursive', 'mode'],
+  rmdir: ['recursive'],
+  list: ['pattern'],
+};
+
+const formFor = (stepType: string) => {
+  const definition = byId.get(stepType)!;
+  return withStepSettings(
+    stepType,
+    definition.propertySchema as unknown as Record<string, unknown>,
+    (definition.uiSchema || {}) as Record<string, unknown>,
+  );
+};
+
+const shownFields = (stepType: string, formData: Record<string, unknown>): string[] => {
+  const { schema, uiSchema } = formFor(stepType);
+  const resolved = retrieveSchema(schema, {}, formData) as { properties: Record<string, unknown> };
+  return orderProperties(Object.keys(resolved.properties), uiSchema['ui:order']);
+};
+
+describe('step forms show only the fields the chosen operation uses', () => {
+  const cases = Object.entries(FIELDS_BY_VALUE).flatMap(([stepType, rows]) =>
+    rows.map(([formData, fields]) => [stepType, JSON.stringify(formData), formData, fields] as const));
+
+  it.each(cases)('%s %s', (stepType, _label, formData, fields) => {
+    const always = ((formFor(stepType).uiSchema['ui:order'] as string[]) || [])
+      .filter((key) => key !== '*' && key !== 'enabled' && key !== 'continueOnError');
+    expect(shownFields(stepType, formData)).toEqual([...always, ...fields, 'enabled', 'continueOnError']);
+  });
+
+  it('lists a branch for every value of each controlling field', () => {
+    Object.entries(FIELDS_BY_VALUE).forEach(([stepType, rows]) => {
+      const controlling = Object.keys(rows[0][0])[0];
+      const property = (byId.get(stepType)!.propertySchema as { properties: Record<string, { enum?: string[] }> }).properties[controlling];
+      const covered = new Set(rows.map(([formData]) => formData[controlling]));
+      expect([...covered].sort()).toEqual([...(property.enum || [])].sort());
+    });
+  });
+
+  it.each(Object.entries(FILE_OPTIONS))('file_operation %s shows only the options it reads', (operation, options) => {
+    const resolved = retrieveSchema(formFor('file_operation').schema, {}, { operation }) as {
+      properties: { options: { properties: Record<string, unknown> } };
+    };
+    expect(Object.keys(resolved.properties.options.properties)).toEqual(options);
+  });
+
+  it('fills in the literal source for a set without one, so its value field shows', () => {
+    const { schema } = formFor('set_variable');
+    const filled = getDefaultFormState(schema, { action: 'set', key: 'count' }, {}) as Record<string, unknown>;
+    expect(filled.source).toBe('literal');
+    expect(shownFields('set_variable', filled)).toContain('value');
+  });
+});
+

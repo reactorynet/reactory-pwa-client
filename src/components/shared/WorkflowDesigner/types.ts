@@ -187,6 +187,18 @@ export interface StepDefinition {
    */
   configAliases?: Record<string, string[]>;
   /**
+   * Object field to the top-level config keys the runtime folds into it when
+   * the object leaves them unset. The form shows them inside the object; an
+   * edit of the object writes them there and drops the top-level copies.
+   */
+  configFolds?: Record<string, string[]>;
+  /**
+   * Array field to, for each item field, the item keys the runtime accepts
+   * for it in the order it reads them. The form shows the first one present
+   * under the field's name, and an edited list is written with that name.
+   */
+  configItemAliases?: Record<string, Record<string, string[]>>;
+  /**
    * A form field that holds, as one object, every config key the schema does
    * not list, for steps whose config is free-form (custom).
    */
