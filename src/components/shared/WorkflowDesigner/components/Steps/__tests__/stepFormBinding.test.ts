@@ -8,9 +8,15 @@ import { StepDefinition } from '../../../types';
  * shows up here rather than as an empty form.
  */
 const CATALOG_CONFIG_KEYS: Record<string, string[]> = {
+  agent_conversation: [
+    'attemptDelayMs', 'instructions', 'maxAttempts', 'maxToolIterations', 'message', 'model', 'personaId',
+    'promptKey', 'promptMergeStrategy', 'promptVariables', 'provider', 'providerConfig', 'sessionId',
+    'toolApprovalMode', 'toolCallId', 'toolName',
+  ],
   api_call: ['body', 'expectedStatusCodes', 'headers', 'method', 'response', 'url'],
   cli_command: ['args', 'command', 'cwd', 'env', 'expectedExitCodes', 'failOnError', 'output', 'shell', 'timeout'],
   condition: ['condition', 'elseSteps', 'thenSteps'],
+  cross_instance_variable: ['action', 'key', 'scope', 'source', 'sourcePath'],
   custom: ['action', 'method', 'note', 'params', 'service'],
   data_transformation: ['input', 'outputVariable', 'transformations'],
   delay: ['duration', 'message', 'reason'],
@@ -18,17 +24,30 @@ const CATALOG_CONFIG_KEYS: Record<string, string[]> = {
   end: ['reason'],
   file_operation: ['content', 'encoding', 'operation', 'options', 'overwrite', 'path'],
   for_each: ['indexVariable', 'itemVariable', 'items', 'maxConcurrency', 'steps'],
+  graph_query: ['depth', 'limit', 'nameSpace', 'operation', 'projectName', 'rootId', 'term'],
   graphql_query: ['query', 'variables'],
   invoke_workflow: ['input', 'timeout', 'waitForCompletion', 'workflowId'],
   log: ['data', 'level', 'message'],
   mongo_query: ['collection', 'filter', 'limit', 'operation'],
   parallel: ['branches', 'failFast', 'maxConcurrency'],
   postgres: ['parameters', 'sql'],
+  process_conversation: ['conversationId'],
+  python_script: ['pythonPath', 'timeout'],
   saga: ['compensate', 'steps'],
   search: ['indexName', 'limit', 'operation', 'query'],
   service_invoke: ['method', 'params', 'service'],
   set_variable: ['action', 'key', 'source', 'sourcePath', 'value'],
   telemetry: ['labels', 'metricName', 'metricType', 'value'],
+  temporal_await: ['awaitMode', 'awaitTimeout', 'failOnWorkflowFailure', 'resultPath', 'workflowId'],
+  // No workflow uses these two yet; listed so that losing their form still fails here.
+  temporal_cancel: [],
+  temporal_describe: [],
+  temporal_query: ['queryType', 'workflowId'],
+  temporal_signal: ['args', 'signalName', 'workflowId'],
+  temporal_workflow: [
+    'args', 'awaitMode', 'awaitTimeout', 'failOnWorkflowFailure', 'resultPath', 'signalOnStart', 'taskQueue',
+    'workflowId', 'workflowType',
+  ],
   todo: ['action', 'description', 'listId', 'status', 'title'],
   user_activity: ['activityType', 'assignee', 'fqn', 'message', 'props', 'propsMap', 'timeout'],
   user_lookup: ['email'],
@@ -90,6 +109,33 @@ describe('step forms bind the config keys real workflows use', () => {
     const unbound = keys.filter((key) =>
       !fields.has(key) && !aliased.has(key) && !STRUCTURAL_KEYS.has(key) && !ignored.has(key) && !freeform);
     expect(unbound).toEqual([]);
+  });
+});
+
+// What each module step's validateConfig rejects a config without. Fields that
+// are needed only together (message or promptKey, script or scriptPath) or only
+// for some operations stay optional in the form and are named in their help.
+const RUNTIME_REQUIRED_KEYS: Record<string, string[]> = {
+  agent_conversation: ['personaId'],
+  cross_instance_variable: ['action', 'key', 'scope'],
+  graph_query: ['operation'],
+  process_conversation: ['conversationId'],
+  python_script: [],
+  temporal_await: ['workflowId'],
+  temporal_cancel: ['workflowId'],
+  temporal_describe: ['workflowId'],
+  temporal_query: ['queryType', 'workflowId'],
+  temporal_signal: ['signalName', 'workflowId'],
+  temporal_workflow: ['workflowId', 'workflowType'],
+};
+
+describe('module step forms require what the step itself requires', () => {
+  it.each(Object.entries(RUNTIME_REQUIRED_KEYS))('%s', (stepType, keys) => {
+    const definition = byId.get(stepType);
+    expect(definition).toBeDefined();
+    const required = ((definition!.propertySchema as { required?: string[] }).required || [])
+      .filter((key) => key !== 'name');
+    expect([...required].sort()).toEqual(keys);
   });
 });
 
