@@ -32,6 +32,13 @@ import { CANVAS_DEFAULTS, STEP_DEFAULTS } from './constants';
 // Component imports
 import { WorkflowWebGLCanvas } from './renderers/WebGLRenderer';
 import { layoutDefinition } from './utils/layoutDefinition';
+import {
+  clampPanelWidth,
+  loadPanelWidths,
+  PanelSide,
+  PanelWidths,
+  savePanelWidths,
+} from './utils/panelLayout';
 import StepLibraryPanel from './components/Panels/StepLibraryPanel';
 import PropertiesPanel from './components/Panels/PropertiesPanel';
 import UserHomeFolder from '../UserHomeFolder/UserHomeFolder';
@@ -305,33 +312,48 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
   // UI state
   const [stepLibraryPanelOpen, setStepLibraryPanelOpen] = useState<boolean>(true);
   const [propertiesPanelOpen, setPropertiesPanelOpen] = useState<boolean>(true);
-  const [leftPanelWidth, setLeftPanelWidth] = useState<number>(320);
-  const [rightPanelWidth, setRightPanelWidth] = useState<number>(350);
+  const [panelWidths, setPanelWidths] = useState<PanelWidths>(loadPanelWidths);
+  const leftPanelWidth = panelWidths.left;
+  const rightPanelWidth = panelWidths.right;
+  const mainAreaRef = useRef<HTMLDivElement>(null);
+  const panelWidthsRef = useRef(panelWidths);
+  panelWidthsRef.current = panelWidths;
 
   // Ref for tracking panel resize drag state (avoids re-renders during drag)
-  const resizingRef = useRef<{ side: 'left' | 'right'; startX: number; startWidth: number } | null>(null);
+  const resizingRef = useRef<{
+    side: PanelSide;
+    startX: number;
+    startWidth: number;
+    rowWidth: number;
+    otherPanelWidth: number;
+  } | null>(null);
 
-  const handleResizeStart = useCallback((side: 'left' | 'right', e: React.MouseEvent) => {
+  const handleResizeStart = useCallback((side: PanelSide, e: React.MouseEvent) => {
     e.preventDefault();
+    const otherPanelOpen = side === 'left' ? propertiesPanelOpen : stepLibraryPanelOpen;
     resizingRef.current = {
       side,
       startX: e.clientX,
       startWidth: side === 'left' ? leftPanelWidth : rightPanelWidth,
+      rowWidth: mainAreaRef.current?.clientWidth ?? window.innerWidth,
+      otherPanelWidth: otherPanelOpen ? (side === 'left' ? rightPanelWidth : leftPanelWidth) : 0,
     };
-  }, [leftPanelWidth, rightPanelWidth]);
+  }, [leftPanelWidth, rightPanelWidth, propertiesPanelOpen, stepLibraryPanelOpen]);
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       if (!resizingRef.current) return;
-      const { side, startX, startWidth } = resizingRef.current;
+      const { side, startX, startWidth, rowWidth, otherPanelWidth } = resizingRef.current;
       const delta = e.clientX - startX;
-      const newWidth = side === 'left'
-        ? Math.max(180, Math.min(600, startWidth + delta))
-        : Math.max(220, Math.min(600, startWidth - delta));
-      if (side === 'left') setLeftPanelWidth(newWidth);
-      else setRightPanelWidth(newWidth);
+      const requested = side === 'left' ? startWidth + delta : startWidth - delta;
+      const width = clampPanelWidth(side, requested, rowWidth, otherPanelWidth);
+      setPanelWidths((current) => (current[side] === width ? current : { ...current, [side]: width }));
     };
-    const handleMouseUp = () => { resizingRef.current = null; };
+    const handleMouseUp = () => {
+      if (!resizingRef.current) return;
+      resizingRef.current = null;
+      savePanelWidths(panelWidthsRef.current);
+    };
     document.addEventListener('mousemove', handleMouseMove);
     document.addEventListener('mouseup', handleMouseUp);
     return () => {
@@ -339,6 +361,30 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
       document.removeEventListener('mouseup', handleMouseUp);
     };
   }, []);
+
+  // A remembered width, or one set on a wider window, can leave the canvas no
+  // room; shrink the right panel first, as it is the one widened for editing.
+  useEffect(() => {
+    const fitPanelsToRow = () => {
+      const rowWidth = mainAreaRef.current?.clientWidth;
+      if (!rowWidth) return;
+      setPanelWidths((current) => {
+        const left = stepLibraryPanelOpen ? current.left : 0;
+        const right = propertiesPanelOpen
+          ? clampPanelWidth('right', current.right, rowWidth, left)
+          : current.right;
+        const fittedLeft = stepLibraryPanelOpen
+          ? clampPanelWidth('left', current.left, rowWidth, propertiesPanelOpen ? right : 0)
+          : current.left;
+        return right === current.right && fittedLeft === current.left
+          ? current
+          : { left: fittedLeft, right };
+      });
+    };
+    fitPanelsToRow();
+    window.addEventListener('resize', fitPanelsToRow);
+    return () => window.removeEventListener('resize', fitPanelsToRow);
+  }, [stepLibraryPanelOpen, propertiesPanelOpen]);
   const [validationPanelOpen, setValidationPanelOpen] = useState<boolean>(false);
   const [templatesPanelOpen, setTemplatesPanelOpen] = useState<boolean>(false);
   const [showGrid, setShowGrid] = useState<boolean>(props.showGrid || true);
@@ -1573,7 +1619,7 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
       )}
 
       {/* Main content area */}
-      <Box sx={{ display: 'flex', flexGrow: 1, overflow: 'hidden' }}>
+      <Box ref={mainAreaRef} sx={{ display: 'flex', flexGrow: 1, overflow: 'hidden' }}>
 
         {/* Step Library Panel */}
         {stepLibraryPanelOpen && (
