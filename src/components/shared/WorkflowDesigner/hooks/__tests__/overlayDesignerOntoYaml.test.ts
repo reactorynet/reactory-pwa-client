@@ -253,3 +253,72 @@ describe('overlayDesignerOntoYaml', () => {
     expect(saved.steps[saved.steps.length - 1]).toMatchObject({ id: 'farewell', name: 'Farewell', config: { message: 'bye' } });
   });
 });
+
+// Older designer saves keep a step's whole config in `inputs`, as a JSON
+// string or an object, and repeat a container's nested steps at the top level.
+const CHECK_INPUTS = {
+  condition: '${vars.count} > 0',
+  thenSteps: [{ id: 'fetch', type: 'service_invoke', config: { service: 'inbox', method: 'list' } }],
+  elseSteps: [{ id: 'none', type: 'log', config: { message: 'nothing new' } }],
+  enabled: true,
+  inputs: null,
+};
+
+const INPUTS_SOURCE = {
+  nameSpace: 'test',
+  name: 'InputsAsConfig',
+  version: '1.0.0',
+  steps: [
+    { id: '__start__', type: 'start', name: 'Start', inputs: '{"name":"Start"}' },
+    { id: 'check', type: 'condition', name: 'Check', inputs: JSON.stringify(CHECK_INPUTS) },
+    { id: 'fetch', type: 'service_invoke', name: 'Fetch', inputs: { service: 'inbox', method: 'list', params: { page: 1 } } },
+    { id: 'none', type: 'log', name: 'None', inputs: '{"message":"nothing new","level":"info"}' },
+    { id: '__end__', type: 'end', name: 'End', inputs: '{"name":"End","returnValue":"success"}' },
+  ],
+};
+
+describe('overlayDesignerOntoYaml with steps whose config is in their inputs', () => {
+  const configOf = (definition: WorkflowDefinition, id: string) =>
+    definition.steps.find(step => step.id === id)?.config as Record<string, unknown>;
+
+  it('shows the inputs of a step with an empty config as its config', () => {
+    const definition = load(INPUTS_SOURCE);
+
+    expect(configOf(definition, 'check')).toMatchObject({ condition: '${vars.count} > 0', thenSteps: CHECK_INPUTS.thenSteps });
+    expect(configOf(definition, 'fetch')).toMatchObject({ service: 'inbox', method: 'list', params: { page: 1 } });
+    expect(configOf(definition, 'none')).toMatchObject({ message: 'nothing new', level: 'info' });
+    expect(configOf(definition, '__end__')).toMatchObject({ returnValue: 'success' });
+  });
+
+  it('saves an unedited workflow as its source', () => {
+    const saved = overlayDesignerOntoYaml(load(INPUTS_SOURCE));
+
+    expect(withoutLayout(saved)).toEqual(withoutLayout(INPUTS_SOURCE));
+  });
+
+  it('moves the inputs into the config on an edit, keeping the keys left alone', () => {
+    const definition = load(INPUTS_SOURCE);
+
+    const saved = overlayDesignerOntoYaml(editConfig(definition, 'check', { condition: '${vars.count} > 1' }));
+    const check = saved.steps.find((step: any) => step.id === 'check');
+    expect(check).not.toHaveProperty('inputs');
+    expect(check.config).toEqual({ ...CHECK_INPUTS, condition: '${vars.count} > 1' });
+
+    const savedFetch = overlayDesignerOntoYaml(editConfig(definition, 'fetch', { method: 'sync' }));
+    const fetch = savedFetch.steps.find((step: any) => step.id === 'fetch');
+    expect(fetch).not.toHaveProperty('inputs');
+    expect(fetch.config).toEqual({ service: 'inbox', method: 'sync', params: { page: 1 } });
+    expect(findStep(savedFetch, 'check').inputs).toBe(INPUTS_SOURCE.steps[1].inputs);
+    expect(savedFetch.steps.find((step: any) => step.id === 'none').inputs).toBe(INPUTS_SOURCE.steps[3].inputs);
+  });
+
+  it('loads the saved workflow with the same steps as before', () => {
+    const before = load(INPUTS_SOURCE);
+    const saved = overlayDesignerOntoYaml(editConfig(before, 'check', { condition: '${vars.count} > 1' }));
+
+    const after = load(saved);
+
+    expect(after.steps.map(step => step.id)).toEqual(before.steps.map(step => step.id));
+    expect(configOf(after, 'check').condition).toBe('${vars.count} > 1');
+  });
+});

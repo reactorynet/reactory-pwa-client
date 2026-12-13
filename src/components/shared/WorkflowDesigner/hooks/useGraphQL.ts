@@ -126,6 +126,20 @@ function writeValue(target: Record<string, unknown>, key: string, value: unknown
 }
 
 /**
+ * The config an edit is written to. A step with an empty config runs on its
+ * inputs, but once the config has a key the runtime reads only the config, so
+ * the inputs move into it first and keys the edit leaves alone still apply.
+ */
+function configForEdit(yamlStep: Record<string, unknown>): Record<string, unknown> {
+  const yamlConfig = asRecord(yamlStep.config);
+  if (yamlConfig && Object.keys(yamlConfig).length > 0) return yamlConfig;
+  const inputs = asRecord(yamlStep.inputs);
+  if (!inputs || Object.keys(inputs).length === 0) return yamlConfig ?? {};
+  delete yamlStep.inputs;
+  return { ...inputs };
+}
+
+/**
  * Write a step's edits into its YAML source: only the fields whose designer
  * value differs from what the designer loaded, so values the designer derives
  * or normalizes never leak into the file.
@@ -145,7 +159,7 @@ function overlayStepEdits(
     if (STEP_LEVEL_CONFIG_KEYS.has(key) && belongsAtStepLevel(yamlStep, yamlConfig, key)) {
       writeValue(yamlStep, key, config[key] === null ? undefined : config[key]);
     } else {
-      const target = yamlConfig ?? {};
+      const target = configForEdit(yamlStep);
       writeValue(target, key, config[key]);
       yamlStep.config = target;
     }
@@ -290,7 +304,12 @@ export function overlayDesignerOntoYaml(definition: WorkflowDefinition): any | n
 
   // 1. Overlay position/size and property edits onto every source step that
   //    still exists.
+  // A nested step that repeats a top-level id is not the one the designer
+  // shows (see convertYamlToDesignerDefinition), so it is left as it is.
+  const topLevelSteps = new Set<unknown>(baseDef.steps);
+  const topLevelIds = new Set<string>(baseDef.steps.map((step: any) => step?.id).filter(Boolean));
   walkYamlSteps(baseDef.steps, (step) => {
+    if (!topLevelSteps.has(step) && topLevelIds.has(step.id)) return;
     const dStep = designerStepsById.get(step.id);
     if (!dStep) return;
     const designer = (step.designer && typeof step.designer === 'object') ? { ...step.designer } : {};

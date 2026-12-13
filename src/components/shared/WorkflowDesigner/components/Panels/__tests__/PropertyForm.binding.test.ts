@@ -24,6 +24,8 @@ const makeStep = (config: Record<string, unknown>, overrides: Partial<WorkflowSt
 });
 
 const serviceAliases = { service: ['service', 'serviceId'], params: ['params', 'arguments', 'args'] };
+const fileFolds = { options: ['overwrite', 'createParents', 'recursive'] };
+const transformAliases = { transformations: { type: ['type', 'operation'] } };
 
 describe('stepFormData', () => {
   it('shows an aliased key under its form name and leaves the other names out', () => {
@@ -61,6 +63,33 @@ describe('stepFormData', () => {
       continueOnError: false,
       customConfig: { service: 'x.Y@1.0.0', method: 'run' },
     });
+  });
+
+  it('shows top-level keys the runtime folds into an object inside it, unless the object sets them', () => {
+    const step = makeStep({ operation: 'write', path: '/tmp/a', overwrite: true, recursive: false, options: { recursive: true } }, { type: 'file_operation' });
+    expect(stepFormData(step, 'config', { folds: fileFolds })).toEqual({
+      name: 'Step label',
+      operation: 'write',
+      path: '/tmp/a',
+      options: { overwrite: true, recursive: true },
+    });
+  });
+
+  it('leaves an object out when nothing is folded into it and it is not set', () => {
+    const step = makeStep({ operation: 'read', path: '/tmp/a' }, { type: 'file_operation' });
+    expect(stepFormData(step, 'config', { folds: fileFolds })).not.toHaveProperty('options');
+  });
+
+  it('shows an aliased item key under its form name', () => {
+    const step = makeStep(
+      { transformations: [{ operation: 'custom', config: {} }, { type: 'sort', operation: 'filter' }, 'raw'] },
+      { type: 'data_transformation' },
+    );
+    expect(stepFormData(step, 'config', { itemAliases: transformAliases }).transformations).toEqual([
+      { type: 'custom', config: {} },
+      { type: 'sort' },
+      'raw',
+    ]);
   });
 
   it('no longer adds command aliases to every step', () => {
@@ -106,6 +135,30 @@ describe('buildStepUpdate', () => {
     expect(Object.prototype.hasOwnProperty.call(updated?.config, 'method')).toBe(true);
   });
 
+  it('writes a folded key into its object and drops the top-level copy', () => {
+    const step = makeStep({ operation: 'write', path: '/tmp/a', overwrite: true }, { type: 'file_operation' });
+    const binding = { folds: fileFolds };
+    const shown = stepFormData(step, 'config', binding);
+    const updated = buildStepUpdate(step, 'config', shown, { ...shown, options: { overwrite: true, createParents: true } }, binding);
+    expect(updated?.config).toEqual({ operation: 'write', path: '/tmp/a', overwrite: undefined, options: { overwrite: true, createParents: true } });
+    expect(Object.prototype.hasOwnProperty.call(updated?.config, 'overwrite')).toBe(true);
+  });
+
+  it('writes nothing for a folded key the user did not change', () => {
+    const step = makeStep({ operation: 'write', path: '/tmp/a', overwrite: true }, { type: 'file_operation' });
+    const binding = { folds: fileFolds };
+    const shown = stepFormData(step, 'config', binding);
+    expect(buildStepUpdate(step, 'config', {}, shown, binding)).toBeNull();
+  });
+
+  it('writes an edited list with the item field names the form shows', () => {
+    const step = makeStep({ transformations: [{ operation: 'custom', config: { function: 'unique' } }] }, { type: 'data_transformation' });
+    const binding = { itemAliases: transformAliases };
+    const shown = stepFormData(step, 'config', binding);
+    const edited = [{ type: 'custom', config: { function: 'flatten' } }];
+    expect(buildStepUpdate(step, 'config', shown, { ...shown, transformations: edited }, binding)?.config).toEqual({ transformations: edited });
+  });
+
   it('writes nothing when the form reports what the step already holds', () => {
     const step = makeStep({ serviceId: 'a.Old@1.0.0', method: 'get' });
     const binding = { aliases: serviceAliases };
@@ -123,9 +176,9 @@ describe('withStepSettings', () => {
     expect(result.uiSchema['ui:order']).toEqual(['name', 'url', 'enabled', 'continueOnError']);
   });
 
-  it('leaves an order that ends in a wildcard alone', () => {
+  it('names them after the wildcard, below fields a dependency adds', () => {
     const uiSchema = { 'ui:order': ['name', '*'] };
-    expect(withStepSettings('api_call', schema, uiSchema).uiSchema['ui:order']).toEqual(['name', '*']);
+    expect(withStepSettings('api_call', schema, uiSchema).uiSchema['ui:order']).toEqual(['name', '*', 'enabled', 'continueOnError']);
   });
 
   it('explains each setting once, as help', () => {

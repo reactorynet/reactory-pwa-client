@@ -6,6 +6,7 @@ import {
   WorkflowStepDefinition,
 } from '../../types';
 import { ReactoryForm } from '@reactory/client-core/components/reactory/ReactoryForm/ReactoryForm';
+import { schemaFieldKeys } from '../Steps/conditionalFields';
 
 type FormValues = Record<string, unknown>;
 
@@ -18,6 +19,8 @@ type ConfigAliases = Record<string, string[]>;
 /** How a step's config maps onto its form; see StepDefinition. */
 export interface FormBinding {
   aliases?: ConfigAliases;
+  folds?: ConfigAliases;
+  itemAliases?: Record<string, ConfigAliases>;
   freeformField?: string;
   schemaKeys?: string[];
 }
@@ -108,8 +111,10 @@ export const withStepSettings = (
     nextProperties[key] = STEP_SETTINGS[key];
     nextUiSchema[key] = { 'ui:help': STEP_SETTINGS_HELP[key], ...(isFormValues(uiSchema[key]) ? uiSchema[key] as FormValues : {}) };
   });
+  // Named even when the order has '*', so they stay last, below the fields a
+  // dependency adds for the chosen operation.
   const order = uiSchema['ui:order'];
-  if (Array.isArray(order) && !order.includes('*')) nextUiSchema['ui:order'] = [...order, ...added];
+  if (Array.isArray(order)) nextUiSchema['ui:order'] = [...order, ...added];
   return { schema: { ...schema, properties: nextProperties }, uiSchema: nextUiSchema };
 };
 
@@ -123,6 +128,17 @@ const SINGLE_LABEL_SX = {
   '& .form-group:has(> .MuiFormControl-root > .MuiInputLabel-root) > label.control-label': { display: 'none !important' },
   '& .form-group:has(> .MuiBox-root > .MuiFormControl-root > .MuiInputLabel-root) > label.control-label': { display: 'none !important' },
   '& .form-group': { mb: 1 },
+};
+
+/** The item as the form shows it: each aliased field under one name. */
+const aliasItem = (item: FormValues, aliases: ConfigAliases): FormValues => {
+  const shown: FormValues = { ...item };
+  Object.entries(aliases).forEach(([field, keys]) => {
+    const source = keys.find((key) => hasValue(item, key));
+    keys.forEach((key) => { delete shown[key]; });
+    if (source !== undefined) shown[field] = item[source];
+  });
+  return shown;
 };
 
 const parseStepConfig = (config: unknown): FormValues => {
@@ -149,9 +165,27 @@ export const stepFormData = (
 ): FormValues => {
   if (mode === 'inputs') return { ...(step.inputs || {}) };
 
-  const { aliases = {}, freeformField, schemaKeys = [] } = binding;
+  const { aliases = {}, folds = {}, itemAliases = {}, freeformField, schemaKeys = [] } = binding;
   const config = parseStepConfig(step.config);
   const shown: FormValues = { ...config };
+  Object.entries(folds).forEach(([field, keys]) => {
+    const nested: FormValues = isFormValues(config[field]) ? { ...config[field] as FormValues } : {};
+    let folded = false;
+    keys.forEach((key) => {
+      // The runtime reads the top-level key only when the object leaves it unset.
+      if (hasValue(config, key) && nested[key] === undefined) {
+        nested[key] = config[key];
+        folded = true;
+      }
+      delete shown[key];
+    });
+    if (folded) shown[field] = nested;
+  });
+  Object.entries(itemAliases).forEach(([field, itemFieldAliases]) => {
+    const items = shown[field];
+    if (!Array.isArray(items)) return;
+    shown[field] = items.map((item) => (isFormValues(item) ? aliasItem(item, itemFieldAliases) : item));
+  });
   Object.entries(aliases).forEach(([field, keys]) => {
     const source = keys.find((key) => hasValue(config, key));
     keys.forEach((key) => { delete shown[key]; });
@@ -179,7 +213,7 @@ export const buildStepUpdate = (
   next: FormValues,
   binding: FormBinding = {},
 ): WorkflowStepDefinition | null => {
-  const { aliases = {}, freeformField } = binding;
+  const { aliases = {}, folds = {}, freeformField } = binding;
   // A field is written only when it differs from what the form last reported
   // and from what the form shows for the stored step. After each commit the
   // form resets to the step and reports it again, and that report is not an
@@ -217,6 +251,12 @@ export const buildStepUpdate = (
       // YAML save to delete it.
       Object.keys(before).forEach((rest) => { if (!(rest in after)) write(rest, undefined); });
       Object.keys(after).forEach((rest) => write(rest, after[rest]));
+      return;
+    }
+    if (folds[key]) {
+      write(key, next[key]);
+      // The object now carries what the form showed of them.
+      folds[key].forEach((folded) => { if (hasValue(storedConfig, folded)) write(folded, undefined); });
       return;
     }
     const keys = aliases[key];
@@ -260,11 +300,12 @@ export default function PropertyForm(props: Readonly<PropertyFormProps>) {
   stepRef.current = step;
 
   const binding: FormBinding = useMemoReact(() => {
-    const properties = (stepDefinition?.propertySchema as { properties?: Record<string, unknown> } | undefined)?.properties;
     return {
       aliases: stepDefinition?.configAliases || {},
+      folds: stepDefinition?.configFolds || {},
+      itemAliases: stepDefinition?.configItemAliases || {},
       freeformField: stepDefinition?.freeformConfigField,
-      schemaKeys: properties ? Object.keys(properties) : [],
+      schemaKeys: schemaFieldKeys(stepDefinition?.propertySchema),
     };
   }, [stepDefinition]);
 

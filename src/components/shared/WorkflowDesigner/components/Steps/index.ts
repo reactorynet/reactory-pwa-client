@@ -68,6 +68,8 @@ export { TemporalSignalStepDefinition } from './TemporalSignal/definition';
 export { TemporalQueryStepDefinition } from './TemporalQuery/definition';
 export { TemporalDescribeStepDefinition } from './TemporalDescribe/definition';
 export { TemporalCancelStepDefinition } from './TemporalCancel/definition';
+export { TemporalUpdateStepDefinition } from './TemporalUpdate/definition';
+export { TemporalTerminateStepDefinition } from './TemporalTerminate/definition';
 
 import { StepDefinition } from '../../types';
 import { StartStepDefinition } from './Start/definition';
@@ -117,6 +119,8 @@ import { TemporalSignalStepDefinition } from './TemporalSignal/definition';
 import { TemporalQueryStepDefinition } from './TemporalQuery/definition';
 import { TemporalDescribeStepDefinition } from './TemporalDescribe/definition';
 import { TemporalCancelStepDefinition } from './TemporalCancel/definition';
+import { TemporalUpdateStepDefinition } from './TemporalUpdate/definition';
+import { TemporalTerminateStepDefinition } from './TemporalTerminate/definition';
 
 /**
  * All available workflow step definitions
@@ -178,6 +182,8 @@ export const ALL_STEP_DEFINITIONS: StepDefinition[] = [
   TemporalQueryStepDefinition,
   TemporalDescribeStepDefinition,
   TemporalCancelStepDefinition,
+  TemporalUpdateStepDefinition,
+  TemporalTerminateStepDefinition,
 
   // Interaction
   UserActivityStepDefinition,

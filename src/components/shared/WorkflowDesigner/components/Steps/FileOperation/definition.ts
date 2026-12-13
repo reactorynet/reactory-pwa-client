@@ -1,4 +1,25 @@
 import { StepDefinition, PortType } from '../../../types';
+import { fieldsByValue } from '../conditionalFields';
+
+const DESTINATION = { type: 'string', title: 'Destination' };
+const CONTENT = { type: 'string', title: 'Content' };
+const ENCODING = { type: 'string', title: 'Encoding', default: 'utf8' };
+
+const OPTION_FIELDS: Record<string, Record<string, unknown>> = {
+  createParents: { type: 'boolean', title: 'Create parent directories' },
+  overwrite: { type: 'boolean', title: 'Overwrite existing' },
+  recursive: { type: 'boolean', title: 'Recursive' },
+  maxSize: { type: 'number', title: 'Max read size (bytes)', minimum: 1 },
+  mode: { type: 'number', title: 'File mode', minimum: 0 },
+  pattern: { type: 'string', title: 'Name pattern' }
+};
+
+// Each operation's options object holds only the options that operation reads.
+const options = (...keys: string[]): Record<string, unknown> => ({
+  type: 'object',
+  title: 'Options',
+  properties: Object.fromEntries(keys.map((key) => [key, OPTION_FIELDS[key]]))
+});
 
 export const FileOperationStepDefinition: StepDefinition = {
   id: 'file_operation',
@@ -51,54 +72,22 @@ export const FileOperationStepDefinition: StepDefinition = {
       path: {
         type: 'string',
         title: 'Path'
-      },
-      destination: {
-        type: 'string',
-        title: 'Destination'
-      },
-      content: {
-        type: 'string',
-        title: 'Content'
-      },
-      encoding: {
-        type: 'string',
-        title: 'Encoding',
-        default: 'utf8'
-      },
-      options: {
-        type: 'object',
-        title: 'Options',
-        properties: {
-          createParents: {
-            type: 'boolean',
-            title: 'Create parent directories'
-          },
-          overwrite: {
-            type: 'boolean',
-            title: 'Overwrite existing'
-          },
-          recursive: {
-            type: 'boolean',
-            title: 'Recursive'
-          },
-          maxSize: {
-            type: 'number',
-            title: 'Max read size (bytes)',
-            minimum: 1
-          },
-          mode: {
-            type: 'number',
-            title: 'File mode',
-            minimum: 0
-          },
-          pattern: {
-            type: 'string',
-            title: 'Name pattern'
-          }
-        }
       }
     },
-    required: ['name', 'operation', 'path']
+    required: ['name', 'operation', 'path'],
+    dependencies: fieldsByValue('operation', [
+      { values: ['read'], properties: { encoding: ENCODING, options: options('maxSize') } },
+      { values: ['write'], properties: { content: CONTENT, encoding: ENCODING, options: options('createParents', 'overwrite', 'mode') } },
+      { values: ['copy'], properties: { destination: DESTINATION, options: options('createParents', 'overwrite', 'recursive') } },
+      { values: ['move'], properties: { destination: DESTINATION, options: options('createParents') } },
+      { values: ['delete', 'rmdir'], properties: { options: options('recursive') } },
+      { values: ['mkdir'], properties: { options: options('recursive', 'mode') } },
+      { values: ['list'], properties: { options: options('pattern') } },
+      { values: ['exists', 'stat'] }
+    ])
+  },
+  configFolds: {
+    options: ['overwrite', 'createParents', 'recursive']
   },
   defaultProperties: {
     name: 'File Operation',
@@ -106,7 +95,7 @@ export const FileOperationStepDefinition: StepDefinition = {
     path: ''
   },
   uiSchema: {
-    'ui:order': ['name', 'operation', 'path', 'destination', 'content', 'encoding', 'options', '*'],
+    'ui:order': ['name', 'operation', 'path', '*'],
     operation: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
@@ -129,35 +118,34 @@ export const FileOperationStepDefinition: StepDefinition = {
       'ui:help': 'The file or directory to act on. ${...} expressions are resolved.'
     },
     destination: {
-      'ui:help': 'Target path. Used by copy and move only. ${...} works.'
+      'ui:help': 'Target path. ${...} works.'
     },
     content: {
       'ui:widget': 'RichEditorWidget',
       'ui:options': { format: 'text', rows: 6 },
-      'ui:help': 'Used by write only. ${...} expressions are resolved.'
+      'ui:help': '${...} expressions are resolved.'
     },
     encoding: {
-      'ui:help': 'Used by read and write.'
+      'ui:help': 'Defaults to utf8.'
     },
     options: {
-      'ui:order': ['createParents', 'overwrite', 'recursive', 'maxSize', 'mode', 'pattern', '*'],
       createParents: {
-        'ui:help': 'Write, copy and move: create missing parent directories.'
+        'ui:help': 'Create missing parent directories.'
       },
       overwrite: {
-        'ui:help': 'Write and copy: replace an existing target. Without it an existing target is an error.'
+        'ui:help': 'Replace an existing target. Without it an existing target is an error.'
       },
       recursive: {
-        'ui:help': 'Copy, delete, mkdir and rmdir: include directory contents or create nested directories.'
+        'ui:help': 'Include directory contents, or create nested directories.'
       },
       maxSize: {
-        'ui:help': 'Read only. Bytes; defaults to 10485760 (10 MB).'
+        'ui:help': 'Bytes; defaults to 10485760 (10 MB).'
       },
       mode: {
-        'ui:help': 'Write and mkdir. Numeric permission bits, e.g. 420 for 0644.'
+        'ui:help': 'Numeric permission bits, e.g. 420 for 0644.'
       },
       pattern: {
-        'ui:help': 'List only. Filter names with * as a wildcard.'
+        'ui:help': 'Filter names with * as a wildcard.'
       }
     }
   },

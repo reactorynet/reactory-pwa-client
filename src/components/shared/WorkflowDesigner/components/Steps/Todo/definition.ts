@@ -1,4 +1,19 @@
 import { StepDefinition, PortType } from '../../../types';
+import { fieldsByValue } from '../conditionalFields';
+
+const TODO_ID = { type: 'string', title: 'Todo ID' };
+
+// What create and update both set on an item.
+const ITEM_FIELDS = {
+  title: { type: 'string', title: 'Title' },
+  description: { type: 'string', title: 'Description' },
+  status: {
+    type: 'string',
+    title: 'Status',
+    enum: ['pending', 'in_progress', 'completed', 'failed', 'cancelled']
+  },
+  assignee: { type: 'string', title: 'Assignee' }
+};
 
 export const TodoStepDefinition: StepDefinition = {
   id: 'todo',
@@ -30,41 +45,34 @@ export const TodoStepDefinition: StepDefinition = {
       listId: {
         type: 'string',
         title: 'List ID'
-      },
-      itemName: {
-        type: 'string',
-        title: 'Todo item name'
-      },
-      todoId: {
-        type: 'string',
-        title: 'Todo ID'
-      },
-      title: {
-        type: 'string',
-        title: 'Title'
-      },
-      description: {
-        type: 'string',
-        title: 'Description'
-      },
-      status: {
-        type: 'string',
-        title: 'Status',
-        enum: ['pending', 'in_progress', 'completed', 'failed', 'cancelled']
-      },
-      assignee: {
-        type: 'string',
-        title: 'Assignee'
       }
     },
-    required: ['name', 'action', 'listId']
+    required: ['name', 'action', 'listId'],
+    dependencies: fieldsByValue('action', [
+      {
+        values: ['create'],
+        properties: {
+          itemName: { type: 'string', title: 'Todo item name' },
+          ...ITEM_FIELDS
+        }
+      },
+      {
+        values: ['update'],
+        properties: {
+          todoId: TODO_ID,
+          ...ITEM_FIELDS
+        }
+      },
+      { values: ['get'], properties: { todoId: TODO_ID } },
+      { values: ['list'] }
+    ])
   },
   defaultProperties: { name: 'Todo', action: 'create', listId: '' },
   configAliases: {
     itemName: ['name']
   },
   uiSchema: {
-    'ui:order': ['name', 'action', 'listId', 'itemName', 'todoId', 'title', 'description', 'status', 'assignee', '*'],
+    'ui:order': ['name', 'action', 'listId', '*'],
     action: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
@@ -80,18 +88,18 @@ export const TodoStepDefinition: StepDefinition = {
       'ui:help': 'The todo list to act on. ${...} expressions are resolved.'
     },
     itemName: {
-      'ui:help': 'Create only: the item name. A title or an item name is required. ${...} works.'
+      'ui:help': 'A title or an item name is required. ${...} works.'
     },
     todoId: {
-      'ui:help': 'Update and get: the item id or item name. ${...} works.'
+      'ui:help': 'The item id or item name. ${...} works.'
     },
     title: {
-      'ui:help': 'Create and update. ${...} works.'
+      'ui:help': '${...} works.'
     },
     description: {
       'ui:widget': 'textarea',
       'ui:options': { rows: 3 },
-      'ui:help': 'Create and update. ${...} works.'
+      'ui:help': '${...} works.'
     },
     status: {
       'ui:widget': 'SelectWidget',
@@ -104,10 +112,10 @@ export const TodoStepDefinition: StepDefinition = {
           { key: 'cancelled', value: 'cancelled', label: 'Cancelled', icon: 'cancel' }
         ]
       },
-      'ui:help': 'Create and update. New items default to pending when empty.'
+      'ui:help': 'New items default to pending when empty.'
     },
     assignee: {
-      'ui:help': 'Create and update. ${...} works.'
+      'ui:help': '${...} works.'
     }
   },
   tags: ['action', 'todo', 'task', 'checklist'],

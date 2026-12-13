@@ -504,6 +504,8 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
   const allSteps: WorkflowStepDefinition[] = [];
   const allConnections: WorkflowConnection[] = [];
   const autoPlacedStepIds = new Set<string>();
+  const convertedIds = new Set<string>();
+  const topLevelIds = new Set<string>((yamlDef.steps || []).map((step: any) => step?.id).filter(Boolean));
 
   // Containers whose bodies the designer did not show before, so a layout or
   // connection set saved then has nothing for their steps.
@@ -682,9 +684,15 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
     // Preserve the original YAML type so round-tripping is lossless
     if (step.type !== designerType) metadata.yamlType = step.type;
 
-    const parsedConfig: Record<string, unknown> = typeof step.config === 'string'
+    const stepInputs: Record<string, unknown> = typeof step.inputs === 'string'
+      ? (() => { try { return JSON.parse(step.inputs); } catch { return {}; } })()
+      : (step.inputs || {});
+    const ownConfig: Record<string, unknown> = typeof step.config === 'string'
       ? (() => { try { return JSON.parse(step.config); } catch { return {}; } })()
       : (step.config || {});
+    // The runtime runs a step with an empty config on its inputs, as some
+    // older workflows store it, so that is the config the form edits.
+    const parsedConfig: Record<string, unknown> = Object.keys(ownConfig).length === 0 ? stepInputs : ownConfig;
     const stepConfig: Record<string, unknown> = {
       ...parsedConfig,
       enabled: step.enabled ?? true,
@@ -695,10 +703,6 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
       timeout: step.timeout ?? parsedConfig.timeout,
       condition: step.condition ?? parsedConfig.condition,
     };
-
-    const stepInputs: Record<string, unknown> = typeof step.inputs === 'string'
-      ? (() => { try { return JSON.parse(step.inputs); } catch { return {}; } })()
-      : (step.inputs || {});
 
     return {
       id: step.id,
@@ -743,6 +747,11 @@ export function convertYamlToDesignerDefinition(yamlDef: any): WorkflowDefinitio
     let firstStep: WorkflowStepDefinition | null = null;
 
     for (const yamlStep of yamlSteps) {
+      // Older designer saves repeat a container's nested steps at the top
+      // level. The designer shows one node per id, the top-level copy, since
+      // two steps with one id break rendering.
+      if (yamlStep?.id && (convertedIds.has(yamlStep.id) || (parentStepId && topLevelIds.has(yamlStep.id)))) continue;
+      if (yamlStep?.id) convertedIds.add(yamlStep.id);
       const designerType = resolveDesignerType(yamlStep.type);
       const step = convertStep(yamlStep, currentY, parentStepId, branchName);
       allSteps.push(step);
