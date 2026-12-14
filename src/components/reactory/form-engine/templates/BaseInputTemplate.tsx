@@ -16,7 +16,8 @@
  *     notched-outline legend — which removes the legacy "label is cut by the
  *     outline border" defect by construction.
  *   - `ui:options.rows` / `ui:options.multiline` switch the control to a
- *     multiline TextField.
+ *     multiline TextField. `ui:options.maxRows` makes it grow with its
+ *     content, from `rows` (default 1) up to `maxRows`, and scroll beyond.
  *   - The variant resolves from `ui:options.variant`, then the theme's
  *     MuiTextField defaults, then 'outlined' — matching the legacy fork's
  *     precedence so migrated forms keep their look.
@@ -43,6 +44,28 @@ export function resolveInputVariant(
     return themeVariant as Variant;
   }
   return 'outlined';
+}
+
+export interface MultilineRows {
+  rows?: number;
+  minRows?: number;
+  maxRows?: number;
+}
+
+const positiveRowCount = (value: unknown): number | undefined => {
+  const count = typeof value === 'string' ? Number(value) : value;
+  return typeof count === 'number' && Number.isFinite(count) && count >= 1 ? Math.floor(count) : undefined;
+};
+
+/**
+ * MUI sizes a multiline TextField to its content only when `rows` is absent,
+ * so a `maxRows` cap turns the configured `rows` into the minimum instead.
+ */
+export function resolveMultilineRows(rowsOption: unknown, maxRowsOption: unknown): MultilineRows {
+  const rows = positiveRowCount(rowsOption);
+  const maxRows = positiveRowCount(maxRowsOption);
+  if (maxRows === undefined) return { rows: rows ?? 4 };
+  return { minRows: Math.min(rows ?? 1, maxRows), maxRows };
 }
 
 export function ReactoryBaseInputTemplate(props: BaseInputTemplateProps): React.ReactElement {
@@ -78,7 +101,12 @@ export function ReactoryBaseInputTemplate(props: BaseInputTemplateProps): React.
   const inputType = typeof (props as any).type === 'string' ? (props as any).type : (schema as any)?.format === 'data-url' ? 'text' : (schema as any)?.type === 'number' || (schema as any)?.type === 'integer' ? 'number' : 'text';
 
   const rowsOption = uiOptions.rows ?? (options as any)?.rows;
-  const isMultiline = inputType === 'textarea' || uiOptions.multiline === true || (rowsOption !== undefined && rowsOption !== null);
+  const maxRowsOption = uiOptions.maxRows ?? (options as any)?.maxRows;
+  const isMultiline = inputType === 'textarea'
+    || uiOptions.multiline === true
+    || (rowsOption !== undefined && rowsOption !== null)
+    || positiveRowCount(maxRowsOption) !== undefined;
+  const multilineRows: MultilineRows = isMultiline ? resolveMultilineRows(rowsOption, maxRowsOption) : {};
 
   const hasErrors = Array.isArray(rawErrors) && rawErrors.length > 0;
 
@@ -118,7 +146,9 @@ export function ReactoryBaseInputTemplate(props: BaseInputTemplateProps): React.
       value={value ?? ''}
       type={isMultiline ? undefined : inputType}
       multiline={isMultiline}
-      rows={isMultiline ? (rowsOption ?? 4) : undefined}
+      rows={multilineRows.rows}
+      minRows={multilineRows.minRows}
+      maxRows={multilineRows.maxRows}
       required={required}
       disabled={disabled === true || readonly === true}
       autoFocus={autofocus}
