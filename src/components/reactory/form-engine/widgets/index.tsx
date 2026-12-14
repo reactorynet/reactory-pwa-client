@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { getTemplate } from '@rjsf/utils';
 import type { WidgetProps } from '@rjsf/utils';
 import { adaptWidget } from '../registry/widgetAdapter';
 
@@ -60,6 +61,15 @@ export const HiddenWidget: React.FC<WidgetProps> = ({ id, name, value }) => (
   <input type="hidden" id={id} name={name} value={value ?? ''} readOnly />
 );
 HiddenWidget.displayName = 'HiddenWidget';
+
+// rjsf's stock TextareaWidget renders a bare <textarea> outside the theme and
+// ignores everything but `rows`. Going through BaseInputTemplate themes it like
+// the other text inputs and gives it the `maxRows` auto-grow option.
+export const TextareaWidget: React.FC<WidgetProps> = (props) => {
+  const BaseInputTemplate = getTemplate<'BaseInputTemplate'>('BaseInputTemplate', props.registry, props.options);
+  return <BaseInputTemplate {...props} type="textarea" />;
+};
+TextareaWidget.displayName = 'TextareaWidget';
 
 const AdaptedAutoCompleteDropDown = adaptWidget(AutoCompleteDropDownWidget as React.ComponentType<any>, 'AutoCompleteDropDown');
 const AdaptedBarChartWidget = adaptWidget(BarChartWidgetComponent as React.ComponentType<any>, 'BarChartWidget');
@@ -160,6 +170,7 @@ export function reactoryWidgets(): Record<string, React.ComponentType<WidgetProp
     SliderWidget: AdaptedSliderWidget,
     StaticContentWidget: AdaptedStaticContentWidget,
     StepperWidget: AdaptedStepperWidget,
+    TextareaWidget,
     JsonEditorWidget: AdaptedJsonEditorWidget,
     JSONEditorWidget: AdaptedJsonEditorWidget,
     EditableTableWidget: AdaptedEditableTableWidget,

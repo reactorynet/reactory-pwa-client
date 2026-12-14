@@ -133,9 +133,11 @@ export const CliCommandStepDefinition: StepDefinition = {
       'ui:help': 'The command to run. ${...} expressions are resolved.'
     },
     args: {
+      // Arguments are often whole scripts (node -e, python -c), so each one
+      // grows with its content up to 100 rows and scrolls beyond that.
       items: {
         'ui:widget': 'textarea',
-        'ui:options': { rows: 2 }
+        'ui:options': { rows: 1, maxRows: 100, inputProps: { style: { fontFamily: 'monospace' } } }
       },
       'ui:help': 'Appended to the command, each shell-escaped. ${...} expressions are resolved.'
     },
@@ -168,7 +170,7 @@ export const CliCommandStepDefinition: StepDefinition = {
     },
     stdin: {
       'ui:widget': 'textarea',
-      'ui:options': { rows: 3 },
+      'ui:options': { rows: 3, maxRows: 100, inputProps: { style: { fontFamily: 'monospace' } } },
       'ui:help': 'Written to the command standard input. ${...} expressions are resolved.'
     },
     output: {
