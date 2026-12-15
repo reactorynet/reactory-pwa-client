@@ -6,17 +6,23 @@ type MutationOptions = { variables?: Record<string, unknown> };
 // Routed by document text so each test can answer per operation.
 const mockMutate = jest.fn<Promise<{ data: Record<string, unknown> }>, [string, MutationOptions]>();
 const mockRefetch = jest.fn().mockResolvedValue({});
+// The sign-in support query is separate and best effort; its refetches are counted apart.
+const mockSupportRefetch = jest.fn().mockResolvedValue({});
+let mockSupportData: Record<string, unknown> | undefined;
 
 // Mock @apollo/client before importing the hook.
 jest.mock('@apollo/client', () => ({
   gql: (strings: TemplateStringsArray, ...values: unknown[]) =>
     strings.reduce((doc, part, i) => doc + part + (i < values.length ? String(values[i]) : ''), ''),
-  useQuery: jest.fn(() => ({
-    loading: false,
-    error: undefined,
-    data: { ReactorProviders: [], ReactorUserProviderAuth: [] },
-    refetch: mockRefetch,
-  })),
+  useQuery: jest.fn((doc: string) =>
+    String(doc).includes('ReactorUserProviderSignInSupport')
+      ? { loading: false, error: undefined, data: mockSupportData, refetch: mockSupportRefetch }
+      : {
+          loading: false,
+          error: undefined,
+          data: { ReactorProviders: [], ReactorUserProviderAuth: [] },
+          refetch: mockRefetch,
+        }),
   useMutation: jest.fn((doc: string) => [
     (options: MutationOptions) => mockMutate(doc, options),
     { loading: false },
@@ -43,6 +49,8 @@ describe('useProviders', () => {
     mockMutate.mockReset();
     mockMutate.mockImplementation(defaultMutate);
     mockRefetch.mockClear();
+    mockSupportRefetch.mockClear();
+    mockSupportData = undefined;
     store = {};
     const lsMock: Storage = {
       get length() { return Object.keys(store).length; },
@@ -392,6 +400,46 @@ describe('useProviders', () => {
       ['no error', undefined, false],
     ])('recognises %s', (_name, error, expected) => {
       expect(isUnknownFieldError(error)).toBe(expected);
+    });
+  });
+  describe('sign-in support', () => {
+    it('asks for it apart from the auth status, without the cache, and merges it in', () => {
+      (useQuery as jest.Mock).mockImplementation((doc: string, options?: { fetchPolicy?: string }) => {
+        if (String(doc).includes('ReactorUserProviderSignInSupport')) {
+          expect(options?.fetchPolicy).toBe('no-cache');
+          return {
+            loading: false,
+            data: { ReactorUserProviderAuth: [{ provider: 'bedrock-eu', signInSupported: true }] },
+            refetch: mockSupportRefetch,
+          };
+        }
+        return {
+          loading: false,
+          data: {
+            ReactorProviders: [],
+            ReactorUserProviderAuth: [
+              { provider: 'bedrock-eu', configured: true, isDefault: false, isAppDefault: false, signedIn: false },
+              { provider: 'openai', configured: true, isDefault: true, isAppDefault: false },
+            ],
+          },
+          refetch: mockRefetch,
+        };
+      });
+      const { result } = renderHook(() => useProviders());
+
+      expect(result.current.getAuthStatus('bedrock-eu')).toMatchObject({ signedIn: false, signInSupported: true });
+      expect(result.current.getAuthStatus('openai')?.signInSupported).toBeUndefined();
+    });
+
+    it('leaves the auth status alone when the server does not know the field', () => {
+      const status = { provider: 'gateway', configured: true, isDefault: false, isAppDefault: false, signedIn: true };
+      (useQuery as jest.Mock).mockImplementation((doc: string) =>
+        String(doc).includes('ReactorUserProviderSignInSupport')
+          ? { loading: false, data: undefined, error: { message: 'Cannot query field "signInSupported"' }, refetch: mockSupportRefetch }
+          : { loading: false, data: { ReactorProviders: [], ReactorUserProviderAuth: [status] }, refetch: mockRefetch }
+      );
+      const { result } = renderHook(() => useProviders());
+      expect(result.current.providerAuthStatuses).toEqual([status]);
     });
   });
 });

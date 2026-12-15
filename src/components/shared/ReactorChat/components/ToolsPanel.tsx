@@ -564,6 +564,19 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
                       }}
                       sx={{ fontSize: '0.65rem', height: 20 }}
                     />
+                  ) : provider.authMethod === 'AWS_SIGV4' && authStatus?.signInSupported && !authStatus.signedIn ? (
+                    // The server's AWS SSO sign-in has ended: requests fail until someone signs in.
+                    <Chip
+                      label={il8n?.t('reactor.client.providers.auth.status.awsSignedOut', { defaultValue: 'AWS sign-in ended' })}
+                      size="small"
+                      color="warning"
+                      variant="outlined"
+                      onClick={() => {
+                        setConfigProviderId(provider.id);
+                        setConfigDialogOpen(true);
+                      }}
+                      sx={{ fontSize: '0.65rem', height: 20 }}
+                    />
                   ) : provider.authMethod === 'AWS_SIGV4' ? (
                     // Signed with the server's AWS credentials: nothing for the user to set.
                     <Chip

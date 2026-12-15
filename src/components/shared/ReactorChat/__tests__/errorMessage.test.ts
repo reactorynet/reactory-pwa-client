@@ -1,4 +1,4 @@
-import { chatErrorMessage } from '../errorMessage';
+import { chatErrorMessage, chatErrorSignIn } from '../errorMessage';
 
 const FALLBACK = 'An unexpected error occurred';
 
@@ -59,5 +59,35 @@ describe('chatErrorMessage', () => {
     const text = chatErrorMessage(value);
     expect(text).toBe(FALLBACK);
     expect(text).not.toContain('[object Object]');
+  });
+});
+
+describe('chatErrorSignIn', () => {
+  const signIn = { providerId: 'bedrock-eu', method: 'AWS_SSO' };
+
+  it('reads the provider to sign in to from an SSE `error` event', () => {
+    const sseErrorEvent = {
+      type: 'error',
+      data: { code: 'MESSAGE_ERROR', message: 'Could not load AWS credentials', details: { recoverable: true, signIn } },
+    };
+    expect(chatErrorSignIn(sseErrorEvent)).toEqual(signIn);
+  });
+
+  it('reads it from the send request error response, whose details are the provider error', () => {
+    const response = {
+      __typename: 'ReactorErrorResponse',
+      code: 'MESSAGE_ERROR',
+      message: 'Could not load AWS credentials',
+      details: { message: 'Could not load AWS credentials', meta: { signIn }, code: 'AI-PROVIDER-500' },
+    };
+    expect(chatErrorSignIn(response)).toEqual(signIn);
+    expect(chatErrorSignIn({ message: 'x', meta: { signIn } })).toEqual(signIn);
+  });
+
+  it('finds nothing for an error a sign-in does not fix, or a malformed hint', () => {
+    expect(chatErrorSignIn(new Error('quota exceeded'))).toBeNull();
+    expect(chatErrorSignIn({ data: { details: { signIn: { providerId: '' } } } })).toBeNull();
+    expect(chatErrorSignIn({ data: { details: { signIn: 'bedrock-eu' } } })).toBeNull();
+    expect(chatErrorSignIn(null)).toBeNull();
   });
 });

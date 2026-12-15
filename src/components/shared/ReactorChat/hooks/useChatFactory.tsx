@@ -16,7 +16,17 @@ import {
 import useStreamRecovery, { StreamRecoveryReason, StreamRecoveryResyncResult } from './useStreamRecovery';
 import { resyncConversationFromServer } from './conversationResync';
 import { chatShellBus } from '../components/Shell/chatShellBus';
-import { chatErrorMessage } from '../errorMessage';
+import { chatErrorMessage, chatErrorSignIn } from '../errorMessage';
+
+/**
+ * A `ReactorErrorResponse` as an Error that keeps its code and details. The details can name
+ * a sign-in that fixes the failure (`chatErrorSignIn`), which `new Error(message)` dropped.
+ */
+const errorFromResponse = (response: any): Error =>
+  Object.assign(new Error(response?.message || 'An error occurred'), {
+    code: response?.code,
+    details: response?.details,
+  });
 import {
   CHAT_LIST_MAX_ROWS,
   ChatListFilter,
@@ -1290,7 +1300,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           });
           setIsStreaming(false);
           setWaitingForResponse(false);
-          reportTurnFailure(new Error(resp.message));
+          reportTurnFailure(errorFromResponse(resp));
           setAgentBusy(false);
           return;
         }
@@ -1332,7 +1342,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
                 });
                 setIsStreaming(false);
                 setWaitingForResponse(false);
-                reportTurnFailure(new Error((sseResp as any).message));
+                reportTurnFailure(errorFromResponse(sseResp));
                 setAgentBusy(false);
                 return;
               }
@@ -2992,6 +3002,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
     // Application/logic errors: show as a dismissible system-style error message.
     // Deduplicate: if the last message is an error with the same content, increment its counter.
+    // `signIn` lets the card offer the sign-in that fixes the failure (an expired AWS session).
+    const signIn = chatErrorSignIn(error);
     setChatState((prevState) => {
       const history = [...prevState.history];
       const lastMsg = history.length > 0 ? history[history.length - 1] : null;
@@ -3002,6 +3014,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           ...lastMsg,
           errorCount: ((lastMsg as any).errorCount || 1) + 1,
           timestamp: new Date(),
+          ...(signIn ? { signIn } : {}),
         };
       } else {
         // New error — add as a system-style error message
@@ -3017,6 +3030,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           audio: null,
           sessionId: chatState.id,
           errorCount: 1,
+          ...(signIn ? { signIn } : {}),
         } as any);
       }
 
@@ -4193,7 +4207,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       if ((resp as any).__typename === 'ReactorErrorResponse') {
         setIsStreaming(false);
         setWaitingForResponse(false);
-        reportTurnFailure(new Error((resp as any).message));
+        reportTurnFailure(errorFromResponse(resp));
         return;
       }
 

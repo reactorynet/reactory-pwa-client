@@ -8,6 +8,8 @@ import { jsonToYaml, getChatMessageCommentContextId, applyDomHighlights } from '
 import { Comments, ReactoryCommentItem } from '@reactory/client-core/components/shared/Comments/Comments';
 import { useLazyFetchOnVisible } from './useLazyFetchOnVisible';
 import TextToSpeechButton from '../components/TextToSpeechButton';
+import { ProviderSignInPrompt } from '../components/ProviderSignIn';
+import type { ProviderSignInChallenge, ProviderSignInResult } from './useProviders';
 
 const isProcessingMessage = (message: UXChatMessage) =>
   message.role === 'assistant' && message.content === 'Processing...';
@@ -388,6 +390,12 @@ const ChatList = (props: {
   onCopyMessage?: (message: UXChatMessage) => void,
   onDismissError?: (message: UXChatMessage) => void,
   onDeleteToolCall?: (message: UXChatMessage, callId: string) => void,
+  /**
+   * Start and poll a provider sign-in. With both, an error card whose failure a sign-in
+   * fixes (an expired AWS SSO session) shows the sign-in code and link.
+   */
+  onProviderSignInStart?: (providerId: string) => Promise<ProviderSignInChallenge>,
+  onProviderSignInPoll?: (providerId: string) => Promise<ProviderSignInResult>,
   /**
    * Maximum number of display items rendered at once. Defaults to
    * DEFAULT_RENDERED_ITEMS. Older items are revealed by the "show earlier"
@@ -2113,6 +2121,27 @@ const ChatList = (props: {
                             {message.content}
                           </Typography>
                         </Box>
+                        {(message as any).signIn?.providerId && props.onProviderSignInStart && props.onProviderSignInPoll && (
+                          <Box sx={{ px: 0.5, pt: 0.5 }}>
+                            <ProviderSignInPrompt
+                              providerId={(message as any).signIn.providerId}
+                              startSignIn={props.onProviderSignInStart}
+                              pollSignIn={props.onProviderSignInPoll}
+                              onRetry={onRetryMessage ? () => {
+                                // The request that failed: the last user message before this card.
+                                const at = messages.indexOf(message);
+                                const failed = messages
+                                  .slice(0, at >= 0 ? at : messages.length)
+                                  .reverse()
+                                  .find((candidate) => candidate.role === 'user');
+                                if (failed) onRetryMessage(failed);
+                              } : undefined}
+                              Material={Material}
+                              t={(key, defaultValue, params) =>
+                                reactory?.i18n?.t?.(key, { defaultValue, ...params }) ?? defaultValue}
+                            />
+                          </Box>
+                        )}
                       </Box>
                     </Grid>
                   </Grid>

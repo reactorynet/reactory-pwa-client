@@ -811,6 +811,78 @@ describe('ProviderConfigDialog', () => {
       });
       expect(onTest).toHaveBeenCalledWith('bedrock-eu', 'eu.amazon.nova-micro-v1:0');
     });
+
+    it('offers no sign-in when the server credentials do not come from AWS SSO', () => {
+      renderDialog({
+        provider: awsProvider,
+        authStatus: { provider: 'bedrock-eu', configured: true, isDefault: false, isAppDefault: false, signInSupported: false },
+        reactory: makeReactory(true),
+      });
+      expect(screen.queryByRole('button', { name: 'Sign in to AWS' })).not.toBeInTheDocument();
+      expect(screen.queryByText(/AWS sign-in has ended/)).not.toBeInTheDocument();
+    });
+
+    describe('with an AWS SSO profile', () => {
+      const awsStatus = (signedIn: boolean): ProviderAuthStatus => ({
+        provider: 'bedrock-eu',
+        authMethod: 'AWS_SIGV4',
+        configured: true,
+        isDefault: false,
+        isAppDefault: false,
+        signedIn,
+        signInSupported: true,
+      });
+      const awsChallenge = { ...challenge, providerId: 'bedrock-eu', userCode: 'AWSC-ODE1' };
+
+      beforeEach(() => {
+        jest.useFakeTimers();
+        jest.setSystemTime(new Date('2030-01-01T00:00:00.000Z'));
+      });
+
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it('lets an administrator sign the server in again, then says it is signed in', async () => {
+        const onSignInPoll = jest
+          .fn<Promise<ProviderSignInResult>, [string]>()
+          .mockResolvedValueOnce({ state: 'COMPLETE', auth: { ...awsStatus(true) } });
+        const { props } = renderDialog({
+          provider: awsProvider,
+          authStatus: awsStatus(false),
+          reactory: makeReactory(true),
+          onSignInStart: jest.fn().mockResolvedValue(awsChallenge),
+          onSignInPoll,
+        });
+        expect(screen.getByText(/AWS sign-in has ended/)).toBeInTheDocument();
+
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Sign in to AWS' }));
+        });
+        expect(props.onSignInStart).toHaveBeenCalledWith('bedrock-eu');
+        expect(screen.getByText('AWSC-ODE1')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Open sign-in page' })).toHaveAttribute('href', awsChallenge.verificationUriComplete);
+
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(5000);
+        });
+        expect(onSignInPoll).toHaveBeenCalledWith('bedrock-eu');
+        expect(screen.getByText('The server is signed in to AWS.')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Test connection' })).toBeInTheDocument();
+      });
+
+      it('tells a user who is not an administrator that an administrator has to sign in', () => {
+        renderDialog({ provider: awsProvider, authStatus: awsStatus(false), reactory: makeReactory(false) });
+        expect(screen.queryByRole('button', { name: 'Sign in to AWS' })).not.toBeInTheDocument();
+        expect(screen.getByText(/An administrator has to sign in/)).toBeInTheDocument();
+      });
+
+      it('says the server is signed in when it is', () => {
+        renderDialog({ provider: awsProvider, authStatus: awsStatus(true), reactory: makeReactory(true) });
+        expect(screen.getByText('The server is signed in to AWS.')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Sign in to AWS' })).not.toBeInTheDocument();
+      });
+    });
   });
 
   describe('Test connection', () => {

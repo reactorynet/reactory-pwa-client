@@ -204,6 +204,29 @@ describe('ReactorChat error cards', () => {
     expect(JSON.stringify(result.current.chatState.history)).not.toContain('[object Object]');
   });
 
+  it('keeps the sign-in the server offers with the card, from either arrival', async () => {
+    // An expired AWS SSO session: the card offers the sign-in that fixes it.
+    const signIn = { providerId: 'bedrock-eu', method: 'AWS_SSO' };
+    const { result } = renderChat();
+    await flush();
+
+    act(() => latest().emit('error', 'sess-1', {
+      ...sseErrorData(PROVIDER_MESSAGE),
+      details: { conversationId: 'sess-1', recoverable: true, signIn },
+    }));
+    expect((errorCards(result)[0] as { signIn?: unknown }).signIn).toEqual(signIn);
+
+    const second = renderChat();
+    await flush();
+    second.result.current.chatState.history.length = 0;
+    graph.sendMessage.mockResolvedValueOnce({
+      ...errorResponse(PROVIDER_MESSAGE),
+      details: { message: PROVIDER_MESSAGE, meta: { signIn } },
+    });
+    await act(async () => { await second.result.current.sendMessage('hello', 'sess-1'); });
+    expect((errorCards(second.result)[0] as { signIn?: unknown }).signIn).toEqual(signIn);
+  });
+
   it('shows one card when the SSE event arrives before the error response', async () => {
     const { result } = renderChat();
     await flush();
