@@ -31,3 +31,39 @@ export const chatErrorMessage = (error: unknown): string => {
   const code = textOf(fieldOf(error, 'code')) ?? textOf(fieldOf(data, 'code'));
   return code ? `${FALLBACK_MESSAGE} (${code})` : FALLBACK_MESSAGE;
 };
+
+/** A provider the user can sign in to from the error card, because that fixes the failure. */
+export interface ChatErrorSignIn {
+  providerId: string;
+  method?: string;
+}
+
+const signInOf = (value: unknown): ChatErrorSignIn | null => {
+  const providerId = textOf(fieldOf(value, 'providerId'));
+  if (!providerId) return null;
+  const method = textOf(fieldOf(value, 'method'));
+  return method ? { providerId, method } : { providerId };
+};
+
+/**
+ * The sign-in a failed chat turn offers, if any: the server names the provider when signing
+ * in again fixes the failure (an expired AWS SSO session). It arrives in the SSE `error`
+ * event's `data.details.signIn`, or with the send request's error response, whose
+ * `details` is the provider error (`meta.signIn`).
+ */
+export const chatErrorSignIn = (error: unknown): ChatErrorSignIn | null => {
+  const data = fieldOf(error, 'data');
+  const details = fieldOf(error, 'details');
+  const candidates = [
+    fieldOf(fieldOf(data, 'details'), 'signIn'),
+    fieldOf(details, 'signIn'),
+    fieldOf(fieldOf(details, 'meta'), 'signIn'),
+    fieldOf(fieldOf(error, 'meta'), 'signIn'),
+    fieldOf(error, 'signIn'),
+  ];
+  for (const candidate of candidates) {
+    const signIn = signInOf(candidate);
+    if (signIn) return signIn;
+  }
+  return null;
+};

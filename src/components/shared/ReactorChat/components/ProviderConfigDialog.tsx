@@ -11,6 +11,9 @@ import type {
   SaveProviderAuthInput,
 } from '../hooks/useProviders';
 import { useProviderDeviceSignIn } from '../hooks/useProviderDeviceSignIn';
+import { SignInChallengeView, safeVerificationUrl, signInFailureText } from './ProviderSignIn';
+
+export { safeVerificationUrl };
 
 export type ProviderAuthScope = 'session' | 'account' | 'app';
 
@@ -71,16 +74,6 @@ const hasStoredSecret = (field: ProviderCredentialField, status?: ProviderAuthSt
   return field.name === 'apiKey' && Boolean(status?.maskedKeyHint);
 };
 
-/** Only an https: URL from the IdP is rendered as a link, never javascript: or data:. */
-export const safeVerificationUrl = (url?: string | null): string | null => {
-  if (!url) return null;
-  try {
-    return new URL(url).protocol === 'https:' ? url : null;
-  } catch {
-    return null;
-  }
-};
-
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
@@ -118,7 +111,6 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
     FormControlLabel,
     Checkbox,
     Alert,
-    CircularProgress,
   } = Material.MaterialCore;
 
   const t = (key: string, defaultValue: string, params?: Record<string, unknown>): string =>
@@ -146,9 +138,13 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
   const [testResult, setTestResult] = useState<ProviderTestResult | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  // An AWS provider whose profile uses AWS SSO: an administrator can renew the server's
+  // sign-in here, through the same start/poll API as an OAuth device sign-in.
+  const awsSignIn = authMethod === 'AWS_SIGV4' && authStatus?.signInSupported === true;
+
   const signIn = useProviderDeviceSignIn({
     providerId,
-    active: open && authMethod === 'OAUTH_DEVICE',
+    active: open && (authMethod === 'OAUTH_DEVICE' || awsSignIn),
     startSignIn: onSignInStart,
     pollSignIn: onSignInPoll,
   });
@@ -191,7 +187,7 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
     setActionError(message);
   };
 
-  const signedIn = authMethod === 'OAUTH_DEVICE' && (signIn.phase === 'complete' || authStatus?.signedIn === true);
+  const signedIn = (authMethod === 'OAUTH_DEVICE' || awsSignIn) && (signIn.phase === 'complete' || authStatus?.signedIn === true);
   const signedInAs = signIn.auth?.signedInAs ?? authStatus?.signedInAs ?? null;
   const sessionExpiresAt = signIn.auth?.sessionExpiresAt ?? authStatus?.sessionExpiresAt ?? null;
 
@@ -433,63 +429,10 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
     }
 
     if (signIn.phase === 'waiting' && signIn.challenge) {
-      const { challenge } = signIn;
-      const signInUrl = safeVerificationUrl(challenge.verificationUriComplete)
-        ?? safeVerificationUrl(challenge.verificationUri);
-      return (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, alignItems: 'flex-start' }}>
-          <Typography variant="body2">
-            {t('reactor.client.providers.auth.deviceInstructions', 'Open the sign-in page and enter this code:')}
-          </Typography>
-          <Typography
-            variant="h5"
-            sx={{ fontFamily: 'monospace', letterSpacing: '0.2em', userSelect: 'all' }}
-          >
-            {challenge.userCode}
-          </Typography>
-          {signInUrl ? (
-            <Button
-              variant="contained"
-              size="small"
-              component="a"
-              href={signInUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {t('reactor.client.providers.auth.openSignInPage', 'Open sign-in page')}
-            </Button>
-          ) : (
-            <Alert severity="warning">
-              {t(
-                'reactor.client.providers.auth.unsafeSignInUrl',
-                'The sign-in page address is not a secure https link. Ask your administrator to check the provider.'
-              )}
-            </Alert>
-          )}
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <CircularProgress size={16} />
-            <Typography variant="caption" color="text.secondary">
-              {t('reactor.client.providers.auth.waitingForSignIn', 'Waiting for you to finish signing in...')}
-            </Typography>
-          </Box>
-          <Button size="small" onClick={signIn.reset}>
-            {t('reactor.client.providers.auth.cancelSignIn', 'Cancel sign-in')}
-          </Button>
-        </Box>
-      );
+      return <SignInChallengeView challenge={signIn.challenge} onCancel={signIn.reset} Material={Material} t={t} />;
     }
 
-    const failureMessage = (() => {
-      if (!signIn.failure) return null;
-      if (signIn.failure.message) return signIn.failure.message;
-      if (signIn.failure.state === 'EXPIRED') {
-        return t('reactor.client.providers.auth.signInExpired', 'The sign-in code expired. Start again.');
-      }
-      if (signIn.failure.state === 'DENIED') {
-        return t('reactor.client.providers.auth.signInDenied', 'Sign-in was declined.');
-      }
-      return t('reactor.client.providers.auth.signInError', 'Sign-in failed.');
-    })();
+    const failureMessage = signInFailureText(signIn.failure, t);
 
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, alignItems: 'flex-start' }}>
@@ -513,7 +456,56 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
   };
 
   // AWS_SIGV4 (Amazon Bedrock): the server signs requests with its own AWS
-  // credentials, so there is nothing for a user to enter; the test calls AWS.
+  // credentials, so there is nothing for a user to enter; the test calls AWS. When those
+  // credentials come from an AWS SSO profile, an administrator can renew the sign-in here.
+  const renderAwsSignIn = () => {
+    if (signedIn) {
+      return (
+        <>
+          <Typography variant="body2">
+            {t('reactor.client.providers.auth.awsSignedIn', 'The server is signed in to AWS.')}
+          </Typography>
+          {sessionExpiresAt && (
+            <Typography variant="caption" color="text.secondary">
+              {t('reactor.client.providers.auth.sessionExpires', 'Sign-in valid until {{date}}', {
+                date: new Date(sessionExpiresAt).toLocaleString(),
+              })}
+            </Typography>
+          )}
+        </>
+      );
+    }
+    if (signIn.phase === 'waiting' && signIn.challenge) {
+      return <SignInChallengeView challenge={signIn.challenge} onCancel={signIn.reset} Material={Material} t={t} />;
+    }
+    const failureMessage = signInFailureText(signIn.failure, t);
+    return (
+      <>
+        <Typography variant="body2">
+          {t(
+            'reactor.client.providers.auth.awsSignedOut',
+            "The server's AWS sign-in has ended, so requests to this provider fail until someone signs in again."
+          )}
+        </Typography>
+        {failureMessage && <Alert severity="error">{failureMessage}</Alert>}
+        {isAdmin ? (
+          <Button
+            variant="contained"
+            size="small"
+            onClick={() => { void signIn.start(); }}
+            disabled={signIn.phase === 'starting' || !onSignInStart || !onSignInPoll}
+          >
+            {t('reactor.client.providers.auth.awsSignIn', 'Sign in to AWS')}
+          </Button>
+        ) : (
+          <Typography variant="caption" color="text.secondary">
+            {t('reactor.client.providers.auth.awsSignInAdmin', 'An administrator has to sign in: the sign-in applies to everyone using this provider.')}
+          </Typography>
+        )}
+      </>
+    );
+  };
+
   const renderAws = () => (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, alignItems: 'flex-start' }}>
       <Typography variant="body2">
@@ -522,6 +514,7 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
           "This provider uses the server's AWS credentials. There is nothing to enter here; an administrator sets its region and role."
         )}
       </Typography>
+      {awsSignIn && renderAwsSignIn()}
       {renderTestButton()}
     </Box>
   );
