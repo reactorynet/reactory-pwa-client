@@ -50,6 +50,21 @@ const getDefaultOptionsFromSchema = (schema: Reactory.Schema.IArraySchema, uiSch
   };
 };
 
+/** A date at midnight UTC stands for its day; other dates keep their time. Anything else is a category label. */
+export const formatTick = (value: unknown): string => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(T|$)/.test(value)) return String(value ?? '');
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const day = { day: 'numeric', month: 'short' } as const;
+  return date.getTime() % 86_400_000 === 0
+    ? date.toLocaleDateString(undefined, { ...day, timeZone: 'UTC' })
+    : date.toLocaleString(undefined, { ...day, hour: '2-digit', minute: '2-digit' });
+};
+
+/** Whether any line has a value to draw. A row of nulls is "not measured", not zero. */
+export const hasValues = (data: unknown, keys: string[]): boolean =>
+  Array.isArray(data) && data.some((row) => keys.some((key) => row?.[key] !== null && row?.[key] !== undefined));
+
 const defaultData = [
   { name: 'A', value: 0 },
   { name: 'B', value: 0 },
@@ -62,7 +77,7 @@ const CustomTooltip = ({ active, payload, label, reactory }) => {
   if (active) {
     return (
       <Paper square variant={'outlined'} style={{ padding: '8px' }}>
-        <Typography>{label}</Typography>
+        <Typography>{formatTick(label)}</Typography>
         {payload && payload.map((item, idx) => (
           <Typography key={idx}>{`${item.name} : ${reactory.utils.humanNumber(item.value)}`}</Typography>
         ))}
@@ -84,6 +99,9 @@ const LineChartWidget = (props) => {
 
   let { line, series = [], xAxis, yAxis = {}, bounds } = options;
   const data = chartData;
+  const emptyText: string | undefined = uiSchema?.['ui:options']?.emptyText;
+  const lines = series.length > 0 ? series : [line];
+  const isEmpty = Boolean(emptyText) && !hasValues(formData, lines.map((l: any) => l.dataKey));
 
   return (
     <Box
@@ -91,7 +109,7 @@ const LineChartWidget = (props) => {
         padding: 2,
         backgroundColor: 'background.paper'
       }}>
-      {schema?.title && (
+      {schema?.title && uiSchema?.['ui:options']?.showTitle !== false && (
         <Typography variant="h6" sx={{ mb: 1 }}>{schema.title}</Typography>
       )}
       {schema?.description && (
@@ -102,10 +120,13 @@ const LineChartWidget = (props) => {
             mb: 2
           }}>{schema.description}</Typography>
       )}
+      {isEmpty ? (
+        <Typography variant="body2" sx={{ color: 'text.secondary' }}>{emptyText}</Typography>
+      ) : (
       <ResponsiveContainer height={bounds?.height ?? 400} width="95%">
         <ComposedChart width={bounds?.width ?? 640} height={bounds?.height ?? 400} data={data}>
-          <XAxis {...xAxis} />
-          <YAxis {...yAxis} />
+          <XAxis tickFormatter={formatTick} minTickGap={24} {...xAxis} />
+          <YAxis allowDecimals={uiSchema?.['ui:options']?.allowDecimals !== false} {...yAxis} />
           {/*@ts-ignore - Recharts types are not fully compatible with MUI theme*/}
           <Tooltip content={<CustomTooltip reactory={reactory} />}/>
           <Legend />
@@ -115,6 +136,7 @@ const LineChartWidget = (props) => {
           {series.length > 0 && series.map((l, k) => <Line {...l} key={k} />)}
         </ComposedChart>
       </ResponsiveContainer>
+      )}
     </Box>
   );
 };

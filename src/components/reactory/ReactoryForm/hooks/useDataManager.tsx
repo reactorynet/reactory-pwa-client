@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { v4 } from "uuid";
 import { ApolloQueryResult } from '@apollo/client'
 import {
@@ -15,6 +15,7 @@ import { useReactory } from "@reactory/client-core/api";
 import { deepEquals } from "@reactory/client-core/components/util";
 import { useDataManagerProvider } from "../DataManagers";
 import { useUISchema } from "./useUISchema";
+import { isOwnChange } from "./ownChange";
 import { Button, Icon } from "@mui/material";
 import { Schema } from "ajv";
 import { get } from "lodash";
@@ -108,6 +109,9 @@ export const useDataManager: ReactoryFormDataManagerHook<any> = (
   const [ errorSchema, setErrorSchema] = useState<any>({});
   const [ lastDataFetch, setLastQueryExecution] = useState(null);
   const [ version, setVersion ] = useState(0);
+  // The edit last reported to a parent form, and the inputs data was last loaded for.
+  const reportedRef = useRef<unknown>(undefined);
+  const loadedForRef = useRef<{ definition: unknown; formId: unknown; props: any } | null>(null);
 
   const { schema } = formDefinition;
 
@@ -319,6 +323,7 @@ export const useDataManager: ReactoryFormDataManagerHook<any> = (
       // live change notifications (e.g. the Form Editor) never received them.
       const consumerOnChange = (props as any)?.props?.onChange;
       if (typeof consumerOnChange === 'function') {
+        reportedRef.current = nextFormData;
         try {
           consumerOnChange(nextFormData, nextErrorSchema, nextErrors);
         } catch (consumerErr) {
@@ -438,6 +443,16 @@ export const useDataManager: ReactoryFormDataManagerHook<any> = (
   }, [isDirty]);
 
   useEffect(() => {
+    const loadedFor = loadedForRef.current;
+    loadedForRef.current = { definition: formDefinition, formId: props.formId, props: props.props };
+    if (
+      loadedFor !== null &&
+      loadedFor.definition === formDefinition &&
+      loadedFor.formId === props.formId &&
+      isOwnChange(loadedFor.props, (props as any).props, reportedRef.current)
+    ) {
+      return;
+    }
     if (formDefinition.__complete__ === true) {
       //debugger;
       //if (!isDataLoading) { 

@@ -411,6 +411,13 @@ describe('selectVisibleProperties', () => {
     expect(visible.map((p) => p.name)).toEqual(['tickets']);
   });
 
+  it('reads widths nested under `size`, the MUI Grid v2 spelling', () => {
+    expect(buildGridSpans([{ a: { size: { xs: 12, md: 4 } }, b: { size: 6 } }])).toEqual({
+      a: { xs: 'span 12', md: 'span 4' },
+      b: 'span 6',
+    });
+  });
+
   it('renders all non-hidden properties when no layout is present', () => {
     const visible = selectVisibleProperties(props, {}, false, undefined, {
       formData: {},

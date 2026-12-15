@@ -73,6 +73,14 @@ export function isFieldHidden(
   return false;
 }
 
+/**
+ * A `${...}` template in `ui:options.title` or `.description` is the widget's to
+ * fill in (CardWidget, LabelWidget), but rjsf also reads those options as the
+ * field's own label and description. Only the widget can render it, so the field
+ * must not print the template text.
+ */
+const isTemplate = (value: unknown): boolean => typeof value === 'string' && value.includes('${');
+
 export function ReactoryFieldTemplate(props: FieldTemplateProps): React.ReactElement | null {
   const {
     id,
@@ -128,7 +136,7 @@ export function ReactoryFieldTemplate(props: FieldTemplateProps): React.ReactEle
   // `'ui:title': { jss: {...} }` arrives here as an object. Rendering it throws;
   // coerce to a string and fall back to the schema title. See renderableTitle.
   const renderableLabel =
-    toRenderableTitle(label) ?? toRenderableTitle((schema as { title?: unknown } | undefined)?.title);
+    (isTemplate(label) ? undefined : toRenderableTitle(label)) ?? toRenderableTitle((schema as { title?: unknown } | undefined)?.title);
   const showLabel = displayLabel !== false && Boolean(renderableLabel);
 
   const labelStyle: React.CSSProperties = {
@@ -158,7 +166,8 @@ export function ReactoryFieldTemplate(props: FieldTemplateProps): React.ReactEle
     </label>
   ) : null;
 
-  const descriptionNode = description ? (
+  const rawDescription = (props as { rawDescription?: unknown }).rawDescription;
+  const descriptionNode = description && !isTemplate(rawDescription) ? (
     <div className="field-description" style={{ ...helperStyle, color: theme.palette.text.secondary }}>
       {description}
     </div>

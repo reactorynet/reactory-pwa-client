@@ -71,15 +71,18 @@ const CardWidget = (props: any) => {
     }
   }
 
-  if (cardData?.title?.indexOf('${') > -1) {
+  const isTemplate = (value: unknown): value is string => typeof value === 'string' && value.includes('${');
+
+  if (isTemplate(cardData.title)) {
     cardData.title = reactory.utils.template(cardData.title)(props);
   }
 
-  if (cardData?.description?.indexOf('${') > -1) {
+  if (isTemplate(cardData.description)) {
     cardData.description = reactory.utils.template(cardData.description)(props);
   }
 
-  if (cardData?.value?.indexOf('${') > -1) {
+  // The value can be a number or a boolean.
+  if (isTemplate(cardData.value)) {
     cardData.value = reactory.utils.template(cardData.value)(props);
   }
 

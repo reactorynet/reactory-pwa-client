@@ -87,8 +87,11 @@ export function ReactoryBaseInputTemplate(props: BaseInputTemplateProps): React.
     onBlur,
     onFocus,
     onChangeOverride,
+    // FieldTemplate draws the label. Passed on, MUI draws it again, over the value.
+    label: _label,
+    hideLabel: _hideLabel,
     ...rest
-  } = props as BaseInputTemplateProps & { type?: string };
+  } = props as BaseInputTemplateProps & { type?: string; label?: string; hideLabel?: boolean };
 
   const theme = useTheme();
   const uiOptions = ((uiSchema as Record<string, any> | undefined)?.['ui:options'] ?? {}) as Record<string, any>;

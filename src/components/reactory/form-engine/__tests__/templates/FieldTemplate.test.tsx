@@ -312,4 +312,21 @@ describe('ReactoryFieldTemplate', () => {
       expect(wrapper.getAttribute('data-readonly')).toBeNull();
     });
   });
+
+  describe('widget templates', () => {
+    it('does not print a template that only the widget can fill in', () => {
+      render(
+        <ReactoryFieldTemplate
+          {...baseProps({
+            label: '${formData.name}',
+            schema: { type: 'string', title: 'Team' },
+            description: <p>{'${formData.description}'}</p>,
+            rawDescription: '${formData.description}',
+          })}
+        />,
+      );
+      expect(screen.queryByText(/\$\{/)).not.toBeInTheDocument();
+      expect(screen.getByText('Team')).toBeInTheDocument();
+    });
+  });
 });

@@ -44,6 +44,14 @@ const baseProps = (overrides: Record<string, unknown> = {}): BaseInputTemplatePr
     ...overrides,
   }) as unknown as BaseInputTemplateProps;
 
+describe('label', () => {
+  it('leaves the label to FieldTemplate', () => {
+    render(<ReactoryBaseInputTemplate {...baseProps({ label: 'Name', hideLabel: false })} />);
+    expect(screen.queryByText('Name')).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue('Ada')).toBeInTheDocument();
+  });
+});
+
 describe('resolveInputVariant', () => {
   it('prefers ui:options.variant', () => {
     expect(resolveInputVariant({ variant: 'filled' }, 'standard')).toBe('filled');

@@ -40,7 +40,9 @@ import type { ObjectFieldTemplateProps, ObjectFieldTemplatePropertyType } from '
 import { toRenderableTitle } from '../utils/renderableTitle';
 
 type BreakpointSizes = Partial<Record<'xs' | 'sm' | 'md' | 'lg' | 'xl', number>>;
-type GridLayoutRow = Record<string, BreakpointSizes | number>;
+/** MUI Grid v2 nests the breakpoints under `size`; forms use both spellings. */
+type GridItem = BreakpointSizes & { size?: BreakpointSizes | number };
+type GridLayoutRow = Record<string, GridItem | number>;
 
 /**
  * Flatten `ui:grid-layout` rows into a lookup of top-level property name →
@@ -55,7 +57,8 @@ export function buildGridSpans(gridLayout: unknown): Record<string, unknown> {
 
     Object.keys(row).forEach((path) => {
       const topLevel = path.split('.')[0];
-      const size = row[path];
+      const item = row[path];
+      const size = (item && typeof item === 'object' && item.size !== undefined ? item.size : item) as BreakpointSizes | number;
 
       if (typeof size === 'number') {
         spans[topLevel] = `span ${Math.min(Math.max(size, 1), 12)}`;

@@ -1,4 +1,5 @@
 import React, { Fragment, useState, RefObject, PureComponent, useCallback, useMemo, useRef } from 'react'
+import { formFilterKey } from './formFilters';
 import { styled } from '@mui/material/styles';
 import { pullAt, isNil, remove, filter, isArray, throttle, ThrottleSettings } from 'lodash'
 import {
@@ -590,6 +591,8 @@ const ReactoryMaterialTable = (props: ReactoryMaterialTableProps) => {
   const [page, setActivePage] = useState<number>(0);
   const [error, setError] = useState(null);
   const [query, setQuery] = useState<MaterialTableQuery>({ page: 1, pageSize: 10, search: "" });
+  const filterKey = uiOptions.remoteData === true ? formFilterKey(uiOptions.variables, formContext) : '';
+  const lastFilterKeyRef = React.useRef(filterKey);
   const [searchInput, setSearchInput] = useState<string>(searchText);
   const [isClientSidePaged, setIsClientSidePaged] = useState<boolean>(false);
   const [clientPagedTotal, setClientPagedTotal] = useState<number>(0);
@@ -921,7 +924,7 @@ const ReactoryMaterialTable = (props: ReactoryMaterialTableProps) => {
       setIsLoading(false);
     }
     return response;
-  }, [query, formContext.graphql, uiOptions.query, uiOptions.variables, uiOptions.resultMap, uiOptions.disablePaging, formContext.$selectedRows, reactory]);
+  }, [query, filterKey, formContext.graphql, uiOptions.query, uiOptions.variables, uiOptions.resultMap, uiOptions.disablePaging, formContext.$selectedRows, reactory]);
 
   const rows = uiOptions.remoteData === true ? (data?.data || []) : (Array.isArray(formData) ? formData : (data?.data || []));
 
@@ -1315,6 +1318,15 @@ const ReactoryMaterialTable = (props: ReactoryMaterialTableProps) => {
     // avoids pulling large data sets before the user has narrowed the query.
     if (uiOptions.deferInitialLoad === true && query === initialQueryRef.current) {
       return;
+    }
+    // A changed filter starts again at the first page; that change of query
+    // brings this effect back to do the fetch.
+    if (lastFilterKeyRef.current !== filterKey) {
+      lastFilterKeyRef.current = filterKey;
+      if (query.page !== 1) {
+        setQuery((current) => ({ ...current, page: 1 }));
+        return;
+      }
     }
     getData();
   }, [query, getData, uiOptions.remoteData]);
