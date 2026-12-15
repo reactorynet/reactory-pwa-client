@@ -16,6 +16,7 @@ import {
 import useStreamRecovery, { StreamRecoveryReason, StreamRecoveryResyncResult } from './useStreamRecovery';
 import { resyncConversationFromServer } from './conversationResync';
 import { chatShellBus } from '../components/Shell/chatShellBus';
+import { chatErrorMessage } from '../errorMessage';
 import {
   CHAT_LIST_MAX_ROWS,
   ChatListFilter,
@@ -1168,6 +1169,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     // send path re-establishes the stream, so an error from this attempt must be
     // reportable again.
     terminalTransportRef.current = false;
+    turnFailureRef.current = null;
     sessionLogger?.info(`Sending message (${message.length} chars)`, { hasImages: !!images?.length }, 'useChatFactory');
     // Clear any lingering network error when the user tries sending again.
     // `lost` counts too: sending a message is itself a retry, and the send path
@@ -1288,7 +1290,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           });
           setIsStreaming(false);
           setWaitingForResponse(false);
-          onError(new Error(resp.message));
+          reportTurnFailure(new Error(resp.message));
           setAgentBusy(false);
           return;
         }
@@ -1330,7 +1332,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
                 });
                 setIsStreaming(false);
                 setWaitingForResponse(false);
-                onError(new Error((sseResp as any).message));
+                reportTurnFailure(new Error((sseResp as any).message));
                 setAgentBusy(false);
                 return;
               }
@@ -1434,7 +1436,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           if (lastIndex >= 0 && history[lastIndex].role === 'assistant' && history[lastIndex].content === 'Processing...') {
             history[lastIndex] = {
               ...history[lastIndex],
-              content: `Error: ${(error as Error).message || 'An unexpected error occurred'}`,
+              content: `Error: ${chatErrorMessage(error)}`,
               timestamp: new Date(),
             };
           }
@@ -1442,7 +1444,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         });
         setIsStreaming(false);
         setWaitingForResponse(false);
-        onError(error as Error);
+        reportTurnFailure(error);
       }
     } finally {
       if (isCurrent() && !streamingHandedOff) setAgentBusy(false);
@@ -1611,6 +1613,16 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
    * makes "an error may not downgrade a give-up" true under batching.
    */
   const terminalTransportRef = React.useRef(false);
+
+  /**
+   * The message of the failure already shown for the current turn.
+   *
+   * In SSE mode the server reports one failed turn twice, with the same text:
+   * an SSE `error` event and the mutation's `ReactorErrorResponse`. Either can
+   * arrive first. Cleared whenever a new turn starts, so the same failure on the
+   * next turn is still reported.
+   */
+  const turnFailureRef = React.useRef<string | null>(null);
 
   // Latest committed conversation history and id, for recovery code that must
   // merge the authoritative server record into what is on screen.
@@ -2371,7 +2383,11 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       onToolCall: onToolCallReceived,
       onAwaitingClientTool: onAwaitingClientToolReceived,
       onMessage: onSSEMessageReceived,
-      onError: (e) => { onError(e); props.onStreamError?.(e); },
+      onError: (e) => {
+        if (e?.type === StreamingEventType.ERROR) reportTurnFailure(e);
+        else onError(e);
+        props.onStreamError?.(e);
+      },
       onToolIterationLimit: onToolIterationLimitReceived,
       onInterrupted: onInterruptedReceived,
       onRetry: onRetryReceived,
@@ -2934,7 +2950,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
   const onError = (error: any) => {
     reactory.error('useChatFactory onError:', error);
-    const errorMessage = (error as Error)?.message || String(error) || 'An unexpected error occurred';
+    const errorMessage = chatErrorMessage(error);
     const type = (error as any)?.type;
     sessionLogger?.error(`Error: ${errorMessage}`, { type }, 'useChatFactory');
 
@@ -3007,6 +3023,13 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       return { ...prevState, history };
     });
   }
+
+  const reportTurnFailure = (error: unknown) => {
+    const message = chatErrorMessage(error);
+    if (turnFailureRef.current === message) return;
+    turnFailureRef.current = message;
+    onError(error);
+  };
 
   /** Clear the network error indicator and allow the user to continue */
   const dismissNetworkError = React.useCallback(() => {
@@ -4145,6 +4168,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     let streamingHandedOff = false;
     setAgentBusy(true);
     setToolIterationLimitInfo(null);
+    turnFailureRef.current = null;
     try {
       const sessionId = chatState.id;
       if (!sessionId) {
@@ -4169,7 +4193,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       if ((resp as any).__typename === 'ReactorErrorResponse') {
         setIsStreaming(false);
         setWaitingForResponse(false);
-        onError(new Error((resp as any).message));
+        reportTurnFailure(new Error((resp as any).message));
         return;
       }
 
@@ -4208,7 +4232,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       if (!isCurrent()) return;
       setIsStreaming(false);
       setWaitingForResponse(false);
-      onError(error as Error);
+      reportTurnFailure(error);
     } finally {
       if (isCurrent() && !streamingHandedOff) setAgentBusy(false);
     }
@@ -4698,6 +4722,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         });
       }
     }
+
+    if (continueProcessing) turnFailureRef.current = null;
 
     try {
       const resp = await reactory.graphqlMutation<{
