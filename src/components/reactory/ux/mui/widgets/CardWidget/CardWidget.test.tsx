@@ -15,7 +15,7 @@ const show = (formData: unknown) =>
       formData={formData}
       schema={{ title: 'Count' }}
       idSchema={{ $id: 'root_count' }}
-      uiSchema={{ 'ui:options': { title: '${formData} found', description: 'In total', displayValue: true } }}
+      uiSchema={{ 'ui:options': { title: `${formData} found`, description: 'In total', displayValue: true } }}
     />,
   );
 
