@@ -17,6 +17,7 @@ import {
   ListItemText,
   ListItemIcon,
   ListSubheader,
+  Link,
   Typography,
   Switch,
   Checkbox,
@@ -78,6 +79,11 @@ interface IMaterialListWidgetOptions<T> {
    * String field template for secondary text
    */
   secondaryText?: string | MaterialListItemStringValueProvider,
+  /**
+   * Template for a web address. An item whose address is http(s) shows its
+   * primary text as a link to it, opened in a new tab.
+   */
+  href?: string,
   /**
    * String field template for avatar
    */
@@ -260,12 +266,17 @@ function MaterialListWidget<T>(props: IMateriaListWidgetProps<T>) {
 
   const utils = reactory.getComponent<ReactoryFormUtilities>('core.ReactoryFormUtilities');
 
-  const [data, setData] = React.useState<ListType<TAny>>(reactory.utils.lodash.isNil(formData) === true ? [] : formData);
+  // A list that fetches its own rows keeps them here. Any other list shows the
+  // form's value as it is now: a copy taken on mount misses data the form loads
+  // later, and reporting that copy back would overwrite it.
+  const [remoteRows, setData] = React.useState<ListType<TAny>>(reactory.utils.lodash.isNil(formData) === true ? [] : formData);
   const [error, setError] = React.useState<string>(null);
   const [paging, setPaging] = React.useState<any>(DefaultPaging)
   const [listening, setListening] = React.useState<boolean>(false);
   const registry: any = props.registry || utils.getDefaultRegistry();
   const options: IMaterialListWidgetOptions<any> = getOptions();
+  const isRemote = options.remoteData === true;
+  const data: ListType<TAny> = isRemote ? remoteRows : (formData ?? []);
 
   const getGraphDefinition = () => {
     if (formContext.graphql && formContext.graphql.queries && options.query) {
@@ -344,7 +355,7 @@ function MaterialListWidget<T>(props: IMateriaListWidgetProps<T>) {
 
     const addItem = () => {
       const newItem = utils.getDefaultFormState(schema.items, undefined, registry.definitions)
-      if (props.onChange) props.onChange([...formData, newItem])
+      if (props.onChange) props.onChange([...data, newItem])
     };
 
     widgetsAfter.push(
@@ -400,10 +411,10 @@ function MaterialListWidget<T>(props: IMateriaListWidgetProps<T>) {
   }, [])
 
   useEffect(() => {
-    if (JSON.stringify(data) !== JSON.stringify(props.formData)) {
-      props.onChange(data);
+    if (isRemote && JSON.stringify(remoteRows) !== JSON.stringify(props.formData)) {
+      props.onChange(remoteRows);
     }
-  }, [data])
+  }, [remoteRows])
 
   useEffect(() => {
     if (options.remoteData === true && options.pagination) {
@@ -536,6 +547,8 @@ function MaterialListWidget<T>(props: IMateriaListWidgetProps<T>) {
             secondary: ""
           };
 
+          let primaryNode: React.ReactNode = null;
+
           let $primaryText = '${item.text || item.primaryText}';
           let $secondaryText = '${item.description || item.secondaryText}';
 
@@ -560,6 +573,21 @@ function MaterialListWidget<T>(props: IMateriaListWidgetProps<T>) {
             listItemTextProps.secondary = `Bad Template ${templateError.message}`;
           }
 
+
+          if (options.href) {
+            try {
+              const href = template(options.href)({ props: props, item, reactory });
+              if (/^https?:\/\//i.test(href)) {
+                primaryNode = (
+                  <Link href={href} target="_blank" rel="noopener noreferrer" underline="hover">
+                    {listItemTextProps.primary}
+                  </Link>
+                );
+              }
+            } catch (templateError) {
+              reactory.log(`Error parsing href template ${options.href}`, { options });
+            }
+          }
 
           /** AVATAR */
           const hasAvatar = reactory.utils.lodash.isNil(options.avatarSrcField || options.avatar) === false;
@@ -750,7 +778,7 @@ function MaterialListWidget<T>(props: IMateriaListWidgetProps<T>) {
           return (
             <ListItem {...listItemProps}>
               {widgetsLeft}
-              <ListItemText {...listItemTextProps} />
+              <ListItemText {...listItemTextProps} primary={primaryNode ?? listItemTextProps.primary} />
               {widgetsRight}
             </ListItem>
           )
