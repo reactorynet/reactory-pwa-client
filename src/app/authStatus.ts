@@ -35,6 +35,31 @@ const hasOnlyAnonRole = (roles: string[]): boolean =>
   roles.length > 0 && roles.every((role) => role === 'ANON');
 
 /**
+ * True when the server explicitly reported that the request's bearer token
+ * could not be honoured because the session behind it ended.
+ *
+ * An expired JWT is rejected by the server's JWT strategy, but the
+ * `['jwt', 'anonymous']` strategy chain answers the same request as the
+ * anonymous account with HTTP 200. The client therefore cannot rely on a 401
+ * (or a GraphQL network error) to notice a token expiry: every query silently
+ * becomes anonymous. `ApiStatus.authReason` is the authoritative signal, set on
+ * the request context by the JWT strategy for a revoked/ended session.
+ */
+export const isSessionExpiredApiStatus = (
+  apiStatus: AnyRecord | null | undefined,
+): boolean => {
+  if (!apiStatus || typeof apiStatus !== 'object') return false;
+  // `session_revoked` — the session behind a still-valid token ended.
+  // `token_expired` — the bearer token itself is past its expiry; the JWT
+  // strategy records it on the same context field so the SPA can treat the
+  // anonymous 200 it receives as the sign-out it represents.
+  return (
+    apiStatus.authReason === 'session_revoked' ||
+    apiStatus.authReason === 'token_expired'
+  );
+};
+
+/**
  * True when the status payload explicitly describes the anonymous account.
  *
  * This is deliberately *explicit* rather than inferred from the absence of a

@@ -302,24 +302,31 @@ export class ConnectionRenderer implements IConnectionRenderer {
   }
   
   /**
+   * The curve a connection is drawn along, in workflow coordinates, so hit
+   * testing can follow the same line the user sees.
+   */
+  getConnectionPath(connection: ConnectionGeometryData): Point[] {
+    return this.curvePoints(connection).map(point => ({ x: point.x, y: -point.y }));
+  }
+
+  private curvePoints(connection: ConnectionGeometryData): THREE.Vector3[] {
+    const { startPoint, endPoint, controlPoints } = connection;
+
+    // Calculate control points if not provided
+    const [cp1, cp2] = controlPoints.length >= 2
+      ? controlPoints
+      : calculateBezierControlPoints(startPoint, endPoint, this.config.curveTension);
+
+    return generateBezierCurve(startPoint, cp1, cp2, endPoint, this.config.curveSegments);
+  }
+
+  /**
    * Update or create a single connection
    */
   private updateConnection(connection: ConnectionGeometryData): void {
-    const { id, startPoint, endPoint, controlPoints, selected, hasError, width } = connection;
-    
-    // Calculate control points if not provided
-    const [cp1, cp2] = controlPoints.length >= 2 
-      ? controlPoints 
-      : calculateBezierControlPoints(startPoint, endPoint, this.config.curveTension);
-    
-    // Generate curve points
-    const curvePoints = generateBezierCurve(
-      startPoint, 
-      cp1, 
-      cp2, 
-      endPoint, 
-      this.config.curveSegments
-    );
+    const { id, endPoint, selected, hasError, width } = connection;
+
+    const curvePoints = this.curvePoints(connection);
     
     // Select material based on state
     let material = this.defaultMaterial;

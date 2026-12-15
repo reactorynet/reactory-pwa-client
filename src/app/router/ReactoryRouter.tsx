@@ -9,8 +9,8 @@ import RouteGuard from './RouteGuard';
 import CatchAllRoute from './CatchAllRoute';
 import RouteFailure from './widgets/RouteFailure';
 import RouteInspector from './widgets/RouteInspector';
-import { ROUTE_AUTH_TIMEOUT_MS } from './constants';
-import { routeKeyFor, selectRoutesForSession, isAnonymousSession } from './auth';
+import { LOGIN_PATH, ROUTE_AUTH_TIMEOUT_MS } from './constants';
+import { routeKeyFor, selectRoutesForSession, isAnonymousSession, loginUrlFor } from './auth';
 import {
   areRouteConfigsEqual,
   areRouteCatalogsEqual,
@@ -75,6 +75,17 @@ const ReactoryRouter = (props: ReactoryRouterProps) => {
   currentPathRef.current = location.pathname;
 
   const pendingRoutesRef = React.useRef<Reactory.Routing.IReactoryRoute[] | null>(null);
+
+  // Last path that was actually reachable in the session's route catalog.
+  // Lets the anonymous-transition redirect below tell a page lost to sign-out
+  // apart from a URL that was never valid (which must keep the catch-all).
+  const lastMatchedPathRef = React.useRef<string | null>(null);
+
+  useEffect(() => {
+    if (findMatchingRoute(routes, location.pathname)) {
+      lastMatchedPathRef.current = location.pathname;
+    }
+  }, [routes, location.pathname]);
 
   // When location changes, flush any pending route updates that were deferred during apiStatus
   useEffect(() => {
@@ -151,8 +162,13 @@ const ReactoryRouter = (props: ReactoryRouterProps) => {
 
     const handleLogout = () => {
       syncRoutesRef.current({ force: true, source: 'logout' });
+      // A signed-out session only retains the public/ANON catalog. Send the
+      // user to the login route, preserving the location they were on, rather
+      // than leaving them on a page that may no longer exist in the anonymous
+      // catalog (which renders the catch-all "No route matched" screen).
       if (typeof navigation === 'function') {
-        navigation('/');
+        const currentPath = `${currentPathRef.current}${window?.location?.search || ''}`;
+        navigation(loginUrlFor(currentPath));
       }
       setTimeout(() => syncRoutesRef.current({ force: false, source: 'logout-delayed' }), 100);
     };
@@ -196,6 +212,36 @@ const ReactoryRouter = (props: ReactoryRouterProps) => {
     }, 250);
     return () => clearInterval(interval);
   }, [auth_validated, authenticating]);
+
+  // Safety net for the token-expiry path.
+  //
+  // An expired bearer token is rejected by the server's JWT strategy, but the
+  // `['jwt', 'anonymous']` chain answers the request as the anonymous account
+  // with HTTP 200. There is therefore no 401 for the API client to turn into an
+  // `onLogout`; `status()` simply swaps the session to ANON, `selectRoutesForSession`
+  // drops the protected catalog, and the current URL no longer matches anything
+  // — the catch-all renders "No route matched" in place. When the session is
+  // anonymous and the current path is neither the login route nor present in
+  // the anonymous catalog, send the user to the login route with the return
+  // path instead. `navigate(..., { replace: true })` keeps the dead URL out of
+  // history, and because the target `/login` is in the anonymous catalog the
+  // effect cannot re-trigger once it lands.
+  useEffect(() => {
+    if (isAnon !== true) return;
+    if (authenticating === true && auth_validated !== true) return;
+    if (routes.length === 0) return;
+
+    const currentPath = `${location.pathname}${location.search}`;
+    if (location.pathname === LOGIN_PATH) return;
+    if (findMatchingRoute(routes, location.pathname)) return;
+
+    // A path that was never reachable in this session is a real 404, not an
+    // auth transition — leave it to the catch-all.
+    if (lastMatchedPathRef.current !== location.pathname) return;
+
+    debug(`ReactoryRouter: anonymous session has no route for ${currentPath}; redirecting to login.`);
+    navigation(loginUrlFor(currentPath), { replace: true });
+  }, [isAnon, authenticating, auth_validated, routes, location.pathname, location.search, navigation, debug]);
 
   if (routes.length === 0) {
     if (authenticating === true && authWaitMs < ROUTE_AUTH_TIMEOUT_MS) {

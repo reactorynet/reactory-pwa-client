@@ -19,15 +19,27 @@ export const WaitEventStepDefinition: StepDefinition = {
     properties: {
       name: { type: 'string', title: 'Step Name', default: 'Wait for Event' },
       eventName: { type: 'string', title: 'Event Name' },
-      eventKey: { type: 'string', title: 'Event Key', description: 'expression resolving the correlation key, e.g. input.requestId' },
-      timeout: { type: 'number', title: 'Timeout', description: 'ms before giving up' },
-      outputVariable: { type: 'string', title: 'Output Variable', description: 'variable to store the event payload' },
+      eventKey: { type: 'string', title: 'Event Key' },
+      outputVariable: { type: 'string', title: 'Output Variable' },
     },
-    required: ['name', 'eventName'],
+    required: ['name'],
   },
   defaultProperties: { name: 'Wait for Event' },
+  configAliases: {
+    eventName: ['eventName', 'event'],
+  },
   uiSchema: {
-    'ui:order': ['name', 'eventName', 'eventKey', 'timeout', 'outputVariable'],
+    'ui:order': ['name', 'eventName', 'eventKey', 'outputVariable', '*'],
+    eventName: {
+      'ui:help': 'Falls back to the step id when empty. A wait cannot time out; to expire it, publish a sentinel event on the same name and key and branch on its payload.'
+    },
+    eventKey: {
+      'ui:placeholder': 'input.requestId',
+      'ui:help': 'JavaScript expression resolving the correlation key. Quote literals, for example "order-42". Scope: input and inputs, variables, env, steps, stepResults, workflow.'
+    },
+    outputVariable: {
+      'ui:help': 'Workflow variable that receives the event payload.'
+    },
   },
   tags: ['interaction', 'event', 'wait', 'correlation'],
   rendering: {

@@ -132,8 +132,12 @@ interface UseStepLibraryOptions {
   customCategories?: StepCategory[];
 }
 
+// A fresh [] default on every render would recompute `categories` each time
+// and re-render the memoized library panel with it.
+const NO_CUSTOM_CATEGORIES: StepCategory[] = [];
+
 export function useStepLibrary(options: UseStepLibraryOptions = {}): UseStepLibraryReturn {
-  const { customSteps = [], customCategories = [] } = options;
+  const { customSteps = [], customCategories = NO_CUSTOM_CATEGORIES } = options;
   const reactory = useReactory();
 
   // State for search and filtering

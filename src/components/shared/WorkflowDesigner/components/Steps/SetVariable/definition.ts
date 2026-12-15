@@ -1,4 +1,5 @@
 import { StepDefinition, PortType } from '../../../types';
+import { fieldsByValue } from '../conditionalFields';
 
 export const SetVariableStepDefinition: StepDefinition = {
   id: 'set_variable',
@@ -19,22 +20,31 @@ export const SetVariableStepDefinition: StepDefinition = {
     properties: {
       name: { type: 'string', title: 'Step Name', default: 'Set Variable' },
       action: { type: 'string', title: 'Action', enum: ['set', 'get', 'delete'], default: 'set' },
-      key: { type: 'string', title: 'Variable Key', description: 'Name of the workflow variable' },
-      value: { type: 'string', title: 'Value', description: 'Literal value (when source = literal)' },
-      source: {
-        type: 'string',
-        title: 'Source',
-        enum: ['literal', 'step_output', 'input', 'env'],
-        default: 'literal',
-        description: 'Where to read the value from',
-      },
-      sourcePath: { type: 'string', title: 'Source Path', description: 'Dot-path for step_output / input / env sources' },
+      key: { type: 'string', title: 'Variable Key' },
     },
     required: ['name', 'action', 'key'],
+    dependencies: fieldsByValue('action', [
+      {
+        values: ['set'],
+        properties: {
+          source: {
+            type: 'string',
+            title: 'Source',
+            enum: ['literal', 'step_output', 'input', 'env'],
+            default: 'literal',
+          },
+        },
+        dependencies: fieldsByValue('source', [
+          { values: ['literal'], properties: { value: { title: 'Value' } } },
+          { values: ['step_output', 'input', 'env'], properties: { sourcePath: { type: 'string', title: 'Source Path' } } },
+        ]),
+      },
+      { values: ['get', 'delete'] },
+    ]),
   },
   defaultProperties: { name: 'Set Variable', action: 'set', source: 'literal' },
   uiSchema: {
-    'ui:order': ['name', 'action', 'key', 'source', 'value', 'sourcePath'],
+    'ui:order': ['name', 'action', 'key', '*'],
     action: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
@@ -45,6 +55,7 @@ export const SetVariableStepDefinition: StepDefinition = {
         ],
       },
     },
+    key: { 'ui:help': 'Name of the workflow variable. Supports ${...} templates.' },
     source: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
@@ -55,8 +66,16 @@ export const SetVariableStepDefinition: StepDefinition = {
           { key: 'env', value: 'env', label: 'Environment' },
         ],
       },
+      'ui:help': 'Where the value comes from.',
     },
-    sourcePath: { 'ui:help': 'e.g. fetchUser.outputs.id (for step_output)' },
+    value: {
+      'ui:field': 'JsonValueField',
+      'ui:options': { rows: 3 },
+      'ui:help': 'Any JSON value; strings may use ${...} templates.',
+    },
+    sourcePath: {
+      'ui:help': 'Required. Dot path, for example fetchUser.outputs.id for step output.',
+    },
   },
   tags: ['logic', 'variable', 'state', 'data'],
   rendering: {

@@ -18,17 +18,41 @@ export const GraphQLQueryStepDefinition: StepDefinition = {
   propertySchema: {
     type: 'object',
     properties: {
-      name: { type: 'string', title: 'Step Name', default: 'GraphQL Query' },
-      query: { type: 'string', title: 'Query' },
-      variables: { type: 'object', title: 'Variables', additionalProperties: true },
-      operationName: { type: 'string', title: 'Operation Name' },
+      name: {
+        type: 'string',
+        title: 'Step Name'
+      },
+      query: {
+        type: 'string',
+        title: 'Query'
+      },
+      variables: {
+        type: 'object',
+        title: 'Variables'
+      },
+      operationName: {
+        type: 'string',
+        title: 'Operation Name'
+      }
     },
-    required: ['name', 'query'],
+    required: ['name', 'query']
   },
   defaultProperties: { name: 'GraphQL Query' },
   uiSchema: {
-    'ui:order': ['name', 'query', 'variables', 'operationName'],
-    query: { 'ui:widget': 'RichEditorWidget', 'ui:options': { format: 'graphql', rows: 6 } },
+    'ui:order': ['name', 'query', 'variables', 'operationName', '*'],
+    query: {
+      'ui:widget': 'RichEditorWidget',
+      'ui:options': { format: 'graphql' },
+      'ui:help': 'Must start with "query" or "{".'
+    },
+    variables: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 6 },
+      'ui:help': 'Variables passed with the query, as a JSON object.'
+    },
+    operationName: {
+      'ui:help': 'Which operation to run when the document defines several.'
+    }
   },
   tags: ['integration', 'graphql', 'query'],
   rendering: {

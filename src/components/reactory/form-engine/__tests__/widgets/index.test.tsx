@@ -60,7 +60,8 @@ import * as React from 'react';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import type { WidgetProps } from '@rjsf/utils';
-import { reactoryWidgets, HiddenWidget } from '../../widgets/index';
+import { reactoryWidgets, HiddenWidget, TextareaWidget } from '../../widgets/index';
+import { ReactoryBaseInputTemplate } from '../../templates/BaseInputTemplate';
 
 const CRITICAL_KEYS = [
   'HiddenWidget',
@@ -145,5 +146,43 @@ describe('HiddenWidget', () => {
     const { container } = render(<HiddenWidget {...baseProps({ value: undefined })} />);
     const input = container.querySelector('input[type="hidden"]') as HTMLInputElement;
     expect(input.value).toBe('');
+  });
+});
+
+describe('TextareaWidget', () => {
+  const textareaProps = (overrides: Partial<WidgetProps> = {}): WidgetProps =>
+    ({
+      id: 'root_args_1',
+      name: 'args_1',
+      value: "console.log('hi');",
+      schema: { type: 'string' },
+      uiSchema: {},
+      options: {},
+      required: false,
+      disabled: false,
+      readonly: false,
+      autofocus: false,
+      rawErrors: [],
+      formContext: {},
+      registry: { templates: { BaseInputTemplate: ReactoryBaseInputTemplate } } as unknown as WidgetProps['registry'],
+      onChange: jest.fn(),
+      onBlur: jest.fn(),
+      onFocus: jest.fn(),
+      label: '',
+      ...overrides,
+    } as unknown as WidgetProps);
+
+  it('replaces the stock rjsf textarea in the catalogue', () => {
+    expect(reactoryWidgets().TextareaWidget).toBe(TextareaWidget);
+  });
+
+  it('renders a themed multiline input instead of a bare textarea', () => {
+    render(<TextareaWidget {...textareaProps()} />);
+
+    const input = screen.getByRole('textbox');
+    expect(input.tagName.toLowerCase()).toBe('textarea');
+    expect(input).toHaveValue("console.log('hi');");
+    expect(input).not.toHaveClass('form-control');
+    expect(input).toHaveClass('MuiInputBase-input');
   });
 });

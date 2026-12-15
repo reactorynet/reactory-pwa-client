@@ -47,70 +47,113 @@ export const ValidationStepDefinition: StepDefinition = {
       name: {
         type: 'string',
         title: 'Step Name',
-        description: 'Name of the workflow step',
         default: 'Validation'
-      },
-      stopOnFirstError: {
-        type: 'boolean',
-        title: 'Stop on First Error',
-        description: 'Stop validating after the first rule fails',
-        default: false
       },
       rules: {
         type: 'array',
         title: 'Validation Rules',
+        description: 'Checked in order. Each rule tests one value, usually a ${...} expression.',
         items: {
           type: 'object',
           properties: {
             type: {
               type: 'string',
-              title: 'Rule Type',
+              title: 'Rule',
               enum: ['required', 'type', 'pattern', 'range', 'custom']
             },
             field: {
               type: 'string',
-              title: 'Field Path'
+              title: 'Value to check'
             },
             value: {
-              type: 'string',
-              title: 'Expected Value / Pattern'
+              title: 'Expected'
             },
             message: {
               type: 'string',
-              title: 'Error Message'
+              title: 'Error message'
             }
-          }
+          },
+          required: ['type', 'field']
         }
+      },
+      stopOnFirstError: {
+        type: 'boolean',
+        title: 'Stop on first error',
+        default: false
+      },
+      failOnError: {
+        type: 'boolean',
+        title: 'Fail the step when a rule fails',
+        default: true
+      },
+      data: {
+        title: 'Data',
+        description: 'The value checked by a JSON schema. Rules check their own values.'
+      },
+      schema: {
+        type: 'object',
+        title: 'JSON Schema',
+        description: 'Optional JSON schema that Data must satisfy.'
       }
     },
     required: ['name']
   },
   defaultProperties: {
     name: 'Validation',
-    stopOnFirstError: false,
-    rules: []
+    rules: [],
+    stopOnFirstError: false
   },
   uiSchema: {
-    'ui:order': ['name', 'stopOnFirstError', 'rules'],
-    stopOnFirstError: {
-      'ui:help': 'When enabled, validation stops at the first failing rule and skips remaining rules'
-    },
+    'ui:order': ['name', 'rules', 'stopOnFirstError', 'failOnError', 'data', 'schema', '*'],
     rules: {
-      'ui:help': 'Define validation rules to check against the input data',
-      items: {
-        type: {
-          'ui:widget': 'SelectWidget',
-          'ui:options': {
-            selectOptions: [
-              { key: 'required', value: 'required', label: 'Required', icon: 'star' },
-              { key: 'type', value: 'type', label: 'Type Check', icon: 'category' },
-              { key: 'pattern', value: 'pattern', label: 'Pattern (regex)', icon: 'pattern' },
-              { key: 'range', value: 'range', label: 'Range', icon: 'swap_horiz' },
-              { key: 'custom', value: 'custom', label: 'Custom Expression', icon: 'code' }
+      'ui:widget': 'EditableTableWidget',
+      'ui:options': {
+        layout: 'list',
+        addLabel: 'Add rule',
+        emptyText: 'No rules yet.',
+        columns: [
+          {
+            field: 'type',
+            title: 'Rule',
+            widget: 'select',
+            options: [
+              { value: 'required', label: 'Required' },
+              { value: 'type', label: 'Type' },
+              { value: 'pattern', label: 'Pattern' },
+              { value: 'range', label: 'Range' },
+              { value: 'custom', label: 'Custom (not evaluated yet)' }
             ]
+          },
+          {
+            field: 'field',
+            title: 'Value to check',
+            widget: 'text',
+            placeholder: '${input.user.email}'
+          },
+          {
+            field: 'value',
+            title: 'Expected',
+            widget: 'json',
+            fullWidth: true,
+            visibleWhen: { field: 'type', in: ['type', 'pattern', 'range'] },
+            helperText: 'Pattern: a regular expression. Type: string, number, boolean, array or object. Range: {"min": 1, "max": 10}.'
+          },
+          {
+            field: 'message',
+            title: 'Error message',
+            widget: 'text',
+            fullWidth: true
           }
-        }
+        ]
       }
+    },
+    data: {
+      'ui:field': 'JsonValueField',
+      'ui:options': { rows: 3 }
+    },
+    schema: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 6 }
     }
   },
   tags: ['logic', 'validation', 'check', 'rules'],

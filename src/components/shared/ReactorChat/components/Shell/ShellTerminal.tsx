@@ -81,9 +81,13 @@ const ShellTerminal: React.FC<ShellTerminalProps> = ({
     return () => {
       ro.disconnect();
       inputDisposable?.dispose();
-      term.dispose();
       termRef.current = null;
       fitRef.current = null;
+      // term.open() queues a setTimeout that syncs the scroll area. Disposing in the
+      // same task (StrictMode's mount-unmount-mount, or a pane re-rendering its
+      // terminals) clears the renderer first, and that timer then throws reading
+      // 'dimensions'. Disposing on a later task lets the queued sync run first.
+      setTimeout(() => term.dispose(), 0);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [interactive]);

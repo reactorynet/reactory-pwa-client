@@ -1,4 +1,5 @@
 import { StepDefinition, PortType } from '../../../types';
+import { fieldsByValue } from '../conditionalFields';
 
 export const SearchStepDefinition: StepDefinition = {
   id: 'search',
@@ -24,17 +25,68 @@ export const SearchStepDefinition: StepDefinition = {
         enum: ['search', 'index', 'createIndex', 'deleteIndex'],
         default: 'search',
       },
-      indexName: { type: 'string', title: 'Index Name', description: 'Name of the search index' },
-      query: { type: 'string', title: 'Query' },
-      filters: { type: 'string', title: 'Filters' },
-      limit: { type: 'number', title: 'Limit', default: 20 },
-      offset: { type: 'number', title: 'Offset', default: 0 },
+      indexName: { type: 'string', title: 'Index Name' },
     },
     required: ['name', 'operation', 'indexName'],
+    dependencies: fieldsByValue('operation', [
+      {
+        values: ['search'],
+        properties: {
+          query: { type: 'string', title: 'Query' },
+          fields: { type: 'array', title: 'Fields', items: { type: 'string' } },
+          filters: {
+            type: 'array',
+            title: 'Filters',
+            items: {
+              type: 'object',
+              properties: {
+                field: { type: 'string', title: 'Field' },
+                op: {
+                  type: 'string',
+                  title: 'Operator',
+                  enum: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'nin', 'exists', 'contains'],
+                },
+                value: { title: 'Value' },
+              },
+              required: ['field'],
+            },
+          },
+          sort: {
+            type: 'array',
+            title: 'Sort',
+            items: {
+              type: 'object',
+              properties: {
+                field: { type: 'string', title: 'Field' },
+                direction: { type: 'string', title: 'Direction', enum: ['asc', 'desc'] },
+              },
+              required: ['field'],
+            },
+          },
+          limit: { type: 'integer', title: 'Limit', minimum: 0 },
+          offset: { type: 'integer', title: 'Offset', minimum: 0 },
+        },
+      },
+      {
+        values: ['index'],
+        properties: {
+          documents: { type: 'array', title: 'Documents', items: { type: 'object' } },
+        },
+      },
+      {
+        values: ['createIndex'],
+        properties: {
+          searchableAttributes: { type: 'array', title: 'Searchable Attributes', items: { type: 'string' } },
+          filterableAttributes: { type: 'array', title: 'Filterable Attributes', items: { type: 'string' } },
+          sortableAttributes: { type: 'array', title: 'Sortable Attributes', items: { type: 'string' } },
+        },
+      },
+      { values: ['deleteIndex'] },
+    ]),
   },
-  defaultProperties: { name: 'Search', operation: 'search', limit: 20, offset: 0 },
+  defaultProperties: { name: 'Search', operation: 'search' },
   uiSchema: {
-    'ui:order': ['name', 'operation', 'indexName', 'query', 'filters', 'limit', 'offset'],
+    'ui:order': ['name', 'operation', 'indexName', '*'],
     operation: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
@@ -45,6 +97,67 @@ export const SearchStepDefinition: StepDefinition = {
           { key: 'deleteIndex', value: 'deleteIndex', label: 'Delete Index' },
         ],
       },
+    },
+    indexName: { 'ui:help': 'Supports ${...} templates.' },
+    query: { 'ui:help': 'Free-text query. Required; an empty string matches everything. Supports ${...} templates.' },
+    fields: { 'ui:help': 'Restrict the free-text match to these fields.' },
+    filters: {
+      'ui:widget': 'EditableTableWidget',
+      'ui:options': {
+        layout: 'table',
+        addLabel: 'Add filter',
+        emptyText: 'No filters.',
+        columns: [
+          { field: 'field', title: 'Field', widget: 'text', placeholder: 'status' },
+          {
+            field: 'op',
+            title: 'Operator',
+            widget: 'select',
+            options: [
+              { value: 'eq', label: 'eq' },
+              { value: 'ne', label: 'ne' },
+              { value: 'gt', label: 'gt' },
+              { value: 'gte', label: 'gte' },
+              { value: 'lt', label: 'lt' },
+              { value: 'lte', label: 'lte' },
+              { value: 'in', label: 'in' },
+              { value: 'nin', label: 'nin' },
+              { value: 'exists', label: 'exists' },
+              { value: 'contains', label: 'contains' },
+            ],
+          },
+          { field: 'value', title: 'Value', widget: 'json', placeholder: '"active"' },
+        ],
+      },
+      'ui:help': 'Value is JSON or a ${...} template; use an array for in and nin.',
+    },
+    sort: {
+      'ui:widget': 'EditableTableWidget',
+      'ui:options': {
+        layout: 'table',
+        addLabel: 'Add sort',
+        emptyText: 'No sort order.',
+        columns: [
+          { field: 'field', title: 'Field', widget: 'text', placeholder: 'createdAt' },
+          {
+            field: 'direction',
+            title: 'Direction',
+            widget: 'select',
+            options: [
+              { value: 'asc', label: 'Ascending' },
+              { value: 'desc', label: 'Descending' },
+            ],
+          },
+        ],
+      },
+      'ui:help': 'Applied in order.',
+    },
+    limit: { 'ui:help': 'Maximum hits to return.' },
+    offset: { 'ui:help': 'Hits to skip.' },
+    documents: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 8 },
+      'ui:help': 'A JSON array of documents to add or update; at least one.',
     },
   },
   tags: ['integration', 'search', 'index'],

@@ -4,7 +4,7 @@ export const DataTransformStepDefinition: StepDefinition = {
   id: 'data_transformation',
   name: 'Data Transform',
   category: 'logic',
-  description: 'Transform data using map, filter, reduce, and other operations',
+  description: 'Transform data with filter, map, sort, group, aggregate and other operations',
   icon: 'transform',
   color: '#ff7043',
   inputPorts: [
@@ -29,7 +29,7 @@ export const DataTransformStepDefinition: StepDefinition = {
       description: 'Next step in workflow'
     },
     {
-      name: 'result',
+      name: 'output',
       type: PortType.OUTPUT,
       dataType: 'any',
       description: 'Transformed data'
@@ -41,8 +41,17 @@ export const DataTransformStepDefinition: StepDefinition = {
       name: {
         type: 'string',
         title: 'Step Name',
-        description: 'Name of the workflow step',
         default: 'Data Transform'
+      },
+      input: {
+        type: 'string',
+        title: 'Input',
+        description: 'The data to transform, usually a ${...} reference.'
+      },
+      outputVariable: {
+        type: 'string',
+        title: 'Output Variable',
+        description: 'Workflow variable that receives the final result.'
       },
       transformations: {
         type: 'array',
@@ -50,60 +59,90 @@ export const DataTransformStepDefinition: StepDefinition = {
         items: {
           type: 'object',
           properties: {
-            operation: {
+            type: {
               type: 'string',
-              title: 'Operation',
-              enum: ['map', 'filter', 'reduce', 'sort', 'group', 'merge', 'extract', 'custom']
+              title: 'Type',
+              enum: ['filter', 'map', 'sort', 'group', 'aggregate', 'merge', 'extract', 'custom']
             },
             source: {
               type: 'string',
-              title: 'Source Field'
+              title: 'Source'
             },
             target: {
               type: 'string',
-              title: 'Target Field'
+              title: 'Target Variable'
             },
-            expression: {
-              type: 'string',
-              title: 'Expression',
-              description: 'Transformation expression'
+            config: {
+              title: 'Config'
             }
-          }
+          },
+          required: ['type']
         }
       }
     },
     required: ['name']
+  },
+  configItemAliases: {
+    transformations: { type: ['type', 'operation'] }
   },
   defaultProperties: {
     name: 'Data Transform',
     transformations: []
   },
   uiSchema: {
-    'ui:order': ['name', 'transformations'],
+    'ui:order': ['name', 'input', 'outputVariable', 'transformations', '*'],
+    input: {
+      'ui:placeholder': '${input.rows}',
+      'ui:help': 'Required unless every transformation has its own source. A whole-value reference such as ${input.rows} keeps its type.'
+    },
+    outputVariable: {
+      'ui:help': 'Optional. The result is always available as the output port.'
+    },
     transformations: {
-      'ui:help': 'Define data transformation operations to apply sequentially',
-      items: {
-        operation: {
-          'ui:widget': 'SelectWidget',
-          'ui:options': {
-            selectOptions: [
-              { key: 'map', value: 'map', label: 'Map', icon: 'code' },
-              { key: 'filter', value: 'filter', label: 'Filter', icon: 'filter_list' },
-              { key: 'reduce', value: 'reduce', label: 'Reduce', icon: 'compress' },
-              { key: 'sort', value: 'sort', label: 'Sort', icon: 'sort' },
-              { key: 'group', value: 'group', label: 'Group', icon: 'folder' },
-              { key: 'merge', value: 'merge', label: 'Merge', icon: 'merge' },
-              { key: 'extract', value: 'extract', label: 'Extract', icon: 'content_cut' },
-              { key: 'custom', value: 'custom', label: 'Custom', icon: 'settings' }
+      'ui:widget': 'EditableTableWidget',
+      'ui:options': {
+        layout: 'list',
+        addLabel: 'Add transformation',
+        emptyText: 'No transformations yet.',
+        columns: [
+          {
+            field: 'type',
+            title: 'Type',
+            widget: 'select',
+            options: [
+              { value: 'filter', label: 'Filter' },
+              { value: 'map', label: 'Map' },
+              { value: 'sort', label: 'Sort' },
+              { value: 'group', label: 'Group' },
+              { value: 'aggregate', label: 'Aggregate' },
+              { value: 'merge', label: 'Merge' },
+              { value: 'extract', label: 'Extract' },
+              { value: 'custom', label: 'Custom' }
             ]
+          },
+          {
+            field: 'source',
+            title: 'Source',
+            widget: 'text',
+            placeholder: '${input.rows}',
+            helperText: 'Optional. Replaces the running data for this transformation.'
+          },
+          {
+            field: 'target',
+            title: 'Target Variable',
+            widget: 'text',
+            helperText: 'Optional. Stores this transformation result in a workflow variable.'
+          },
+          {
+            field: 'config',
+            title: 'Config',
+            widget: 'json',
+            fullWidth: true,
+            helperText: 'Filter: {"field", "operator", "value"} or {"condition": "age > 18"}. Map: {"fields": {"newName": "path"}}. Sort: {"field", "order": "asc|desc"}. Group: {"field"}. Aggregate: {"operations": {"total": {"type": "sum", "field": "amount"}}} with count, sum, avg, min or max. Merge: {"with": "${...}", "on": "id"}. Extract: {"path"} or {"fields": []}. Custom: {"function": "unique|flatten", "args": []}.'
           }
-        },
-        expression: {
-          'ui:widget': 'RichEditorWidget',
-          'ui:options': { format: 'javascript', rows: 2 },
-          'ui:help': 'Transformation expression (e.g. item.price * 1.1)'
-        }
-      }
+        ]
+      },
+      'ui:help': 'Applied in order. Each receives the previous result.'
     }
   },
   tags: ['logic', 'transform', 'data', 'map', 'filter'],

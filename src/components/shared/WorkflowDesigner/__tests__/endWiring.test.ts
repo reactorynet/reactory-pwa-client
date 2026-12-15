@@ -118,4 +118,61 @@ describe('convertYamlToDesignerDefinition — __end__ wiring', () => {
     // Authoritative persisted set had no __end__ edges, so none should appear.
     expect(endSources(def)).toEqual([]);
   });
+
+  describe('when an End step closes a branch early', () => {
+    const log = (id: string, dependsOn?: string) => ({ id, type: 'log', ...(dependsOn ? { dependsOn } : {}), config: { message: id } });
+    const steps = [
+      log('start'),
+      {
+        id: 'abortIfDeclined',
+        type: 'condition',
+        dependsOn: 'start',
+        config: { condition: 'vars.declined', thenSteps: [log('logAbort'), { id: 'endAbort', type: 'end', dependsOn: 'logAbort' }] },
+      },
+      {
+        id: 'commitOrSkip',
+        type: 'condition',
+        dependsOn: 'abortIfDeclined',
+        config: { condition: 'vars.staged', thenSteps: [log('commit')], elseSteps: [log('nothingToCommit')] },
+      },
+    ];
+    const into = (def: ReturnType<typeof convertYamlToDesignerDefinition>, target: string) =>
+      def.connections.filter(c => c.targetStepId === target).map(c => c.sourceStepId);
+
+    it('wires the workflow exits into the top-level End, not the branch End', () => {
+      const def = convertYamlToDesignerDefinition({
+        nameSpace: 'test', name: 'BranchEnd', version: '1.0.0',
+        steps: [...steps, { id: '__end__', name: 'End', type: 'end' }],
+      });
+
+      expect(into(def, '__end__').sort()).toEqual(['commit', 'nothingToCommit']);
+      expect(into(def, 'endAbort')).toEqual(['logAbort']);
+    });
+
+    it('adds a top-level End when the only End steps sit in branches', () => {
+      const def = convertYamlToDesignerDefinition({ nameSpace: 'test', name: 'BranchEnd', version: '1.0.0', steps });
+      const end = def.steps.find(step => step.id === '__end__');
+
+      expect(end?.metadata).toMatchObject({ synthesized: true });
+      expect(into(def, '__end__').sort()).toEqual(['commit', 'nothingToCommit']);
+    });
+
+    it('does not wire a branch that ends in its own End into the workflow End', () => {
+      const def = convertYamlToDesignerDefinition({
+        nameSpace: 'test', name: 'BranchEnd', version: '1.0.0',
+        steps: [
+          log('start'),
+          {
+            id: 'finalCheck',
+            type: 'condition',
+            dependsOn: 'start',
+            config: { condition: 'vars.ok', thenSteps: [log('done')], elseSteps: [{ id: 'stopHere', type: 'end' }] },
+          },
+          { id: '__end__', name: 'End', type: 'end' },
+        ],
+      });
+
+      expect(into(def, '__end__')).toEqual(['done']);
+    });
+  });
 });

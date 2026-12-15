@@ -35,38 +35,32 @@ export const LogStepDefinition: StepDefinition = {
       name: {
         type: 'string',
         title: 'Step Name',
-        description: 'Name of the workflow step',
         default: 'Log'
-      },
-      message: {
-        type: 'string',
-        title: 'Message',
-        description: 'Log message (supports ${variable} substitution)'
       },
       level: {
         type: 'string',
         title: 'Log Level',
         enum: ['debug', 'info', 'warn', 'error'],
         default: 'info'
-      },     
+      },
+      message: {
+        type: 'string',
+        title: 'Message'
+      },
+      data: {
+        type: 'object',
+        title: 'Data',
+        additionalProperties: {}
+      }
     },
     required: ['name', 'message']
   },
   defaultProperties: {
     name: 'Log',
-    message: '',
-    level: 'info'
+    message: ''
   },
   uiSchema: {
-    'ui:order': ['name', 'message', 'level'],
-    message: {
-      'ui:widget': 'RichEditorWidget',
-      'ui:options': {
-        format: 'console', 
-        rows: 3 
-      },
-      'ui:help': 'Supports ${variable} substitution from workflow context'
-    },
+    'ui:order': ['name', 'level', 'message', 'data', '*'],
     level: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
@@ -77,6 +71,22 @@ export const LogStepDefinition: StepDefinition = {
           { icon: 'error', key: 'error', value: 'error', label: 'Error' }
         ]
       }
+    },
+    message: {
+      'ui:widget': 'textarea',
+      'ui:options': { rows: 3 },
+      'ui:help': 'The text to log. ${...} expressions are resolved from the workflow context.'
+    },
+    data: {
+      'ui:widget': 'EditableTableWidget',
+      'ui:options': {
+        keyTitle: 'Field',
+        valueTitle: 'Value',
+        valuePlaceholder: '${input.userId}',
+        addLabel: 'Add field',
+        emptyText: 'No extra data.'
+      },
+      'ui:help': 'Structured fields logged with the message. Text values may use ${...}; other JSON values are logged as is.'
     }
   },
   tags: ['observability', 'log', 'debug', 'message'],

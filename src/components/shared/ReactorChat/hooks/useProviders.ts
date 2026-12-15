@@ -120,6 +120,20 @@ const GET_USER_PROVIDER_AUTH = gql`
   }
 `;
 
+/**
+ * Which providers can start a sign-in from Reactory (OAuth device providers, and AWS
+ * providers whose profile uses AWS SSO). Asked separately so a server that predates the
+ * field fails only this query, not the auth status query and its sign-in fields.
+ */
+const GET_USER_PROVIDER_SIGN_IN_SUPPORT = gql`
+  query ReactorUserProviderSignInSupport {
+    ReactorUserProviderAuth {
+      provider
+      signInSupported
+    }
+  }
+`;
+
 const GET_USER_PROVIDER_AUTH_LEGACY = gql`
   query ReactorUserProviderAuthLegacy {
     ReactorUserProviderAuth {
@@ -283,7 +297,7 @@ export interface ProviderRateLimits {
   concurrentRequests?: number;
 }
 
-export type ProviderAuthMethod = 'API_KEY' | 'OAUTH_DEVICE' | 'NONE';
+export type ProviderAuthMethod = 'API_KEY' | 'OAUTH_DEVICE' | 'NONE' | 'AWS_SIGV4';
 
 export interface ProviderOAuthConfig {
   issuer: string;
@@ -335,6 +349,12 @@ export interface ProviderAuthStatus {
   signedIn?: boolean;
   signedInAs?: string | null;
   sessionExpiresAt?: string | null;
+  /**
+   * A sign-in can be started from Reactory: OAuth device providers, and AWS providers whose
+   * profile uses AWS SSO (then `signedIn` says whether the server holds a usable sign-in).
+   * Undefined against a server that predates the field.
+   */
+  signInSupported?: boolean;
 }
 
 export interface ProviderSignInChallenge {
@@ -462,7 +482,15 @@ export const useProviders = () => {
   const legacyAuth = useQuery(GET_USER_PROVIDER_AUTH_LEGACY, { skip: !authFallback });
   const authQuery = authFallback ? legacyAuth : fullAuth;
   const { loading: authLoading, data: authData, error: authError } = authQuery;
-  const refetchAuth = () => authQuery.refetch();
+  // `no-cache`: the auth status entries have no id, so a second query of the same field
+  // would replace the first one's entries in the cache instead of merging into them.
+  const signInSupport = useQuery(GET_USER_PROVIDER_SIGN_IN_SUPPORT, { fetchPolicy: 'no-cache' });
+  const refetchAuth = async () => {
+    const result = await authQuery.refetch();
+    // Best effort: an older server does not know the field, and nothing depends on it.
+    void signInSupport.refetch?.()?.catch?.(() => undefined);
+    return result;
+  };
 
   const [saveProviderAuthMutation] = useMutation(SAVE_PROVIDER_AUTH);
   const [removeProviderAuthMutation] = useMutation(REMOVE_PROVIDER_AUTH);
@@ -472,8 +500,15 @@ export const useProviders = () => {
   const [testAiProviderMutation] = useMutation(TEST_AI_PROVIDER);
 
   const providers: Provider[] = data?.ReactorProviders || [];
-  const providerAuthStatuses: ProviderAuthStatus[] =
-    authData?.ReactorUserProviderAuth || [];
+  const signInSupported = new Map<string, boolean>(
+    (signInSupport.data?.ReactorUserProviderAuth || []).map(
+      (entry: { provider: string; signInSupported?: boolean | null }) => [entry.provider, entry.signInSupported === true]
+    )
+  );
+  const providerAuthStatuses: ProviderAuthStatus[] = (authData?.ReactorUserProviderAuth || []).map(
+    (status: ProviderAuthStatus) =>
+      signInSupported.has(status.provider) ? { ...status, signInSupported: signInSupported.get(status.provider) } : status
+  );
 
   const getProviderById = (id: string): Provider | undefined =>
     providers.find(provider => provider.id === id);

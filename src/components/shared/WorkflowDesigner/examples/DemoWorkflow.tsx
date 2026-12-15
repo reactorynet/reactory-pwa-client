@@ -100,7 +100,7 @@ export const createDemoWorkflow = (): WorkflowDefinition => {
         inputs: {},
         properties: {
           name: 'Check Quality',
-          expression: 'processedData.quality > 0.8'
+          condition: 'processedData.quality > 0.8'
         },
         inputPorts: [
           {

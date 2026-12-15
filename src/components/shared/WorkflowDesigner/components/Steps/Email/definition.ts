@@ -18,21 +18,111 @@ export const EmailStepDefinition: StepDefinition = {
   propertySchema: {
     type: 'object',
     properties: {
-      name: { type: 'string', title: 'Step Name', default: 'Send Email' },
-      to: { type: 'string', title: 'To', description: 'Recipient address (supports ${variable})' },
-      subject: { type: 'string', title: 'Subject' },
-      body: { type: 'string', title: 'Body (plain text)' },
-      html: { type: 'string', title: 'Body (HTML)' },
-      from: { type: 'string', title: 'From (optional)' },
-      templateId: { type: 'string', title: 'Template Id (optional)' },
+      name: {
+        type: 'string',
+        title: 'Step Name'
+      },
+      to: {
+        type: 'array',
+        title: 'To',
+        items: { type: 'string' }
+      },
+      subject: {
+        type: 'string',
+        title: 'Subject'
+      },
+      body: {
+        type: 'string',
+        title: 'Body (plain text)'
+      },
+      html: {
+        type: 'string',
+        title: 'Body (HTML)'
+      },
+      from: {
+        type: 'string',
+        title: 'From'
+      },
+      cc: {
+        type: 'array',
+        title: 'Cc',
+        items: { type: 'string' }
+      },
+      bcc: {
+        type: 'array',
+        title: 'Bcc',
+        items: { type: 'string' }
+      },
+      templateId: {
+        type: 'string',
+        title: 'Template'
+      },
+      templateData: {
+        type: 'object',
+        title: 'Template Data'
+      },
+      attachments: {
+        type: 'array',
+        title: 'Attachments',
+        items: {
+          type: 'object',
+          properties: {
+            filename: { type: 'string', title: 'File name' },
+            path: { type: 'string', title: 'Path or URL' },
+            content: { type: 'string', title: 'Content' },
+            contentType: { type: 'string', title: 'Content type' }
+          },
+          required: ['filename']
+        }
+      }
     },
-    required: ['name', 'to', 'subject'],
+    required: ['name', 'to', 'subject']
   },
   defaultProperties: { name: 'Send Email' },
   uiSchema: {
-    'ui:order': ['name', 'to', 'subject', 'body', 'html', 'from', 'templateId'],
-    body: { 'ui:widget': 'RichEditorWidget', 'ui:options': { rows: 4 } },
-    html: { 'ui:widget': 'RichEditorWidget', 'ui:options': { format: 'html', rows: 6 } },
+    'ui:order': ['name', 'to', 'subject', 'body', 'html', 'templateId', 'templateData', 'from', 'cc', 'bcc', 'attachments', '*'],
+    'ui:description': 'Provide at least one of Body, HTML or Template.',
+    to: {
+      'ui:help': 'One address per entry. ${...} expressions work.'
+    },
+    subject: {
+      'ui:help': '${...} expressions work.'
+    },
+    body: {
+      'ui:widget': 'RichEditorWidget',
+      'ui:options': { format: 'text' },
+      'ui:help': 'Sent as the plain-text body. At least one of Body, HTML or Template is required.'
+    },
+    html: {
+      'ui:widget': 'RichEditorWidget',
+      'ui:options': { format: 'html' },
+      'ui:help': 'Sent as the HTML body. At least one of Body, HTML or Template is required.'
+    },
+    from: {
+      'ui:help': 'Leave blank to use the default sender.'
+    },
+    templateId: {
+      'ui:help': 'Email template identifier. At least one of Body, HTML or Template is required.'
+    },
+    templateData: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 6 },
+      'ui:help': 'Data rendered into the template, as a JSON object.'
+    },
+    attachments: {
+      'ui:widget': 'EditableTableWidget',
+      'ui:options': {
+        layout: 'list',
+        addLabel: 'Add attachment',
+        emptyText: 'No attachments.',
+        columns: [
+          { field: 'filename', title: 'File name', widget: 'text' },
+          { field: 'path', title: 'Path or URL', widget: 'text', helperText: 'Give a path or content.' },
+          { field: 'content', title: 'Content', widget: 'textarea', fullWidth: true },
+          { field: 'contentType', title: 'Content type', widget: 'text', placeholder: 'application/pdf' }
+        ]
+      }
+    }
   },
   tags: ['integration', 'email', 'notification'],
   rendering: {

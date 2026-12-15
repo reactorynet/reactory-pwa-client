@@ -470,11 +470,16 @@ export const ReactoryHOC = (props: ReactoryHOCProps) => {
           window.location.href = redirectPath;
         }, 250);
       } else {
-        // For normal logout, navigate to root
+        // For normal logout, navigate to login. The anonymous route catalog no
+        // longer contains the protected page the user was on, so leaving them
+        // there would render the catch-all "No route matched" screen.
+        const redirectPath = isSessionExpired
+          ? `/login?r=${encodeURIComponent(currentPath || '/')}`
+          : '/login';
         if (typeof reactory.navigation === 'function') {
-          reactory.navigation('/');
-        } else if (window?.location && window.location.pathname !== '/') {
-          window.location.href = '/';
+          reactory.navigation(redirectPath);
+        } else if (window?.location && window.location.pathname !== '/login') {
+          window.location.href = redirectPath;
         }
         // Clear the transition flag after a short delay for normal logout
         setTimeout(() => setIsAuthTransitioning(false), 100);

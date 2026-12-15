@@ -180,6 +180,29 @@ export interface StepDefinition {
   /** UI schema for the dynamic inputs form. */
   inputsUiSchema?: Reactory.Schema.IUISchema;
   defaultProperties: Record<string, unknown>;
+  /**
+   * Form field name to the config keys the runtime accepts for it, in the
+   * order it reads them. The form shows the first one present and writes an
+   * edit back to the key the step already uses, or to the first one.
+   */
+  configAliases?: Record<string, string[]>;
+  /**
+   * Object field to the top-level config keys the runtime folds into it when
+   * the object leaves them unset. The form shows them inside the object; an
+   * edit of the object writes them there and drops the top-level copies.
+   */
+  configFolds?: Record<string, string[]>;
+  /**
+   * Array field to, for each item field, the item keys the runtime accepts
+   * for it in the order it reads them. The form shows the first one present
+   * under the field's name, and an edited list is written with that name.
+   */
+  configItemAliases?: Record<string, Record<string, string[]>>;
+  /**
+   * A form field that holds, as one object, every config key the schema does
+   * not list, for steps whose config is free-form (custom).
+   */
+  freeformConfigField?: string;
   tags?: string[];
   // Rendering configuration for different renderers
   rendering?: StepRenderConfig;
@@ -491,6 +514,8 @@ export interface WorkflowCanvasProps {
   dragState: DragState;
   validationResult: ValidationResult;
   showGrid: boolean;
+  /** Show step labels (default true) */
+  showLabels?: boolean;
   snapToGrid: boolean;
   readonly: boolean;
   onStepMove: (stepId: string, position: Point) => void;
@@ -704,7 +729,9 @@ export interface UseWorkflowDesignerReturn {
   isDirty: boolean;
   isSaving: boolean;
   // Actions
-  updateDefinition: (definition: WorkflowDefinition) => void;
+  updateDefinition: (definition: WorkflowDefinition | ((current: WorkflowDefinition) => WorkflowDefinition)) => void;
+  /** Adopt a definition read from storage as the saved state, with no undo history. */
+  replaceDefinition: (definition: WorkflowDefinition) => void;
   updateStep: (stepId: string, updates: Partial<WorkflowStepDefinition>) => void;
   addStep: (step: WorkflowStepDefinition) => void;
   removeStep: (stepId: string) => void;

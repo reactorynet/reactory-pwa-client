@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { getTemplate } from '@rjsf/utils';
 import type { WidgetProps } from '@rjsf/utils';
 import { adaptWidget } from '../registry/widgetAdapter';
 
@@ -38,6 +39,7 @@ import SelectWithDataWidgetOriginal from '../../ux/mui/widgets/SelectWithData';
 import SliderWidgetOriginal from '../../ux/mui/widgets/SliderWidget';
 import { StaticContentWidget as StaticContentWidgetOriginal } from '../../ux/mui/widgets/StaticContentWidget';
 import JsonEditorWidgetOriginal from '../../ux/mui/widgets/JsonEditorWidget';
+import EditableTableWidgetOriginal from '../../ux/mui/widgets/EditableTableWidget';
 import StepperWidgetOriginal from '../../ux/mui/widgets/StepperWidget';
 import ToolbarWidgetOriginal from '../../ux/mui/widgets/ToolbarWidget';
 import ReactorChatButtonWidgetOriginal from '../../ux/mui/widgets/ReactorChatButtonWidget';
@@ -59,6 +61,15 @@ export const HiddenWidget: React.FC<WidgetProps> = ({ id, name, value }) => (
   <input type="hidden" id={id} name={name} value={value ?? ''} readOnly />
 );
 HiddenWidget.displayName = 'HiddenWidget';
+
+// rjsf's stock TextareaWidget renders a bare <textarea> outside the theme and
+// ignores everything but `rows`. Going through BaseInputTemplate themes it like
+// the other text inputs and gives it the `maxRows` auto-grow option.
+export const TextareaWidget: React.FC<WidgetProps> = (props) => {
+  const BaseInputTemplate = getTemplate<'BaseInputTemplate'>('BaseInputTemplate', props.registry, props.options);
+  return <BaseInputTemplate {...props} type="textarea" />;
+};
+TextareaWidget.displayName = 'TextareaWidget';
 
 const AdaptedAutoCompleteDropDown = adaptWidget(AutoCompleteDropDownWidget as React.ComponentType<any>, 'AutoCompleteDropDown');
 const AdaptedBarChartWidget = adaptWidget(BarChartWidgetComponent as React.ComponentType<any>, 'BarChartWidget');
@@ -97,6 +108,7 @@ const AdaptedSliderWidget = adaptWidget(SliderWidgetOriginal as React.ComponentT
 const AdaptedStaticContentWidget = adaptWidget(StaticContentWidgetOriginal as React.ComponentType<any>, 'StaticContentWidget');
 const AdaptedStepperWidget = adaptWidget(StepperWidgetOriginal as React.ComponentType<any>, 'StepperWidget');
 const AdaptedJsonEditorWidget = adaptWidget(JsonEditorWidgetOriginal as React.ComponentType<any>, 'JsonEditorWidget');
+const AdaptedEditableTableWidget = adaptWidget(EditableTableWidgetOriginal as React.ComponentType<any>, 'EditableTableWidget');
 const AdaptedToolbarWidget = adaptWidget(ToolbarWidgetOriginal as React.ComponentType<any>, 'ToolbarWidget');
 const AdaptedReactorChatButtonWidget = adaptWidget(ReactorChatButtonWidgetOriginal as unknown as React.ComponentType<any>, 'ReactorChatButtonWidget');
 const AdaptedUserSelectorWidget = adaptWidget(UserSelectorWidgetOriginal as React.ComponentType<any>, 'UserSelectorWidget');
@@ -158,8 +170,10 @@ export function reactoryWidgets(): Record<string, React.ComponentType<WidgetProp
     SliderWidget: AdaptedSliderWidget,
     StaticContentWidget: AdaptedStaticContentWidget,
     StepperWidget: AdaptedStepperWidget,
+    TextareaWidget,
     JsonEditorWidget: AdaptedJsonEditorWidget,
     JSONEditorWidget: AdaptedJsonEditorWidget,
+    EditableTableWidget: AdaptedEditableTableWidget,
     ToolbarWidget: AdaptedToolbarWidget,
     ReactorChatButtonWidget: AdaptedReactorChatButtonWidget,
     UserSelectorWidget: AdaptedUserSelectorWidget,

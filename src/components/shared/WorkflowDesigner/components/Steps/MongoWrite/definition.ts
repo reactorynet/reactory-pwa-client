@@ -1,4 +1,5 @@
 import { StepDefinition, PortType } from '../../../types';
+import { fieldsByValue } from '../conditionalFields';
 
 export const MongoWriteStepDefinition: StepDefinition = {
   id: 'mongo_write',
@@ -26,17 +27,27 @@ export const MongoWriteStepDefinition: StepDefinition = {
         enum: ['insertOne', 'insertMany', 'updateOne', 'updateMany', 'deleteOne', 'deleteMany'],
         default: 'insertOne',
       },
-      document: { type: 'object', title: 'Document', additionalProperties: true },
-      documents: { type: 'array', title: 'Documents', items: { type: 'object' } },
-      filter: { type: 'object', title: 'Filter', additionalProperties: true },
-      update: { type: 'object', title: 'Update', additionalProperties: true },
-      upsert: { type: 'boolean', title: 'Upsert', default: false },
     },
     required: ['name', 'collection', 'operation'],
+    dependencies: fieldsByValue('operation', [
+      { values: ['insertOne'], properties: { document: { type: 'object', title: 'Document' } } },
+      { values: ['insertMany'], properties: { documents: { type: 'array', title: 'Documents', items: { type: 'object' } } } },
+      {
+        values: ['updateOne', 'updateMany'],
+        properties: {
+          filter: { type: 'object', title: 'Filter' },
+          update: { type: 'object', title: 'Update' },
+          upsert: { type: 'boolean', title: 'Upsert', default: false },
+        },
+      },
+      { values: ['deleteOne', 'deleteMany'], properties: { filter: { type: 'object', title: 'Filter' } } },
+    ]),
   },
   defaultProperties: { name: 'MongoDB Write', connectionId: 'default', operation: 'insertOne', upsert: false },
   uiSchema: {
-    'ui:order': ['name', 'connectionId', 'collection', 'operation', 'document', 'documents', 'filter', 'update', 'upsert'],
+    'ui:order': ['name', 'connectionId', 'collection', 'operation', '*'],
+    connectionId: { 'ui:help': 'Named MongoDB connection. Supports ${...} templates.' },
+    collection: { 'ui:help': 'Supports ${...} templates.' },
     operation: {
       'ui:widget': 'SelectWidget',
       'ui:options': {
@@ -50,6 +61,27 @@ export const MongoWriteStepDefinition: StepDefinition = {
         ],
       },
     },
+    document: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 6 },
+      'ui:help': 'The document to insert. String values may use ${...} templates.',
+    },
+    documents: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 8 },
+      'ui:help': 'A JSON array of documents; at least one.',
+    },
+    filter: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 6 },
+      'ui:help': 'Selects the documents to change.',
+    },
+    update: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 6 },
+      'ui:help': 'Update operators, for example {"$set": {"status": "done"}}.',
+    },
+    upsert: { 'ui:help': 'Insert a document when none matches.' },
   },
   tags: ['integration', 'mongodb', 'database', 'write'],
   rendering: {

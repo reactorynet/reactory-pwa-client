@@ -18,17 +18,44 @@ export const GraphQLMutationStepDefinition: StepDefinition = {
   propertySchema: {
     type: 'object',
     properties: {
-      name: { type: 'string', title: 'Step Name', default: 'GraphQL Mutation' },
-      query: { type: 'string', title: 'Mutation' },
-      variables: { type: 'object', title: 'Variables', additionalProperties: true },
-      operationName: { type: 'string', title: 'Operation Name' },
+      name: {
+        type: 'string',
+        title: 'Step Name'
+      },
+      mutation: {
+        type: 'string',
+        title: 'Mutation'
+      },
+      variables: {
+        type: 'object',
+        title: 'Variables'
+      },
+      operationName: {
+        type: 'string',
+        title: 'Operation Name'
+      }
     },
-    required: ['name', 'query'],
+    required: ['name', 'mutation']
   },
   defaultProperties: { name: 'GraphQL Mutation' },
+  configAliases: {
+    mutation: ['mutation', 'query']
+  },
   uiSchema: {
-    'ui:order': ['name', 'query', 'variables', 'operationName'],
-    query: { 'ui:widget': 'RichEditorWidget', 'ui:options': { format: 'graphql', rows: 6 } },
+    'ui:order': ['name', 'mutation', 'variables', 'operationName', '*'],
+    mutation: {
+      'ui:widget': 'RichEditorWidget',
+      'ui:options': { format: 'graphql' },
+      'ui:help': 'Must start with "mutation".'
+    },
+    variables: {
+      'ui:widget': 'JsonEditorWidget',
+      'ui:options': { rows: 6 },
+      'ui:help': 'Variables passed with the mutation, as a JSON object.'
+    },
+    operationName: {
+      'ui:help': 'Which operation to run when the document defines several.'
+    }
   },
   tags: ['integration', 'graphql', 'mutation'],
   rendering: {

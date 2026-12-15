@@ -10,6 +10,7 @@ import * as React from 'react';
 import { ReactoryGridLayoutField } from './GridLayoutField';
 import { ReactoryObjectField } from './ObjectWidgetField';
 import { ReactoryTabbedLayoutField } from './TabbedLayoutField';
+import JsonValueField from '../../ux/mui/fields/JsonValueField';
 
 export { ReactoryGridLayoutField, ReactoryObjectField, ReactoryTabbedLayoutField };
 
@@ -27,5 +28,7 @@ export function reactoryFields(): Record<string, React.ComponentType<any>> {
     // field map did not, so the tabs were silently ignored. See
     // TabbedLayoutField.tsx.
     TabbedLayout: ReactoryTabbedLayoutField as unknown as React.ComponentType<any>,
+    // A value that may be JSON or a ${...} template: `ui:field: 'JsonValueField'`.
+    JsonValueField: JsonValueField as unknown as React.ComponentType<any>,
   };
 }
