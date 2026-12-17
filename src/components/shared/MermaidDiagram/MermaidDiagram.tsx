@@ -677,6 +677,18 @@ const cleanupMermaidArtifacts = (containerId: string) => {
   }
 };
 
+/**
+ * Mermaid's 'loose' level is never used. It leaves `javascript:` links and click
+ * handlers in the diagram, and diagrams are written by other people and by models:
+ * chat messages, comments, managed content, pages. Mermaid also keeps one level for
+ * the whole page, so a single loose diagram would loosen every other one.
+ *
+ * Labels with HTML such as `<b>` or `<br>` look the same in 'strict'.
+ */
+export const safeSecurityLevel = (
+  level: MermaidDiagramProps['securityLevel'] | 'loose',
+): NonNullable<MermaidDiagramProps['securityLevel']> => (level === 'antiscript' || level === 'sandbox' ? level : 'strict');
+
 export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({
   children,
   id,
@@ -697,7 +709,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({
   allowExport = true,
   onSaveImage,
   onCopyImage,
-  securityLevel = 'loose',
+  securityLevel = 'strict',
   theme,
   logLevel = 5,
 }): ReactElement => {
@@ -741,7 +753,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({
         mermaid.initialize({
           startOnLoad: false,
           suppressErrorRendering: true,
-          securityLevel,
+          securityLevel: safeSecurityLevel(securityLevel),
           theme: theme || (isDarkMode ? 'dark' : 'default'),
           logLevel,
         });

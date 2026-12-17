@@ -5,6 +5,7 @@ import mermaid from 'mermaid';
 import {
   MermaidDiagram,
   sanitizeMermaidSource,
+  safeSecurityLevel,
   repairMermaidSyntax,
   detectDiagramType,
   getDiagramImageFilename,
@@ -35,6 +36,19 @@ afterAll(() => {
 });
 
 describe('MermaidDiagram utilities', () => {
+  describe('safeSecurityLevel', () => {
+    it.each([
+      ['loose', 'strict'],
+      [undefined, 'strict'],
+      ['something-else', 'strict'],
+      ['strict', 'strict'],
+      ['antiscript', 'antiscript'],
+      ['sandbox', 'sandbox'],
+    ])('turns %s into %s', (level, expected) => {
+      expect(safeSecurityLevel(level as any)).toBe(expected);
+    });
+  });
+
   describe('sanitizeMermaidSource', () => {
     it('strips ```mermaid code fences', () => {
       const input = '```mermaid\ngraph TD\n  A --> B\n```';
@@ -415,6 +429,15 @@ describe('MermaidDiagram Component', () => {
         startOnLoad: false,
       })
     );
+  });
+
+  // The level is one setting for the whole page, so no diagram may set it to 'loose'.
+  it.each([[undefined], ['loose']])('never lets a diagram run script (securityLevel: %s)', async (securityLevel) => {
+    render(<MermaidDiagram {...({ securityLevel } as any)}>{`flowchart TD\n  A --> B`}</MermaidDiagram>);
+
+    await waitFor(() => expect(mermaid.render).toHaveBeenCalled());
+    const levels = (mermaid.initialize as jest.Mock).mock.calls.map(([config]) => config.securityLevel);
+    expect(new Set(levels)).toEqual(new Set(['strict']));
   });
 
   it('automatically repairs unquoted parentheses in node labels and renders successfully', async () => {
