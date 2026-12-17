@@ -23,7 +23,7 @@ jest.mock('@reactory/client-core/components/reactory/ReactoryForm', () => ({
 const Probe = ({ reactory: _reactory, ...props }: any) => <pre data-testid="probe">{JSON.stringify(props)}</pre>;
 const Broken = () => { throw new Error('broken'); };
 
-const artifact = (definition: any, overrides: Record<string, unknown> = {}) => ({
+const makeArtifact = (definition: any, overrides: Record<string, unknown> = {}) => ({
   id: '1', slug: 'report', title: 'Report', description: 'About it', status: 'published', version: 2, publishedVersion: 2,
   hasUnpublishedChanges: false, preview: false, url: '/artifacts/report', canEdit: false, canPublish: false, definition, ...overrides,
 });
@@ -72,7 +72,7 @@ const probe = (props: Record<string, unknown>, extra: Record<string, unknown> = 
 
 describe('ReactoryArtifact', () => {
   it('shows the title and every kind of block', async () => {
-    setup(artifact({
+    setup(makeArtifact({
       blocks: [
         { id: 'a', type: 'content', content: 'Hello ${user.firstName}' },
         { id: 'b', type: 'content', slug: 'policy' },
@@ -96,30 +96,30 @@ describe('ReactoryArtifact', () => {
 
   it('keeps the rest of the page when one block breaks', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    setup(artifact({ blocks: [{ id: 'x', type: 'component', componentFqn: 'core.Broken@1.0.0' }, probe({ ok: true })] }));
+    setup(makeArtifact({ blocks: [{ id: 'x', type: 'component', componentFqn: 'core.Broken@1.0.0' }, probe({ ok: true })] }));
     expect(await screen.findByText('This part of the page could not be shown.')).toBeInTheDocument();
     expect(probes()).toEqual([{ ok: true }]);
   });
 
   it('does not mount a component that the reader may not use', async () => {
-    setup(artifact({ blocks: [{ id: 'x', type: 'component', componentFqn: 'core.Secret@1.0.0' }] }));
+    setup(makeArtifact({ blocks: [{ id: 'x', type: 'component', componentFqn: 'core.Secret@1.0.0' }] }));
     expect(await screen.findByText('You do not have access to this part of the page.')).toBeInTheDocument();
     expect(screen.queryByTestId('probe')).toBeNull();
   });
 
   it('keeps script out of diagrams whatever the page asks for', async () => {
-    setup(artifact({ blocks: [{ id: 'x', type: 'component', componentFqn: 'core.MermaidDiagram@1.0.0', props: { securityLevel: 'loose' } }] }));
+    setup(makeArtifact({ blocks: [{ id: 'x', type: 'component', componentFqn: 'core.MermaidDiagram@1.0.0', props: { securityLevel: 'loose' } }] }));
     await screen.findByTestId('probe');
     expect(probes()[0].securityLevel).toBe('strict');
   });
 
   it('shows shell snippets as plain text, because the renderer can run them', async () => {
-    setup(artifact({ blocks: [{ id: 'a', type: 'content', content: '```bash\nrm -rf /\n```' }] }));
+    setup(makeArtifact({ blocks: [{ id: 'a', type: 'content', content: '```bash\nrm -rf /\n```' }] }));
     expect((await screen.findByTestId('text')).textContent).toBe('```text\nrm -rf /\n```');
   });
 
   it('shows blocks by role and condition', async () => {
-    setup(artifact({
+    setup(makeArtifact({
       data: { view: 'chart' },
       blocks: [
         probe({ n: 1 }, { when: { path: 'data.view', equals: 'chart' } }),
@@ -132,7 +132,7 @@ describe('ReactoryArtifact', () => {
   });
 
   describe('data sources', () => {
-    const page = (source: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => artifact({
+    const page = (source: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => makeArtifact({
       dataSources: [{ id: 'orders', query: 'query Orders { orders }', resultPath: 'orders', ...source }],
       blocks: [probe({ rows: '${data.orders}' }, { title: '${data.orders.length} orders' })],
       ...extra,
@@ -162,7 +162,7 @@ describe('ReactoryArtifact', () => {
     });
 
     it('waits for what it requires, then follows a bound form', async () => {
-      const { queries } = setup(artifact({
+      const { queries } = setup(makeArtifact({
         dataSources: [{ id: 'orders', query: 'query Orders($r: String) { orders(r: $r) }', variables: { r: '${data.filter.region}' }, requires: ['data.filter.region'], resultPath: 'orders' }],
         blocks: [{ id: 'f', type: 'form', formId: 'a.B@1.0.0', bindTo: 'filter' }, probe({ rows: '${data.orders}' })],
       }), { Orders: ({ r }) => ({ data: { orders: [r] } }) });
@@ -183,7 +183,7 @@ describe('ReactoryArtifact', () => {
 
     it('ignores an answer that a later request overtook', async () => {
       const pending: Record<string, (value: unknown) => void> = {};
-      setup(artifact({
+      setup(makeArtifact({
         data: { filter: { r: 'slow' } },
         dataSources: [{ id: 'orders', query: 'query Orders($r: String) { orders(r: $r) }', variables: { r: '${data.filter.r}' }, resultPath: 'orders' }],
         blocks: [{ id: 'f', type: 'form', formId: 'a.B@1.0.0', bindTo: 'filter' }, probe({ rows: '${data.orders}' })],
@@ -206,7 +206,7 @@ describe('ReactoryArtifact', () => {
 
   describe('forms', () => {
     it('checks the values before they are sent', async () => {
-      setup(artifact({ blocks: [{ id: 'f', type: 'form', formId: 'a.B@1.0.0' }] }));
+      setup(makeArtifact({ blocks: [{ id: 'f', type: 'form', formId: 'a.B@1.0.0' }] }));
       await screen.findByTestId('form');
       const [props] = mockFormProps;
       expect(props.mode).toBe('new');
@@ -221,7 +221,7 @@ describe('ReactoryArtifact', () => {
     });
 
     it('updates the page only on submit when asked to', async () => {
-      setup(artifact({
+      setup(makeArtifact({
         data: { filter: { q: 'old' } },
         blocks: [{ id: 'f', type: 'form', formId: 'a.B@1.0.0', bindTo: 'filter', bindOn: 'submit' }, probe({ q: '${data.filter.q}' })],
       }));
@@ -234,7 +234,7 @@ describe('ReactoryArtifact', () => {
   });
 
   describe('for an editor', () => {
-    const both = ({ preview }: any) => artifact({ blocks: [probe({ draft: preview })] }, {
+    const both = ({ preview }: any) => makeArtifact({ blocks: [probe({ draft: preview })] }, {
       canEdit: true, canPublish: true, hasUnpublishedChanges: true, preview, version: preview ? 3 : 2,
     });
 
@@ -251,7 +251,7 @@ describe('ReactoryArtifact', () => {
     });
 
     it('is not offered to a reader', async () => {
-      setup(artifact({ blocks: [probe({ a: 1 })] }));
+      setup(makeArtifact({ blocks: [probe({ a: 1 })] }));
       await screen.findByTestId('probe');
       expect(screen.queryByText(/version/)).toBeNull();
     });

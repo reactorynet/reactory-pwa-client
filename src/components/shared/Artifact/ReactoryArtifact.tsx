@@ -28,8 +28,11 @@ const ArtifactPage: React.FC<{ artifact: Artifact }> = ({ artifact }) => {
   const paramsKey = JSON.stringify(params);
 
   const outer = useMemo(() => {
-    const query: Record<string, string> = {};
-    new URLSearchParams(search).forEach((value, key) => { query[key] = value; });
+    // The names come from the address, so they are defined as own properties
+    // rather than assigned. The DOM types here lack the iterator.
+    const query: Record<string, string> = Object.fromEntries(
+      new URLSearchParams(search) as unknown as Iterable<[string, string]>,
+    );
     const user = (reactory.getUser() as any)?.loggedIn?.user || (reactory.getUser() as any)?.loggedIn || {};
     return {
       params: JSON.parse(paramsKey),
