@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import Reactory from '@reactorynet/reactory-core';
+import { useAccessRoles } from './useAccessRoles';
 
 /**
  * Hook for managing membership roles
@@ -11,6 +12,7 @@ export const useMembershipRoles = (
 ) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const accessRoles = useAccessRoles(reactory);
 
   // Update roles for a membership
   const updateRoles = useCallback(async (
@@ -97,8 +99,9 @@ export const useMembershipRoles = (
 
   // Roles that can be toggled on this membership: the roles of the
   // application the membership belongs to (falling back to the current
-  // application's when they are not known), plus every role the membership
-  // already holds, so a held role can always be switched off. Using only the
+  // application's when they are not known), roles named in the server's data
+  // (an AI provider's access role), plus every role the membership already
+  // holds, so a held role can always be switched off. Using only the
   // current application's roles hid the roles of a membership on another
   // application, and any held role outside that list.
   const getAvailableRoles = useCallback((): string[] => {
@@ -106,10 +109,10 @@ export const useMembershipRoles = (
     const applicationRoles = Array.isArray(client?.applicationRoles) && client.applicationRoles.length > 0
       ? client.applicationRoles
       : reactory.getApplicationRoles?.() || [];
-    const roles = [...applicationRoles, ...(membership?.roles || [])]
+    const roles = [...applicationRoles, ...accessRoles, ...(membership?.roles || [])]
       .filter((role): role is string => typeof role === 'string' && role.length > 0 && role !== 'ANON');
     return Array.from(new Set(roles));
-  }, [reactory, membership]);
+  }, [reactory, membership, accessRoles]);
 
   // Check if a role is enabled
   const hasRole = useCallback((role: string) => {

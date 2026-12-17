@@ -158,6 +158,10 @@ type ChatResult = ReturnType<typeof renderChat>['result'];
 const errorCards = (result: ChatResult) =>
   result.current.chatState.history.filter((message) => (message.role as string) === 'error');
 
+/** What the transcript shows as "<persona> is thinking...". */
+const pendingPlaceholders = (result: ChatResult) =>
+  result.current.chatState.history.filter((message) => message.content === 'Processing...');
+
 const latest = (): FakeEventSource => FakeEventSource.instances[FakeEventSource.instances.length - 1];
 
 const flush = async () => {
@@ -275,6 +279,46 @@ describe('ReactorChat error cards', () => {
     const cards = errorCards(result);
     expect(cards).toHaveLength(1);
     expect(cards[0].content).toBe(PROVIDER_MESSAGE);
+  });
+
+  // A provider that is turned off refuses the turn before it starts, so the card is the
+  // first thing to follow the placeholder.
+  it.each([
+    ['the SSE event arrives first', true],
+    ['only the error response arrives', false],
+  ])('stops saying the agent is thinking when %s', async (_order, eventFirst) => {
+    const { result } = renderChat();
+    await flush();
+    const stream = latest();
+    graph.sendMessage.mockImplementationOnce(async () => {
+      if (eventFirst) stream.emit('error', 'sess-1', sseErrorData(PROVIDER_MESSAGE));
+      return errorResponse(PROVIDER_MESSAGE);
+    });
+
+    await act(async () => { await result.current.sendMessage('hello', 'sess-1'); });
+
+    expect(errorCards(result)).toHaveLength(1);
+    expect(pendingPlaceholders(result)).toHaveLength(0);
+    expect(result.current.agentBusy).toBe(false);
+  });
+
+  it('stops saying the agent is thinking when the turn fails after a fresh SSE handshake', async () => {
+    const { result } = renderChat();
+    await flush();
+    graph.sendMessage.mockResolvedValueOnce(initiateSse());
+    await act(async () => { await result.current.sendMessage('hello', 'sess-1'); });
+    expect(pendingPlaceholders(result)).toHaveLength(1);
+
+    const stream = latest();
+    graph.sendMessage.mockImplementationOnce(async () => {
+      stream.emit('error', 'sess-1', sseErrorData(PROVIDER_MESSAGE));
+      return errorResponse(PROVIDER_MESSAGE);
+    });
+    await act(async () => { stream.open(); });
+    await flush();
+
+    expect(errorCards(result)).toHaveLength(1);
+    expect(pendingPlaceholders(result)).toHaveLength(0);
   });
 
   it('still reports the same failure on the next turn', async () => {

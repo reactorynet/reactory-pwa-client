@@ -11,7 +11,7 @@ import {
   CircularProgress,
   Tooltip,
 } from '@mui/material';
-import { ExpandMore, Check, SmartToy, Brush } from '@mui/icons-material';
+import { ExpandMore, Check, SmartToy, Brush, WarningAmber } from '@mui/icons-material';
 import { Provider, ProviderModel, useProviders } from '../hooks/useProviders';
 
 export interface ModelOverride {
@@ -36,7 +36,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({
   personaProviderId,
 }) => {
   const [anchorEl, setAnchorEl] = React.useState<null | HTMLElement>(null);
-  const { providers, loading, getAvailableProviders } = useProviders();
+  const { providers, loading } = useProviders();
   const open = Boolean(anchorEl);
 
   const handleClick = (event: React.MouseEvent<HTMLElement>) => {
@@ -76,16 +76,23 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({
     return activeModelId;
   };
 
+  // The server lists only what this user may use: a provider or model that is turned off, or
+  // limited to a role they do not have, is missing. A persona's default can be one of those,
+  // and a message sent with it is refused, so say so before they write one.
   const availableProviders = providers;
+  const activeUnlisted = !loading && providers.length > 0 && Boolean(activeModelId)
+    && !providers.some((provider) =>
+      (!activeProviderId || provider.id.toLowerCase() === activeProviderId.toLowerCase())
+      && provider.models.some((model) => model.id === activeModelId));
 
   return (
     <>
-      <Tooltip title="Change AI model">
+      <Tooltip title={activeUnlisted ? 'This model is not one you can use. Choose another model.' : 'Change AI model'}>
         <Button
           size="small"
           onClick={handleClick}
           endIcon={loading ? <CircularProgress size={14} /> : <ExpandMore />}
-          startIcon={<SmartToy fontSize="small" />}
+          startIcon={activeUnlisted ? <WarningAmber fontSize="small" color="warning" /> : <SmartToy fontSize="small" />}
           sx={{
             textTransform: 'none',
             fontSize: '0.75rem',
