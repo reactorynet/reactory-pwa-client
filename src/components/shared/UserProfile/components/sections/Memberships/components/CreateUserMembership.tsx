@@ -29,6 +29,7 @@ import {
 } from '@mui/icons-material';
 import Reactory from '@reactorynet/reactory-core';
 import { ProfileUser } from '../../../../types';
+import { useAccessRoles } from '../hooks/useAccessRoles';
 
 export interface CreateUserMembershipProps {
   user?: ProfileUser | Reactory.Models.IUser;
@@ -183,14 +184,15 @@ export const CreateUserMembership: React.FC<CreateUserMembershipProps> = ({
   }, [selectedOrgId, organizations]);
 
   // Available Roles dynamically determined by selected Reactor Client
+  // and roles named in the server's data (an AI provider's access role)
+  const accessRoles = useAccessRoles(reactory);
   const availableRoles = useMemo(() => {
-    if (!selectedClientId) return DEFAULT_ROLES;
-    const client = clients.find((c) => c.id === selectedClientId);
-    if (client && client.applicationRoles && client.applicationRoles.length > 0) {
-      return client.applicationRoles.filter((r) => r !== 'ANON');
-    }
-    return DEFAULT_ROLES;
-  }, [selectedClientId, clients]);
+    const client = selectedClientId ? clients.find((c) => c.id === selectedClientId) : undefined;
+    const applicationRoles = client?.applicationRoles && client.applicationRoles.length > 0
+      ? client.applicationRoles.filter((r) => r !== 'ANON')
+      : DEFAULT_ROLES;
+    return Array.from(new Set([...applicationRoles, ...accessRoles]));
+  }, [selectedClientId, clients, accessRoles]);
 
   // Handle Organization Change
   const handleOrgChange = useCallback((event: SelectChangeEvent<string>) => {

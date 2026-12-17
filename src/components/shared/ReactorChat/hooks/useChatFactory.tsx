@@ -3042,6 +3042,15 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     const message = chatErrorMessage(error);
     if (turnFailureRef.current === message) return;
     turnFailureRef.current = message;
+    // The turn is over, so nothing will fill its placeholder. Remove it before the error
+    // card goes in after it: the send path only clears a placeholder that is still last,
+    // and left behind it reads as "is thinking..." for ever.
+    setChatState((prevState) => {
+      const history = prevState.history || [];
+      const pending = history.filter((entry) => entry.role === 'assistant' && entry.content === 'Processing...');
+      if (pending.length === 0) return prevState;
+      return { ...prevState, history: history.filter((entry) => !pending.includes(entry)) };
+    });
     onError(error);
   };
 

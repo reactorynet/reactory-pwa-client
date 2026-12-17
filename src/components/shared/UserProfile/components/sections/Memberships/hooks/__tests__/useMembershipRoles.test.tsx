@@ -1,4 +1,4 @@
-import { renderHook, act } from '@testing-library/react';
+import { renderHook, act, waitFor } from '@testing-library/react';
 import { useMembershipRoles } from '../useMembershipRoles';
 
 const membership = { id: 'membership-1', roles: ['USER'] } as never;
@@ -65,5 +65,38 @@ describe('useMembershipRoles', () => {
     const held = { id: 'membership-3', roles: ['USER', 'STUDENT'], client: { id: 'x', name: 'X' } } as never;
     const { result } = renderHook(() => useMembershipRoles('user-1', held, reactory as never));
     expect(result.current.getAvailableRoles()).toEqual(['USER', 'ADMIN', 'DEVELOPER', 'STUDENT']);
+  });
+
+  describe('roles named in the server data', () => {
+    const withCatalogue = (isAdmin: boolean, graphqlQuery: jest.Mock) => ({
+      ...reactoryWith({}),
+      hasRole: jest.fn((roles: string[]) => isAdmin && roles.includes('ADMIN')),
+      graphqlQuery,
+    });
+
+    it('offers an administrator the roles that limit AI providers, beside the application roles', async () => {
+      const reactory = withCatalogue(true, jest.fn(async () => ({
+        data: { ReactoryRoleCatalogue: { accessRoles: ['GOOGLE_GEMINI', 'GOOGLE_GEMINI_NEON'] } },
+      })));
+      const { result } = renderHook(() => useMembershipRoles('user-1', membership, reactory as never));
+      await waitFor(() => expect(result.current.getAvailableRoles()).toEqual([
+        'USER', 'ADMIN', 'DEVELOPER', 'GOOGLE_GEMINI', 'GOOGLE_GEMINI_NEON',
+      ]));
+      expect(reactory.graphqlQuery).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not ask for anyone else: the catalogue is for administrators', () => {
+      const reactory = withCatalogue(false, jest.fn());
+      const { result } = renderHook(() => useMembershipRoles('user-1', membership, reactory as never));
+      expect(reactory.graphqlQuery).not.toHaveBeenCalled();
+      expect(result.current.getAvailableRoles()).toEqual(['USER', 'ADMIN', 'DEVELOPER']);
+    });
+
+    it('keeps the application roles on a server that does not know the field', async () => {
+      const reactory = withCatalogue(true, jest.fn(async () => { throw new Error('Cannot query field "accessRoles"'); }));
+      const { result } = renderHook(() => useMembershipRoles('user-1', membership, reactory as never));
+      await act(async () => { await Promise.resolve(); });
+      expect(result.current.getAvailableRoles()).toEqual(['USER', 'ADMIN', 'DEVELOPER']);
+    });
   });
 });
