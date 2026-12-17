@@ -62,7 +62,8 @@ export interface MermaidDiagramProps {
    */
   onCopyImage?: (base64Png: string) => void;
   // Mermaid configuration options
-  securityLevel?: "strict" | "loose" | "antiscript" | "sandbox";
+  /** Default: 'strict'. 'loose' is not offered: it would let a diagram run script. */
+  securityLevel?: "strict" | "antiscript" | "sandbox";
   theme?: "forest" | "default" | "base" | "dark" | "neutral" | "null";
   logLevel?: 0 | 2 | 1 | 5 | "trace" | "debug" | "info" | "warn" | 3 | "error" | 4 | "fatal";
 }
