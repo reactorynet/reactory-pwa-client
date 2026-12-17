@@ -26,6 +26,32 @@ categories:
       type: "component"
       exports: ["ReactoryHeader", "AvatarComponent"]
 
+  # Pages built by agents from content, forms and components
+  artifacts:
+    - name: "ReactoryArtifact"
+      path: "./Artifact/ReactoryArtifact.tsx"
+      description: "Shows an artifact: a page whose layout, blocks and data sources are described on the server"
+      type: "component"
+      registration: "core.ReactoryArtifact@1.0.0"
+
+    - name: "ReactoryArtifactGallery"
+      path: "./Artifact/ReactoryArtifactGallery.tsx"
+      description: "Lists the artifacts that the signed-in user may open"
+      type: "component"
+      registration: "core.ReactoryArtifactGallery@1.0.0"
+
+    - name: "ArtifactTable"
+      path: "./Artifact/components/ArtifactTable.tsx"
+      description: "Sortable, paged table of rows passed as a prop"
+      type: "component"
+      registration: "core.ArtifactTable@1.0.0"
+
+    - name: "ArtifactStat"
+      path: "./Artifact/components/ArtifactStat.tsx"
+      description: "One headline number with an optional change and caption"
+      type: "component"
+      registration: "core.ArtifactStat@1.0.0"
+
   # Content Display
   content:
     - name: "AccordionComponent"

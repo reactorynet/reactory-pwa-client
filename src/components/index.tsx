@@ -113,6 +113,7 @@ import {
 } from './shared/Charts';
 import { D3ChartComponentDefinition } from './shared/D3Chart';
 import { GraphExplorerComponentDefinition } from './shared/GraphExplorer';
+import { ArtifactComponentDefinitions } from './shared/Artifact';
 
 import * as Three from 'three';
 
@@ -1261,6 +1262,7 @@ export const componentRegistery: ReactoryClientComponentRegistration[] = [
   D3ChartComponentDefinition,
   // Reactor system graph explorer (three.js)
   GraphExplorerComponentDefinition,
+  ...ArtifactComponentDefinitions,
   {
     nameSpace: 'core',
     name: 'MermaidDiagram',

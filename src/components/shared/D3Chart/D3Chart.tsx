@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { Box, Typography } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
+import { escape } from 'lodash';
 import * as d3 from 'd3';
 import type {
   D3ChartProps,
@@ -13,6 +14,9 @@ import type {
   D3Margin,
   D3StylingOptions,
 } from './D3Types';
+
+/** Tooltips are HTML, and the values in them are data. */
+const escapeHtml = (value: unknown): string => escape(String(value ?? ''));
 
 // ─── Colour resolution ────────────────────────────────────────────────────────
 
@@ -198,7 +202,7 @@ function renderBar(
       .on('mousemove', (event: MouseEvent, d) => {
         const html = tooltipFormatter
           ? tooltipFormatter(d)
-          : `<strong>${d[xKey]}</strong><br/>${key}: ${d[key]}`;
+          : `<strong>${escapeHtml(d[xKey])}</strong><br/>${escapeHtml(key)}: ${escapeHtml(d[key])}`;
         const [px, py] = d3.pointer(event, ctx.svg.parentElement ?? ctx.svg);
         showTooltip(px + 10, py - 20, html);
       })
@@ -319,7 +323,7 @@ function renderLine(
       .on('mousemove', (event: MouseEvent, d) => {
         const html = tooltipFormatter
           ? tooltipFormatter(d)
-          : `<strong>${d[xKey]}</strong><br/>${key}: ${d[key]}`;
+          : `<strong>${escapeHtml(d[xKey])}</strong><br/>${escapeHtml(key)}: ${escapeHtml(d[key])}`;
         const [px, py] = d3.pointer(event, ctx.svg.parentElement ?? ctx.svg);
         showTooltip(px + 10, py - 20, html);
       })
@@ -430,7 +434,7 @@ function renderArea(
       .on('mousemove', (event: MouseEvent, d) => {
         const html = tooltipFormatter
           ? tooltipFormatter(d)
-          : `<strong>${d[xKey]}</strong><br/>${key}: ${d[key]}`;
+          : `<strong>${escapeHtml(d[xKey])}</strong><br/>${escapeHtml(key)}: ${escapeHtml(d[key])}`;
         const [px, py] = d3.pointer(event, ctx.svg.parentElement ?? ctx.svg);
         showTooltip(px + 10, py - 20, html);
       })
@@ -499,7 +503,7 @@ function renderPie(
     .on('mousemove', (event: MouseEvent, d) => {
       const html = tooltipFormatter
         ? tooltipFormatter(d.data)
-        : `<strong>${d.data[xKey]}</strong><br/>${yKey}: ${d.data[yKey]}`;
+        : `<strong>${escapeHtml(d.data[xKey])}</strong><br/>${escapeHtml(yKey)}: ${escapeHtml(d.data[yKey])}`;
       const [px, py] = d3.pointer(event, ctx.svg.parentElement ?? ctx.svg);
       showTooltip(px + 10, py - 20, html);
     })
@@ -605,9 +609,9 @@ function renderScatter(
       const html = tooltipFormatter
         ? tooltipFormatter(d)
         : [
-            `${xKey}: <strong>${d[xKey]}</strong>`,
-            `${yKey}: <strong>${d[yKey]}</strong>`,
-            ...(y2Key ? [`${y2Key}: <strong>${d[y2Key]}</strong>`] : []),
+            `${escapeHtml(xKey)}: <strong>${escapeHtml(d[xKey])}</strong>`,
+            `${escapeHtml(yKey)}: <strong>${escapeHtml(d[yKey])}</strong>`,
+            ...(y2Key ? [`${escapeHtml(y2Key)}: <strong>${escapeHtml(d[y2Key])}</strong>`] : []),
           ].join('<br/>');
       const [px, py] = d3.pointer(event, ctx.svg.parentElement ?? ctx.svg);
       showTooltip(px + 10, py - 20, html);
@@ -735,8 +739,8 @@ function renderTree(
       const html = tooltipFormatter
         ? tooltipFormatter(d.data)
         : [
-            `<strong>${d.data.name}</strong>`,
-            ...(d.data.value !== undefined ? [`Value: ${d.data.value}`] : []),
+            `<strong>${escapeHtml(d.data.name)}</strong>`,
+            ...(d.data.value !== undefined ? [`Value: ${escapeHtml(d.data.value)}`] : []),
             `Depth: ${d.depth}`,
           ].join('<br/>');
       const [px, py] = d3.pointer(event, ctx.svg.parentElement ?? ctx.svg);
@@ -805,8 +809,8 @@ function renderForce(
       const html = tooltipFormatter
         ? tooltipFormatter(d)
         : [
-            `<strong>${d.label ?? d.id}</strong>`,
-            ...(d.group !== undefined ? [`Group: ${d.group}`] : []),
+            `<strong>${escapeHtml(d.label ?? d.id)}</strong>`,
+            ...(d.group !== undefined ? [`Group: ${escapeHtml(d.group)}`] : []),
           ].join('<br/>');
       const [px, py] = d3.pointer(event, ctx.svg.parentElement ?? ctx.svg);
       showTooltip(px + 10, py - 20, html);
