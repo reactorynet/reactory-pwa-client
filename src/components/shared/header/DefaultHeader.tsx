@@ -44,6 +44,7 @@ import {
 import { WorkflowCommander } from '../WorkflowDesigner/WorkflowCommander';
 import { LanguageSelector } from '../LanguageSelector';
 import { translateMenuTitle } from './menuTitle';
+import { menuEntrySx, NavigationIcon, safeImageSource } from '../navigation/appearance';
 
 // Configure localForage
 localForage.config({
@@ -243,6 +244,14 @@ const ToggleRouteInspectorComponent = ({ reactory }) => {
   );
 };
 
+/** A menu entry's picture, when it has one that may be shown, or its icon. */
+const MenuEntryIcon = ({ entry }) => {
+  const image = safeImageSource(entry.image);
+  return image
+    ? <NavigationIcon item={{ icon: entry.icon || null, image }} />
+    : <Icon color="inherit" {...entry.iconProps}>{entry.icon}</Icon>;
+};
+
 // Top-right menu component
 const Logged = ({ id, apiStatus, reactory, open, anchorEl }) => {
   const { menus, loggedIn } = apiStatus;
@@ -264,9 +273,9 @@ const Logged = ({ id, apiStatus, reactory, open, anchorEl }) => {
           if (allow === true) {
             const goto = () => navigate(menuItem.link);
             menuItems.push((
-              <MenuItem key={menuItem.id || `menu_item_${idx}`} onClick={goto}>
+              <MenuItem key={menuItem.id || `menu_item_${idx}`} onClick={goto} sx={menuEntrySx(menuItem)}>
                 <ListItemIcon>
-                  <Icon color="inherit" {...menuItem.iconProps}>{menuItem.icon}</Icon>
+                  <MenuEntryIcon entry={menuItem} />
                 </ListItemIcon>
                 {translateMenuTitle(reactory, menuItem.title)}
               </MenuItem>
@@ -431,17 +440,20 @@ const ApplicationHeader = ({ reactory, theme: propTheme }) => {
                           <ListItem 
                             key={menu.id || index} 
                             onClick={goto}
-                            sx={{                              
-                              color: theme.palette.text.primary,
-                              paddingLeft: theme.spacing(4),
-                              '&:hover': {
-                                backgroundColor: theme.palette.action.hover,
+                            sx={[
+                              {
+                                color: theme.palette.text.primary,
+                                paddingLeft: theme.spacing(4),
+                                '&:hover': {
+                                  backgroundColor: theme.palette.action.hover,
+                                },
+                                cursor: 'pointer',
                               },
-                              cursor: 'pointer',
-                            }}
+                              ...menuEntrySx(menu),
+                            ]}
                           >
                             <ListItemIcon>
-                              {menu.icon && <Icon color="inherit" {...menu.iconProps}>{menu.icon}</Icon>}
+                              {(menu.icon || menu.image) && <MenuEntryIcon entry={menu} />}
                             </ListItemIcon>
                             <ListItemText primary={getMenuTitle(menu.title)} />
                           </ListItem>
@@ -480,21 +492,24 @@ const ApplicationHeader = ({ reactory, theme: propTheme }) => {
               menuItems.push(
                 <ListItem 
                   key={menuItem.id || mid} 
-                  onClick={goto}                   
-                  sx={{                    
-                    color: theme.palette.text.primary,
-                    borderBottom: `1px solid ${theme.palette.divider}`,
-                    '&:hover': {
-                      backgroundColor: theme.palette.action.hover,
+                  onClick={goto}
+                  sx={[
+                    {
+                      color: theme.palette.text.primary,
+                      borderBottom: `1px solid ${theme.palette.divider}`,
+                      '&:hover': {
+                        backgroundColor: theme.palette.action.hover,
+                      },
+                      '&:focus': {
+                        outline: 'none',
+                      },
+                      cursor: 'pointer',
                     },
-                    '&:focus': {
-                      outline: 'none',
-                    },
-                    cursor: 'pointer',
-                  }}
+                    ...menuEntrySx(menuItem),
+                  ]}
                 >
                   <ListItemIcon>
-                    <Icon color="inherit" {...menuItem.iconProps}>{menuItem.icon}</Icon>
+                    <MenuEntryIcon entry={menuItem} />
                   </ListItemIcon>
                   <ListItemText primary={getMenuTitle(menuItem.title)} />
                   {expandButton}

@@ -1,6 +1,6 @@
 import React from 'react';
 import { matchPath } from 'react-router-dom';
-import { isEqual, isArray } from 'lodash';
+import { isEqual, isEqualWith, isArray } from 'lodash';
 
 export interface NormalizedRouteConfig {
   path: string;
@@ -94,7 +94,13 @@ export const areReactElementsEqual = (
   if (a === b) return true;
   if (!React.isValidElement(a) || !React.isValidElement(b)) return false;
   if (a.type !== b.type || a.key !== b.key) return false;
-  return isEqual(a.props, b.props);
+  // Elements nested in props are compared as elements. A plain deep comparison
+  // would walk from each element into the fiber that created it.
+  return isEqualWith(a.props, b.props, (left, right) => (
+    React.isValidElement(left) && React.isValidElement(right)
+      ? areReactElementsEqual(left, right)
+      : undefined
+  ));
 };
 
 export const areUserPropsEqual = (prevUser: any, nextUser: any): boolean => {

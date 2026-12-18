@@ -80,7 +80,23 @@ import { ReactoryStaticContentComponent as StaticContent, CMSContentEditor } fro
 import Label from './shared/Label';
 import AlertDialog from './shared/AlertDialog';
 import HelpMe from './shared/HelpMe';
-import { Footer } from './shared/Footer';
+import {
+  BottomNavigationFooter,
+  CommerceFooter,
+  ContentFooter,
+  Footer,
+  MinimalFooter,
+} from './shared/Footer';
+import {
+  CommerceHeader,
+  ContentHeader,
+  DefaultHeader,
+  MinimalHeader,
+  MobileBottomHeader,
+  MobileDrawerHeader,
+  TabsHeader,
+} from './shared/header';
+import { navigationBadges } from './shared/navigation';
 
 import * as utils from './util';
 import { compose } from 'redux';
@@ -844,6 +860,102 @@ export const componentRegistery: ReactoryClientComponentRegistration[] = [
     version: '1.0.0',
     description: 'A footer component for displaying application footer content, links, and branding.',
     tags: ['footer', 'layout', 'branding', 'content'],
+  },
+  {
+    nameSpace: 'reactory',
+    name: 'ContentFooter',
+    component: ContentFooter,
+    version: '1.0.0',
+    description: 'Footer for content sites: brand, link columns, social links and legal links.',
+    tags: ['footer', 'layout', 'content', 'navigation'],
+  },
+  {
+    nameSpace: 'reactory',
+    name: 'CommerceFooter',
+    component: CommerceFooter,
+    version: '1.0.0',
+    description: 'Footer for shops: service highlights, link columns, payment methods and legal links.',
+    tags: ['footer', 'layout', 'commerce', 'navigation'],
+  },
+  {
+    nameSpace: 'reactory',
+    name: 'MinimalFooter',
+    component: MinimalFooter,
+    version: '1.0.0',
+    description: 'One line footer with the copyright notice and legal links.',
+    tags: ['footer', 'layout', 'minimal'],
+  },
+  {
+    nameSpace: 'reactory',
+    name: 'BottomNavigationFooter',
+    component: BottomNavigationFooter,
+    version: '1.0.0',
+    description: 'Bottom tabs for small screens, used as a footer below any header.',
+    tags: ['footer', 'layout', 'mobile', 'navigation'],
+  },
+  {
+    nameSpace: 'reactory',
+    name: 'DefaultHeader',
+    component: DefaultHeader,
+    version: '1.0.0',
+    description: 'The application header with a side drawer menu.',
+    tags: ['header', 'layout', 'navigation'],
+  },
+  {
+    nameSpace: 'reactory',
+    name: 'MinimalHeader',
+    component: MinimalHeader,
+    version: '1.0.0',
+    description: 'A slim header that shows only the application name.',
+    tags: ['header', 'layout', 'minimal'],
+  },
+  {
+    nameSpace: 'reactory',
+    name: 'MobileBottomHeader',
+    component: MobileBottomHeader,
+    version: '1.0.0',
+    description: 'Application header for phones: a slim top bar and bottom tabs.',
+    tags: ['header', 'layout', 'mobile', 'navigation'],
+  },
+  {
+    nameSpace: 'reactory',
+    name: 'MobileDrawerHeader',
+    component: MobileDrawerHeader,
+    version: '1.0.0',
+    description: 'Compact header for phones with a touch friendly drawer menu.',
+    tags: ['header', 'layout', 'mobile', 'navigation'],
+  },
+  {
+    nameSpace: 'reactory',
+    name: 'ContentHeader',
+    component: ContentHeader,
+    version: '1.0.0',
+    description: 'Header for content sites: horizontal navigation with dropdowns and call to action buttons.',
+    tags: ['header', 'layout', 'content', 'navigation'],
+  },
+  {
+    nameSpace: 'reactory',
+    name: 'CommerceHeader',
+    component: CommerceHeader,
+    version: '1.0.0',
+    description: 'Header for shops: search, account and cart above a row of categories.',
+    tags: ['header', 'layout', 'commerce', 'navigation'],
+  },
+  {
+    nameSpace: 'reactory',
+    name: 'TabsHeader',
+    component: TabsHeader,
+    version: '1.0.0',
+    description: 'Header for portals: sections as tabs with the open section below.',
+    tags: ['header', 'layout', 'tabs', 'navigation'],
+  },
+  {
+    nameSpace: 'reactory',
+    name: 'NavigationBadges',
+    component: navigationBadges,
+    version: '1.0.0',
+    description: 'Counters shown next to menu entries, addressed by the link of the entry.',
+    tags: ['navigation', 'badge', 'utility'],
   },
   {
     nameSpace: 'material-ui',

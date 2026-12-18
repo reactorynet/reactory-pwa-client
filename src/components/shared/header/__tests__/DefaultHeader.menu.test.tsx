@@ -186,3 +186,49 @@ describe('DefaultHeader left-nav menu titles', () => {
     expect(screen.queryByTestId('organization-selector-button')).toBeNull();
   });
 });
+
+describe('DefaultHeader menu entry appearance', () => {
+  const rulesFor = (element: Element): string[] => {
+    const names = Array.from(element.classList).filter((name) => name.startsWith('css-'));
+    return Array.from(document.styleSheets)
+      .flatMap((sheet) => Array.from(sheet.cssRules).map((rule) => rule.cssText.replace(/\s+/g, '')))
+      .filter((rule) => names.some((name) => rule.includes(`.${name}{`)));
+  };
+
+  it('draws a picture in place of the icon and applies the entry style, nested entries included', () => {
+    const reactory = createReactory('en');
+    reactory.$user.menus = [{
+      id: 'left-nav',
+      target: 'left-nav',
+      enabled: true,
+      entries: [
+        {
+          id: 'e1',
+          title: 'Shop',
+          icon: 'store',
+          image: '/images/shop.svg',
+          link: '/shop',
+          sx: { color: 'rgb(1, 2, 3)' },
+          viewports: [{ sizes: ['mobile'], sx: { fontWeight: 700 } }],
+        },
+        { id: 'e2', title: 'Unsafe', icon: 'warning', image: 'javascript:alert(1)', link: '/unsafe' },
+      ],
+    }];
+    renderHeader(reactory);
+    openDrawer();
+
+    const shop = screen.getByText('Shop').closest('li') as HTMLElement;
+    expect(shop.querySelector('img')).toHaveAttribute('src', '/images/shop.svg');
+    const rules = rulesFor(shop);
+    const classOf = Array.from(shop.classList).find((name) => name.startsWith('css-'));
+    // The drawer list colours every item with `.list .MuiListItem-root`; the
+    // entry's rule needs two classes too, and comes later, to win.
+    expect(rules.some((rule) => rule.includes(`.${classOf}.${classOf}{`) && rule.includes('color:rgb(1,2,3)'))).toBe(true);
+    expect(rules.some((rule) => rule.startsWith('@media(max-width:599.95px)') && rule.includes('font-weight:700')))
+      .toBe(true);
+
+    const unsafe = screen.getByText('Unsafe').closest('li') as HTMLElement;
+    expect(unsafe.querySelector('img')).toBeNull();
+    expect(unsafe).toHaveTextContent('warning');
+  });
+});

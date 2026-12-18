@@ -1,5 +1,17 @@
 export type ApiStatusQueryScope = 'application' | 'loggedIn' | 'theme' | 'server' | 'colorSchemes' | 'routes' | 'menus' | 'messages' | 'navigationComponents' | 'plugins';
 
+const SLOT_VIEWPORTS = `
+  viewports {
+    sizes
+    minWidth
+    maxWidth
+    show
+    componentFqn
+    props
+    propsMap
+  }
+`;
+
 const FRAGMENTS = {
   application: `
     id
@@ -121,6 +133,7 @@ const FRAGMENTS = {
         componentFqn
         props
         propsMap
+        ${SLOT_VIEWPORTS}
       }
       footer {
         show
@@ -128,6 +141,7 @@ const FRAGMENTS = {
         componentFqn
         props
         propsMap
+        ${SLOT_VIEWPORTS}
       }
       args {
         key
@@ -163,6 +177,9 @@ const FRAGMENTS = {
         link
         external
         icon
+        image
+        sx
+        viewports { sizes minWidth maxWidth sx }
         roles
         enabled
         featureFlags
@@ -173,6 +190,9 @@ const FRAGMENTS = {
           link
           external
           icon
+          image
+          sx
+          viewports { sizes minWidth maxWidth sx }
           roles
           enabled
           featureFlags
@@ -183,6 +203,9 @@ const FRAGMENTS = {
             link
             external
             icon
+            image
+            sx
+            viewports { sizes minWidth maxWidth sx }
             roles
             enabled
             featureFlags
@@ -224,6 +247,7 @@ const FRAGMENTS = {
       componentKey
       componentContext
       contextType
+      ${SLOT_VIEWPORTS}
     }
   `,
   plugins: `
