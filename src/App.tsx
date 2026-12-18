@@ -27,7 +27,7 @@ import {
   AppLoading,
   Offline, 
 } from './app/widgets';
-import { ReactoryRouter } from './app/router';
+import { ApplicationSlot, ReactoryRouter } from './app/router';
 
 import queryString from './components/utility/query-string';
 import './App.css';
@@ -948,8 +948,9 @@ export const ReactoryHOC = (props: ReactoryHOCProps) => {
   }
 
   //@ts-ignore
-  let header = (<Header title={theme && theme.content && auth_validated ? theme.content.appTitle : 'Starting'} />);
-  let footer = Footer ? (<Footer />) : null;
+  const defaultHeader = (<Header title={theme && theme.content && auth_validated ? theme.content.appTitle : 'Starting'} />);
+  const header = (<ApplicationSlot slot="header" fallback={defaultHeader} />);
+  const footer = (<ApplicationSlot slot="footer" fallback={Footer ? (<Footer />) : null} />);
   return (
     <StyledRouter>
       <React.Fragment>

@@ -120,6 +120,7 @@ jest.mock('./app/widgets', () => ({
 
 jest.mock('./app/router', () => ({
   ReactoryRouter: () => <div data-testid="reactory-router" />,
+  ApplicationSlot: () => null,
 }));
 
 jest.mock('./components/index', () => ({

@@ -137,6 +137,14 @@ describe('routeMatching utilities', () => {
       expect(areReactElementsEqual(el1, el2)).toBe(false);
     });
 
+    it('compares elements nested in props as elements', () => {
+      const withFallback = (title: string) => React.createElement('section', {
+        fallback: React.createElement('div', { title }),
+      } as never);
+      expect(areReactElementsEqual(withFallback('a'), withFallback('a'))).toBe(true);
+      expect(areReactElementsEqual(withFallback('a'), withFallback('b'))).toBe(false);
+    });
+
     it('handles null/undefined', () => {
       expect(areReactElementsEqual(null, null)).toBe(true);
       expect(areReactElementsEqual(React.createElement('div', null, 'a'), null)).toBe(false);
