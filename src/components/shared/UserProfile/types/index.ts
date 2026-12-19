@@ -71,6 +71,8 @@ export interface ProfileSection {
   props?: Record<string, any>;
   roles?: string[]; // Required roles to view this section
   permissions?: string[]; // Required permissions
+  /** Show the section only on the signed-in user's own profile. */
+  ownerOnly?: boolean;
   enabled: boolean;
   order: number;
   validation?: ValidationRules;
@@ -114,6 +116,11 @@ export interface UserProfileProps {
   onProfileCancel?: () => void;
   onPeersConfirmed?: () => void;
   onSectionChange?: (sectionId: string) => void;
+  /**
+   * The section to open first. Default: the `section` query parameter of the
+   * page URL, then the first visible section.
+   */
+  initialSection?: string;
   reactory: Reactory.Client.ReactorySDK;
   className?: string;
   style?: React.CSSProperties;
@@ -174,6 +181,13 @@ export interface AISectionProps extends ProfileSectionProps {
   linked_agents?: ILinkedAgent[];
   onAgentLink?: (agent: ILinkedAgent) => Promise<boolean>;
   onAgentUnlink?: (personaId: string) => Promise<boolean>;
+}
+
+export interface ConnectedAccountsSectionProps extends ProfileSectionProps {
+  /** Component FQNs of the connection panels to show, in order. */
+  components?: string[];
+  /** This section's id, so a panel can bring the user back to it after a sign-in elsewhere. */
+  sectionId?: string;
 }
 
 export interface ProfileNavigationProps {
@@ -372,6 +386,21 @@ export const DEFAULT_PROFILE_CONFIG: ProfileConfiguration = {
       enabled: true,
       order: 6,
       roles: ['USER', 'ADMIN']
+    },
+    {
+      id: 'connections',
+      title: 'Connected Accounts',
+      icon: 'link',
+      component: 'UserProfile.ConnectedAccountsSection',
+      enabled: true,
+      order: 7,
+      roles: ['USER', 'ADMIN'],
+      // A connection belongs to the signed-in user: the server reads the user
+      // from the session, so another user's profile must not offer it.
+      ownerOnly: true,
+      props: {
+        components: ['google.GoogleConnectionPanel@1.0.0']
+      }
     }
   ],
   navigation: {

@@ -7,14 +7,16 @@ const NEW_MODE_SECTIONS = ['general'];
 
 /**
  * Hook for managing profile sections and navigation
- * Handles section filtering based on roles, permissions, and mode
+ * Handles section filtering based on roles, permissions, mode and ownership
+ * (`ownerOnly` sections show only when `isOwner` is true).
  */
 export const useProfileSections = (
   configuration: Partial<ProfileConfiguration> = {},
   userRoles: string[] = [],
   userPermissions: string[] = [],
   reactory?: Reactory.Client.ReactorySDK,
-  mode?: ProfileMode
+  mode?: ProfileMode,
+  isOwner: boolean = false
 ): UseProfileSectionsResult => {
   // Merge configuration with defaults
   // Only use default sections if configuration doesn't provide any
@@ -40,6 +42,9 @@ export const useProfileSections = (
         // In 'new' mode, only allow sections in the NEW_MODE_SECTIONS list
         if (mode === 'new' && !NEW_MODE_SECTIONS.includes(section.id)) return false;
 
+        // Sections about the signed-in user's own accounts
+        if (section.ownerOnly && !isOwner) return false;
+
         // Check if user has required roles
         if (section.roles && section.roles.length > 0) {
           const hasRequiredRole = section.roles.some(role =>
@@ -51,7 +56,7 @@ export const useProfileSections = (
         return true;
       })
       .sort((a, b) => a.order - b.order);
-  }, [config.sections, actualUserRoles, mode]);
+  }, [config.sections, actualUserRoles, mode, isOwner]);
 
   // Current section state
   const [currentSection, setCurrentSection] = useState<string>(

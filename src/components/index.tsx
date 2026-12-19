@@ -1400,6 +1400,15 @@ export const componentRegistery: ReactoryClientComponentRegistration[] = [
       'Renders a button that mints and opens the Google Workspace OAuth consent URL. Safe to embed in any form via ui:widget or ui:field, or mount standalone as a component.',
     tags: ['google', 'oauth', 'auth', 'connect', 'widget', 'gmail', 'calendar', 'drive'],
   },
+  {
+    nameSpace: 'google',
+    name: 'GoogleConnectionPanel',
+    version: '1.0.0',
+    component: require('@reactory/client-core/components/reactory/ux/mui/widgets/GoogleAuthWidget/GoogleConnectionPanel').default,
+    description:
+      "Manages the signed-in user's Google Workspace connection: shows its status, picks the services to grant, connects or reconnects through Google's consent screen, and disconnects.",
+    tags: ['google', 'oauth', 'connect', 'disconnect', 'account', 'gmail', 'calendar', 'drive'],
+  },
   // Append plugin components
   ...pluginComponents
 ];
