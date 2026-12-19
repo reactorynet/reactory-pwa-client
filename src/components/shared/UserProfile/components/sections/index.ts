@@ -5,3 +5,4 @@ export { DemographicsSection } from './Demographics';
 export { OrganigramSection } from './Organigram';
 export { SocialsSection } from './Socials';
 export { AISection } from './AI';
+export { ConnectedAccountsSection } from './ConnectedAccounts';

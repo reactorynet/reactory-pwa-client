@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useEffect } from 'react';
+import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { Box, Container, Paper, Typography, Alert, Button, useTheme } from '@mui/material';
 import Reactory from '@reactorynet/reactory-core';
 import {
@@ -17,6 +17,7 @@ import { DemographicsSection } from './components/sections/Demographics';
 import { OrganigramSection } from './components/sections/Organigram';
 import { SocialsSection } from './components/sections/Socials';
 import { AISection } from './components/sections/AI';
+import { ConnectedAccountsSection } from './components/sections/ConnectedAccounts';
 
 /**
  * Main UserProfile component - Modern profile management system
@@ -32,6 +33,7 @@ const UserProfile: React.FC<UserProfileProps> = ({
   onProfileCancel,
   onPeersConfirmed,
   onSectionChange,
+  initialSection,
   reactory,
   className,
   style
@@ -58,7 +60,23 @@ const UserProfile: React.FC<UserProfileProps> = ({
     reactory,
     currentMode
   );
-  const sections = useProfileSections(config, [], [], reactory, currentMode);
+  const sections = useProfileSections(config, [], [], reactory, currentMode, profileData.isOwner);
+
+  // Open the section the caller or the page URL asks for (`?section=connections`),
+  // once, as soon as it is visible: a sign-in elsewhere returns to it this way.
+  const requestedSection = useMemo(() => {
+    if (initialSection) return initialSection;
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('section');
+  }, [initialSection]);
+  const requestedSectionApplied = useRef(false);
+  useEffect(() => {
+    if (requestedSectionApplied.current || !requestedSection) return;
+    if (sections.isSectionVisible(requestedSection)) {
+      requestedSectionApplied.current = true;
+      sections.navigateToSection(requestedSection);
+    }
+  }, [requestedSection, sections]);
   const mutations = useProfileMutations(profileData.profile?.id, reactory, applicationId);
   const theme = useTheme();
 
@@ -175,6 +193,17 @@ const UserProfile: React.FC<UserProfileProps> = ({
             onAgentUnlink={mutations.unlinkAgent}
           />
         );
+
+      case 'connections': {
+        const connectionsSection = sections.getSectionById('connections');
+        return (
+          <ConnectedAccountsSection
+            {...commonProps}
+            {...(connectionsSection?.props || {})}
+            sectionId="connections"
+          />
+        );
+      }
 
       default:
         // Try to render custom section
