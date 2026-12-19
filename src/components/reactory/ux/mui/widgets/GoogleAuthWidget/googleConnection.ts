@@ -24,6 +24,7 @@ export const GOOGLE_SERVICE_OPTIONS: GoogleServiceOption[] = [
   { key: 'drive', label: 'Drive', description: 'See, create and change files in Drive' },
   { key: 'docs', label: 'Docs', description: 'Read and edit documents' },
   { key: 'sheets', label: 'Sheets', description: 'Read and edit spreadsheets' },
+  { key: 'slides', label: 'Slides', description: 'Read and edit presentations' },
   { key: 'contacts', label: 'Contacts', description: 'See and change contacts' },
   { key: 'tasks', label: 'Tasks', description: 'See and change task lists and tasks' },
 ];
@@ -164,6 +165,23 @@ export const describeReconnect = (connection: GoogleConnection): string => {
 /** Services whose scopes are all granted. */
 export const grantedServiceKeys = (connection: GoogleConnection | null): string[] =>
   (connection?.services || []).filter((s) => s.granted).map((s) => s.service);
+
+/**
+ * The services to offer: the ones the server reports in `services` (an older
+ * server reports fewer, and refuses a service it does not know), narrowed to
+ * `only` when it is given. Before the status has loaded, every service.
+ */
+export const offeredServiceOptions = (
+  connection: GoogleConnection | null,
+  only?: string[],
+): GoogleServiceOption[] => {
+  const reported = (connection?.services || []).map((s) => s.service);
+  return GOOGLE_SERVICE_OPTIONS.filter(
+    (option) =>
+      (reported.length === 0 || reported.includes(option.key)) &&
+      (!only || only.length === 0 || only.includes(option.key)),
+  );
+};
 
 /**
  * True when the error says the server has no Google module (its schema lacks
