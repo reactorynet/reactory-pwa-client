@@ -55,7 +55,6 @@ import {
   GOOGLE_AUTH_URL_QUERY,
   GOOGLE_CONNECTION_STATUS_QUERY,
   GOOGLE_DISCONNECT_MUTATION,
-  GOOGLE_SERVICE_OPTIONS,
   GoogleConnection,
   GoogleDisconnectResult,
   buildReturnTo,
@@ -64,6 +63,7 @@ import {
   errorMessage,
   grantedServiceKeys,
   isGoogleUnavailableError,
+  offeredServiceOptions,
   readConsentReturn,
   withoutConsentReturn,
 } from './googleConnection';
@@ -113,14 +113,6 @@ export const GoogleConnectionPanel: React.FC<GoogleConnectionPanelProps> = (prop
     title = 'Google Workspace',
     onNavigate,
   } = props;
-
-  const offered = useMemo(
-    () =>
-      services && services.length > 0
-        ? GOOGLE_SERVICE_OPTIONS.filter((option) => services.includes(option.key))
-        : GOOGLE_SERVICE_OPTIONS,
-    [services],
-  );
 
   const [phase, setPhase] = useState<Phase>('loading');
   const [connection, setConnection] = useState<GoogleConnection | null>(null);
@@ -191,6 +183,7 @@ export const GoogleConnectionPanel: React.FC<GoogleConnectionPanelProps> = (prop
   }, [loadStatus]);
 
   const granted = useMemo(() => grantedServiceKeys(connection), [connection]);
+  const offered = useMemo(() => offeredServiceOptions(connection, services), [connection, services]);
   const isDisconnected = !connection || connection.status === 'DISCONNECTED';
   const needsReconnect = Boolean(connection?.needsReconnect);
   // Granted services stay granted on a working connection; Google adds new

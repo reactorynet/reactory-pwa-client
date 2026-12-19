@@ -5,13 +5,16 @@ import {
   buildReturnTo,
   describeConsentError,
   isGoogleUnavailableError,
+  offeredServiceOptions,
   readConsentReturn,
   withoutConsentReturn,
 } from '../googleConnection';
 
 jest.mock('@reactory/client-core/api', () => ({ useReactory: () => null }));
 
-const SERVICES = ['gmail', 'calendar', 'drive', 'docs', 'sheets', 'contacts', 'tasks'];
+const SERVICES = ['gmail', 'calendar', 'drive', 'docs', 'sheets', 'slides', 'contacts', 'tasks'];
+// What a server from before Slides support reports.
+const SERVICES_WITHOUT_SLIDES = SERVICES.filter((service) => service !== 'slides');
 
 const connection = (overrides: Record<string, unknown> = {}, grantedServices: string[] = ['drive', 'docs']) => ({
   status: 'CONNECTED',
@@ -78,6 +81,18 @@ describe('googleConnection helpers', () => {
     expect(isGoogleUnavailableError(validation)).toBe(true);
     expect(isGoogleUnavailableError({ errors: [{ message: 'Cannot query field "googleAuthUrl" on type "Query".' }] })).toBe(true);
     expect(isGoogleUnavailableError(new Error('Network request failed'))).toBe(false);
+  });
+
+  it('offers only the services the server reports, narrowed to the ones asked for', () => {
+    const keys = (options: { key: string }[]) => options.map((option) => option.key);
+    expect(keys(offeredServiceOptions(null))).toEqual(SERVICES);
+    expect(keys(offeredServiceOptions(connection()))).toEqual(SERVICES);
+    const olderServer = connection({
+      services: SERVICES_WITHOUT_SLIDES.map((service) => ({ service, granted: false, missingScopes: [] })),
+    });
+    expect(keys(offeredServiceOptions(olderServer as any))).toEqual(SERVICES_WITHOUT_SLIDES);
+    expect(keys(offeredServiceOptions(connection(), ['slides', 'docs']))).toEqual(['docs', 'slides']);
+    expect(keys(offeredServiceOptions(olderServer as any, ['slides']))).toEqual([]);
   });
 });
 
@@ -211,6 +226,28 @@ describe('GoogleConnectionPanel', () => {
     const { container } = render(<GoogleConnectionPanel reactory={reactory} hideWhenUnavailable />);
     await waitFor(() => expect(reactory.client.query).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
+  it('offers Slides and asks Google for it by its service key', async () => {
+    const reactory = makeReactory(disconnectedStatus());
+    render(<GoogleConnectionPanel reactory={reactory} onNavigate={assign} />);
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Slides/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Connect/ }));
+
+    await waitFor(() => expect(reactory.graphqlQuery).toHaveBeenCalled());
+    expect(reactory.graphqlQuery.mock.calls[0][1].scopes).toEqual(['slides']);
+  });
+
+  it('does not offer Slides on a server that cannot grant it', async () => {
+    const reactory = makeReactory(
+      connection({ services: SERVICES_WITHOUT_SLIDES.map((service) => ({ service, granted: false, missingScopes: [] })) }),
+    );
+    render(<GoogleConnectionPanel reactory={reactory} onNavigate={assign} />);
+
+    await screen.findByText('Connected');
+    expect(checkbox('Sheets')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: /^Slides/ })).toBeNull();
   });
 
   it('offers a retry when the status cannot be loaded', async () => {
