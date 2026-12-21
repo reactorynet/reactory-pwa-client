@@ -1082,11 +1082,16 @@ export default (props) => {
       return;
     }
 
+    // Resolve the URL persona before loading its conversation. Otherwise the
+    // persona-change effect can reset state while this load is committing.
+    if (personasLoading || !selectedPersona?.id) return;
+    if (queryParams.personaId && selectedPersona.id !== queryParams.personaId) return;
+
     if (queryParams.sessionId && chatState?.id !== queryParams.sessionId) {
       reactory.log(`ReactorChat: Loading chat from URL param: ${queryParams.sessionId}`);
       loadChat(queryParams.sessionId);
     }
-  }, [queryParams.sessionId, chatState?.id, loadChat]);
+  }, [queryParams.sessionId, queryParams.personaId, personasLoading, selectedPersona?.id, chatState?.id, loadChat]);
 
   // Load chat list and auto-resume/init when persona changes.
   // The chat list is also refreshed when the history panel is opened.
