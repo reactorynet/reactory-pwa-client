@@ -143,6 +143,7 @@
     "test:visual": "playwright test -c playwright.visual.config.ts",
     "test:plugins": "jest -c jest.plugins.config.ts --coverage=false",
     "test:password-reset": "jest -c jest.password-reset.config.ts --coverage=false",
+    "test:chrome-bridge": "jest -c jest.chrome-bridge.config.ts --coverage=false",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
     "lint:legacy": "ESLINT_USE_FLAT_CONFIG=false eslint src --ext .ts,.tsx"
