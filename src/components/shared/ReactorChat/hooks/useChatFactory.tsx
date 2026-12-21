@@ -599,6 +599,9 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     return () => {
       mountedRef.current = false;
       navigationGenerationRef.current += 1;
+      // StrictMode may immediately replay setup using these same refs. An
+      // invalidated request must not prevent the replay from loading its target.
+      loadInFlightRef.current = null;
     };
   }, []);
   const captureSession = () => {
@@ -649,8 +652,12 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     chatSessionId: string;
     promise: Promise<number>;
   } | null>(null);
-  /** Session id currently being fetched by `loadChat`, or null. Re-entrancy guard. */
-  const loadInFlightRef = React.useRef<string | null>(null);
+  /** Coalesce only requests owned by the current navigation/lifecycle. */
+  const loadInFlightRef = React.useRef<{
+    sessionId: string;
+    generation: number;
+    promise: Promise<void>;
+  } | null>(null);
 
   const resolveAuthOverride = (chatSessionId?: string) => {
     if (!chatSessionId || !getProviderAuthOverride) return undefined;
@@ -2845,8 +2852,15 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     // Check if the persona in chatState actually matches the new persona.
     // When switching FROM persona A (which has an active session) TO persona B,
     // chatState still holds persona A's data — we must detect this mismatch.
-    const currentPersonaId = chatState.persona?.id || chatState.botId;
-    if (currentPersonaId === persona.id) return; // Same persona, no action needed
+    // The server's owner is authoritative. A URL load can finish before the
+    // persona catalog arrives; enrich that session rather than erasing it.
+    const currentPersonaId = chatState.personaId || chatState.persona?.id || chatState.botId;
+    if (currentPersonaId === persona.id) {
+      if (chatState.persona?.id !== persona.id || chatState.botId !== persona.id) {
+        setChatState(prev => ({ ...prev, persona, botId: persona.id }));
+      }
+      return;
+    }
 
     // Persona changed — check for a cached session injected from the parent
     if (existingSession?.chatState?.persona?.id === persona.id) {
@@ -4292,18 +4306,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
    * stable wrapper around the latest version of this closure. See the note
    * there for why that matters.
    */
-  const loadChatImpl = async (chatSessionId: string) => {
-    if (!chatSessionId) return;
-    // Re-entrancy guard. `loadChat` is reached from a click handler, a URL
-    // effect and the auto-resume path, all of which can fire before the first
-    // load has committed its `chatState`; without this the same session is
-    // fetched several times over and the responses race to set state.
-    if (loadInFlightRef.current === chatSessionId) {
-      reactory.debug(`ChatFactory: load already in flight for ${chatSessionId}`);
-      return;
-    }
-    const isCurrent = beginNavigation(chatSessionId);
-    loadInFlightRef.current = chatSessionId;
+  const loadChatImpl = async (chatSessionId: string, isCurrent: () => boolean) => {
+    if (!isCurrent()) return;
 
     sessionLogger?.info(`Loading chat session`, { chatSessionId }, 'useChatFactory');
     setOpBusy(true);
@@ -4313,9 +4317,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     // This function owns the teardown: the effect keyed on `chatState.id` used
     // to do it, but that runs after we have already re-established SSE for the
     // incoming session and could close the fresh connection instead.
-    sse.disconnect();
-
     try {
+      sse.disconnect();
       const result = await graph.getConversation(chatSessionId);
       if (!isCurrent()) return;
       if (result) {
@@ -4350,6 +4353,12 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
             // Only update specific properties, don't spread the entire result
             id: (result as any).id,
             personaId: (result as any).personaId,
+            // Keep the local owner consistent with the server even when the
+            // persona catalog is still loading or a persona switch is pending.
+            persona: prevState.persona?.id === (result as any).personaId
+              ? prevState.persona
+              : persona?.id === (result as any).personaId ? persona : undefined,
+            botId: (result as any).personaId || prevState.botId,
             parentSessionId: (result as any).parentSessionId ?? null,
             chats: Array.isArray((result as any).chats) ? (result as any).chats : [],
             started: (result as any).started,
@@ -4512,7 +4521,9 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           {
             const { clientMacros: resumedMacros, clientTools: resumedTools } =
               collectClientCapabilities(macros);
-            await syncClientCapabilitiesToSession(
+            // Best effort: transcript visibility and transport establishment
+            // must not wait for capability synchronization.
+            void syncClientCapabilitiesToSession(
               reactory,
               chatSessionId,
               resumedMacros,
@@ -4547,7 +4558,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           if (protocol === 'sse') {
             graph.sendMessage({
               message: '',
-              personaId: (result as any)?.personaId || persona.id,
+              personaId: (result as any)?.personaId || persona?.id,
               chatSessionId,
               streamingMode: 'SSE',
               // NOTE: do NOT set continueAfterTools here — this is only a
@@ -4593,10 +4604,28 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
    */
   const loadChatImplRef = React.useRef(loadChatImpl);
   loadChatImplRef.current = loadChatImpl;
-  const loadChat = React.useCallback(
-    (chatSessionId: string) => loadChatImplRef.current(chatSessionId),
-    [],
-  );
+  const loadChat = React.useCallback((chatSessionId: string): Promise<void> => {
+    if (!chatSessionId || !mountedRef.current) return Promise.resolve();
+    const pending = loadInFlightRef.current;
+    if (pending?.sessionId === chatSessionId &&
+        pending.generation === navigationGenerationRef.current) {
+      return pending.promise;
+    }
+    // Claim navigation and register the shared promise before any work runs,
+    // including synchronous failures. Keep transport teardown synchronous so
+    // outgoing events cannot arrive between selection and the new load.
+    const isCurrent = beginNavigation(chatSessionId);
+    let resolve!: () => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+    loadInFlightRef.current = {
+      sessionId: chatSessionId,
+      generation: navigationGenerationRef.current,
+      promise,
+    };
+    void loadChatImplRef.current(chatSessionId, isCurrent).then(resolve, reject);
+    return promise;
+  }, []);
 
   /**
    * Fetch a lightweight summary of another session (e.g. the parent of the
