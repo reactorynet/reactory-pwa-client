@@ -1,6 +1,6 @@
 import React from 'react';
 import { IAIPersona, UXChatMessage } from '../types';
-import { useNavigate, useParams } from 'react-router';
+import { withChatDeadline } from './chatLoadDeadline';
 import { useSearchParams } from 'react-router-dom';
 
 interface ReactorPersonasHookResult {
@@ -11,6 +11,7 @@ interface ReactorPersonasHookResult {
   selectPersona: (personaId: string) => void;
   getPersona: (personaId: string) => IAIPersona | undefined;
   activePersona: IAIPersona | null;
+  retry: () => void;
 }
 
 interface ReactorPersonasHookOptions { 
@@ -87,41 +88,35 @@ const [isLoaded, setIsLoaded] = React.useState<boolean>(false);
 const [loading, setLoading] = React.useState<boolean>(true);
 const [error, setError] = React.useState<Error | null>(null);
 const [activePersona, setActivePersona] = React.useState<IAIPersona | null>(null);
-const navigate = useNavigate();
-const [searchParams, setSearchParams] = useSearchParams();
+const [searchParams] = useSearchParams();
 const personaId = intialPersonaId || searchParams.get('personaId');
+const requestedId = React.useRef(personaId);
+requestedId.current = personaId;
+const [attempt, retry] = React.useReducer(n => n + 1, 0);
 
-const fetchPersonas = async () => {
-  try {
-    setLoading(true);
-    setError(null);
-    const response = await reactory.graphqlQuery<{ ReactorPersonas: IAIPersona[] }, {}>(PERSONAS_QUERY, {}, {})
-    if (response.error) {
-      throw new Error(response.error.message);
+React.useEffect(() => {
+  let cancelled = false;
+  setLoading(true);
+  setError(null);
+  void (async () => {
+    try {
+      const response = await withChatDeadline(reactory.graphqlQuery<{ ReactorPersonas: IAIPersona[] }, {}>(PERSONAS_QUERY, {}, { fetchPolicy: 'network-only' }));
+      if (cancelled) return;
+      if (response.error) throw new Error(response.error.message);
+      const list = response.data?.ReactorPersonas;
+      if (!Array.isArray(list) || list.length === 0) throw new Error('No personas available. Please retry.');
+      setPersonas(list);
+      setIsLoaded(true);
+      setActivePersona(prev => list.find(p => p.id === requestedId.current)
+        || list.find(p => p.id === prev?.id) || list[0]);
+    } catch (err) {
+      if (!cancelled) setError(err);
+    } finally {
+      if (!cancelled) setLoading(false);
     }
-    if (!response.data || !response.data.ReactorPersonas) {
-      throw new Error('No personas found');
-    }
-    setIsLoaded(true);
-    setPersonas(response.data.ReactorPersonas);
-    if (response.data.ReactorPersonas.length > 0) {
-      if (personaId) {
-        const persona = response.data.ReactorPersonas.find(p => p.id === personaId);
-        if (persona) {
-          setActivePersona(persona);
-        }
-      } 
-      else {
-        setActivePersona(response.data.ReactorPersonas[0]);
-      }
-    }
-    reactory.log(`usePersonas: ${response?.data?.ReactorPersonas.length} personas loaded`, 'info');
-    setLoading(false);
-  } catch (err) { 
-    setError(err); 
-    setLoading(false);
-  }
-}
+  })();
+  return () => { cancelled = true; };
+}, [reactory, attempt]);
 
   // Stable identity: this is handed to ChatHistoryPanel, where it keys the
   // `groupedChats` memo. As a plain function it was new on every render, so the
@@ -140,14 +135,6 @@ const fetchPersonas = async () => {
     }
   }, [personas]);
 
-  // Fetch personas on mount
-
-React.useEffect(() => {
-    fetchPersonas();
-    reactory.info(`usePersonas hook initialized`);
-  }, []);
-
-
 return {
     personas,
     loading,
@@ -156,6 +143,7 @@ return {
     selectPersona,
     activePersona,
     getPersona,
+    retry,
   }
 };
 
