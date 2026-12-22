@@ -2,12 +2,12 @@ import { shouldAutoRead } from './language';
 import { useReactory } from "@reactory/client-core/api";
 import usePersonas from './hooks/usePersonas';
 import useChatFactory from './hooks/useChatFactory';
+import useChatNavigation from './hooks/useChatNavigation';
 import useSessionLogger from './hooks/useSessionLogger';
 // Streaming is now handled via useChatFactory with protocol 'sse'
 import ChatList from './hooks/useScrollToBottom';
 import useMacros from './hooks/useMacros';
 import { useProviders } from './hooks/useProviders';
-import { useEffect } from 'react';
 import useFeatureFlag from '@reactory/client-core/components/hooks/useFeatureFlag'
 import {
   IAIPersona,
@@ -31,8 +31,7 @@ import ToolsPanel from './components/ToolsPanel';
 import ChatHistoryPanel from './components/ChatHistoryPanel';
 import ChatDataEditorDialog from './components/ChatDataEditorDialog';
 import ChatTransferDialog from './components/ChatTransferDialog';
-import { resolveChatSelectionTarget, isPersonaSwitch } from './hooks/chatSelection';
-import { resolveAutoSessionTarget } from './personaAutoSession';
+import { resolveChatSelectionTarget } from './hooks/chatSelection';
 import ChatInput from './components/ChatInput';
 import FilesPanel from './components/FilesPanel/FilesPanel';
 import FileExplorerSidebar, { DockSide } from './components/FileExplorerSidebar/FileExplorerSidebar';
@@ -44,7 +43,7 @@ import ChatStatusIndicator from './components/ChatStatusIndicator';
 import PendingToolCallsBanner from './components/PendingToolCallsBanner';
 import DebugPanel from './components/DebugPanel';
 import SidePanel from './components/SidePanel';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import RecordingAudioBar from "./components/RecordingAudioBar";
 import AgentToolWindowBar from './components/AgentToolWindowBar';
 import ActiveSessionsAvatarStack from './components/ActiveSessionsAvatarStack';
@@ -100,6 +99,7 @@ export default (props) => {
     selectPersona,
     activePersona: selectedPersona,
     getPersona,
+    retry: retryPersonas,
   } = usePersonas({
     reactory,
     onMessage,
@@ -167,29 +167,7 @@ export default (props) => {
     }
   }, []);
 
-  // Session cache: preserves chat state per persona so switching back restores the session
-  const sessionCache = React.useRef<Map<string, {
-    chatState: ChatState;
-    isInitialized: boolean;
-    sidePanelState?: SidePanelState;
-  }>>(new Map());
-
-  // Track the previous session for context sharing when starting a new session with a different agent
-  const previousSessionRef = React.useRef<{
-    sessionId: string;
-    personaId: string;
-  } | null>(null);
-
-  // Look up cached session when persona changes
-  const cachedSession = React.useMemo(() => {
-    if (selectedPersona?.id) {
-      return sessionCache.current.get(selectedPersona.id) || undefined;
-    }
-    return undefined;
-  }, [selectedPersona?.id]);
-
-  // Track the active session ID for the session logger — state so changes trigger re-render
-  const [activeSessionId, setActiveSessionId] = React.useState<string | undefined>(cachedSession?.chatState?.id);
+  const [activeSessionId, setActiveSessionId] = React.useState<string | undefined>();
 
   // State to hold custom graph data for the visual neuron background
   const [backgroundGraphData, setBackgroundGraphData] = React.useState<any>(null);
@@ -335,8 +313,7 @@ export default (props) => {
     reactory,
     persona: selectedPersona,
     protocol: streamingEnabled ? 'sse' : 'graphql',
-    existingSession: cachedSession,
-    contextFromSessionId: previousSessionRef.current?.sessionId,
+    manageSelection: true,
     sessionLogger,
     getProviderAuthOverride,
     useCase,
@@ -403,6 +380,8 @@ export default (props) => {
     resumePendingToolCalls = (async () => {}) as () => Promise<void>,
     dismissPendingToolCalls = (() => {}) as () => void,
     chatLoading = false,
+    chatLoadError = null,
+    cancelChatLoad,
     waitingClientToolCalls = [],
     hasWaitingClientToolCalls = false,
     drainWaitingClientToolCalls = (async () => {}) as () => Promise<void>,
@@ -469,7 +448,6 @@ export default (props) => {
     sessionLogger,
   });
 
-  const navigate = useNavigate();
   const location = useLocation();
 
     // Parse query params for personaId and sessionId
@@ -481,36 +459,16 @@ export default (props) => {
     };
   }, [location.search]);
 
-  const autoInitInProgress = React.useRef(false);
-  // Track whether the initial chat list has been loaded for the current persona
-  const chatListLoadedForPersonaRef = React.useRef<string | null>(null);
-
-  /**
-   * Load the conversation list for a specific persona and remember that we did.
-   * Used when a selection switches agent, so the history panel shows the new
-   * agent's conversations immediately.
-   */
-  const refreshChatListForPersona = useCallback(
-    async (personaId: string) => {
-      try {
-        // One list state: patch the persona but keep the committed search term,
-        // and restart the paging window for the newly scoped list.
-        await refreshChatList(
-          { personaId, use_case: useCase, edges: hostEdges },
-          { preserveWindow: false },
-        );
-      } catch (error) {
-        reactory.log('ReactorChat: Failed to refresh chat list for persona', { error, personaId }, 'warning');
-      } finally {
-        chatListLoadedForPersonaRef.current = personaId;
-      }
-    },
-    [refreshChatList, useCase, hostEdges, reactory],
-  );
+  const navigation = useChatNavigation({
+    personasLoading, personasError, retryPersonas, personas, selectedPersonaId: selectedPersona?.id,
+    selectPersona, chatState, chatLoading, chatLoadError, loadChat,
+    cancelChatLoad, newChat, transferToPersona, getMostRecentChatForPersona,
+    refreshChatList, autoResume, useCase, edges: hostEdges,
+  });
 
   const handleSessionSwitch = useCallback((sessionId: string, personaId?: string) => {
     clearUnread(sessionId);
-    if (chatState?.id === sessionId) return;
+
 
     // Prefer the caller's explicit persona, then the session's own persona —
     // looked up from the lists we already hold — before falling back to the
@@ -531,18 +489,8 @@ export default (props) => {
 
     if (!target.sessionId || !target.personaId) return;
 
-    if (isPersonaSwitch(target, selectedPersona?.id)) {
-      selectPersona(target.personaId);
-      chatListLoadedForPersonaRef.current = null;
-      void refreshChatListForPersona(target.personaId);
-    }
-
-    navigate({
-      pathname: location.pathname,
-      search: `?sessionId=${target.sessionId}&personaId=${target.personaId}`,
-    });
-    loadChat(target.sessionId);
-  }, [clearUnread, chatState?.id, backgroundSessions, chats, recentSessions, queryParams.personaId, selectedPersona?.id, selectPersona, refreshChatListForPersona, navigate, location.pathname, loadChat]);
+    navigation.selectSession(target.sessionId, target.personaId);
+  }, [clearUnread, backgroundSessions, chats, recentSessions, queryParams.personaId, selectedPersona?.id, navigation.selectSession]);
 
   // Keep session ID in sync so useSessionLogger picks it up
   React.useEffect(() => {
@@ -619,8 +567,7 @@ export default (props) => {
     togglePanel: toggleSidePanel,
   } = useSidePanel(undefined, handleSidePanelPersist);
 
-  // Restore side panel state: prefer server-persisted state (from loadChat),
-  // fall back to session cache, then empty state.
+  // Restore only this session’s persisted panel; never another session’s cache.
   React.useEffect(() => {
     if (selectedPersona?.id) {
       // Server-persisted state is stored in chatState.sidePanelState by loadChat
@@ -637,13 +584,7 @@ export default (props) => {
         });
         return;
       }
-      // Fall back to client session cache
-      const cached = sessionCache.current.get(selectedPersona.id);
-      if (cached?.sidePanelState) {
-        setSidePanelState(cached.sidePanelState);
-      } else {
-        setSidePanelState({ items: [], activeItemId: undefined, isOpen: false });
-      }
+      setSidePanelState({ items: [], activeItemId: undefined, isOpen: false });
     }
   }, [selectedPersona?.id, chatState?.id, (chatState as any)?.sidePanelState, setSidePanelState, reactory]);
 
@@ -996,8 +937,6 @@ export default (props) => {
   const [chatHistoryOpen, setChatHistoryOpen] = useState(false);
   const [selectedChats, setSelectedChats] = useState([]);
 
-  // Track manual navigation to prevent redundant operations
-  const isManualNavigation = React.useRef(false);
 
   // Reset selectedChats when chat history closes
   React.useEffect(() => {
@@ -1034,159 +973,6 @@ export default (props) => {
     setHeaderOpen(false);
   }, [selectedPersona?.id, chatState?.id]);
 
-  // Set active persona from query param if personas loaded
-  React.useEffect(() => {
-    if (personas && personas.length > 0 && queryParams.personaId) {
-      const found = personas.find(p => p.id === queryParams.personaId);
-      if (found && selectedPersona?.id !== found.id) {
-        reactory.log(`ReactorChat: Selecting persona from URL param: ${found.name} (${found.id})`);
-        selectPersona(found.id);
-      }
-    }
-  }, [personas, queryParams.personaId, selectedPersona?.id, selectPersona]);
-
-  // Reconcile selectedPersona with the loaded session's personaId, but ONLY
-  // when the URL is not driving persona selection. This covers the breadcrumb
-  // "back to parent" path, where we navigate to `?sessionId=parentId` without
-  // a personaId and the loaded parent may own a different persona than the
-  // sub-agent we just left. When the URL carries a personaId (agent switch
-  // via the persona panel, or sub-agent selection via the Sub-agents panel),
-  // the URL-driven effect above is the sole authority — reconciling here too
-  // would fight it and cause a selectPersona(A) ↔ selectPersona(B) loop.
-  React.useEffect(() => {
-    if (!chatState?.personaId) return;
-    if (queryParams.personaId) return;
-    if (selectedPersona?.id === chatState.personaId) return;
-    const found = personas?.find(p => p.id === chatState.personaId);
-    if (found) {
-      reactory.log(`ReactorChat: Switching persona to match loaded session: ${found.name} (${found.id})`);
-      selectPersona(found.id);
-    }
-  }, [chatState?.personaId, selectedPersona?.id, personas, queryParams.personaId, selectPersona, reactory]);
-
-  // Optionally, load chat session if sessionId is present
-  React.useEffect(() => {
-    console.log('ReactorChat: Chat loading useEffect triggered', {
-      sessionId: queryParams.sessionId,
-      currentChatId: chatState?.id,
-      agentBusy,
-      isManualNavigation: isManualNavigation.current
-    });
-
-    // Deliberately NOT gated on agent activity. Switching conversation while a
-    // response streams is a legitimate thing to do — `loadChat` tears the old
-    // transport down and the session id filter in useChatFactory drops any
-    // events still in flight for the session we left.
-    if (isManualNavigation.current) {
-      console.log('ReactorChat: Skipping chat load - manual navigation in progress');
-      return;
-    }
-
-    // Resolve the URL persona before loading its conversation. Otherwise the
-    // persona-change effect can reset state while this load is committing.
-    if (personasLoading || !selectedPersona?.id) return;
-    if (queryParams.personaId && selectedPersona.id !== queryParams.personaId) return;
-
-    if (queryParams.sessionId && chatState?.id !== queryParams.sessionId) {
-      reactory.log(`ReactorChat: Loading chat from URL param: ${queryParams.sessionId}`);
-      loadChat(queryParams.sessionId);
-    }
-  }, [queryParams.sessionId, queryParams.personaId, personasLoading, selectedPersona?.id, chatState?.id, loadChat]);
-
-  // Load chat list and auto-resume/init when persona changes.
-  // The chat list is also refreshed when the history panel is opened.
-  useEffect(() => {
-    if (!selectedPersona?.id) return;
-
-    // Skip if we already loaded the chat list for this persona
-    if (chatListLoadedForPersonaRef.current === selectedPersona.id) return;
-
-    // Skip refresh during manual navigation to prevent redundant calls
-    if (isManualNavigation.current) {
-      return;
-    }
-
-    chatListLoadedForPersonaRef.current = selectedPersona.id;
-
-    (async () => {
-      reactory.log(`ReactorChat: Loading chat list for persona: ${selectedPersona?.name || 'none'}`);
-
-      // Two different questions, asked separately and on purpose:
-      //
-      //   1. DISPLAY  — what should the history panel list? That is the
-      //      committed (possibly SEARCH-FILTERED) list, refreshed here so a
-      //      persona switch shows the new persona's rows. Its return value is
-      //      deliberately ignored below.
-      //   2. RESUME   — which conversation should this persona open? That must
-      //      be the persona's most recent conversation, resolved from an
-      //      UNFILTERED probe. Deriving it from the filtered list would let a
-      //      committed search term decide the user's session: an old matching
-      //      thread instead of their latest one, or — when nothing matches — a
-      //      silently created new conversation.
-      //
-      // Both are scoped to the host's use case / edges so an embedded chat only
-      // ever sees its own conversations.
-      const [, recentChat] = await Promise.all([
-        refreshChatList(
-          { personaId: selectedPersona?.id, use_case: useCase, edges: hostEdges },
-          { preserveWindow: false },
-        ),
-        autoResume
-          ? getMostRecentChatForPersona(selectedPersona.id)
-          : Promise.resolve(null),
-      ]);
-
-      // Auto-initialize session when we have personaId but no sessionId in URL.
-      // We check whether the current chatState already belongs to this persona
-      // to avoid re-initializing when state is already correct.
-      const currentPersonaId = chatState?.persona?.id || chatState?.botId;
-      const alreadyOnPersona = currentPersonaId === selectedPersona.id && chatState?.id;
-
-      if (
-        selectedPersona?.id &&
-        !queryParams.sessionId &&
-        !alreadyOnPersona &&
-        !autoInitInProgress.current
-      ) {
-        autoInitInProgress.current = true;
-        isManualNavigation.current = true;
-        try {
-          // Resume the most recent chat if one exists and this use case wants
-          // continuity. When it does not, fall through to a fresh session so
-          // the host's pre-filled prompt starts a new conversation.
-          //
-          // `recentChat` is the unfiltered probe result — never the history
-          // panel's list, which may be narrowed by a committed search term.
-          const target = resolveAutoSessionTarget({ autoResume, recent: recentChat });
-          if (target.kind === 'resume') {
-            reactory.log(`ReactorChat: Resuming latest session ${target.sessionId}`);
-            navigate({
-              pathname: location.pathname,
-              search: `?sessionId=${target.sessionId}&personaId=${selectedPersona.id}`,
-            });
-            await loadChat(target.sessionId);
-          } else {
-            // No existing chats — create a new session
-            reactory.log(`ReactorChat: Auto-initializing new session for persona ${selectedPersona.name}`);
-            const sessionId = await newChat();
-            if (sessionId) {
-              navigate({
-                pathname: location.pathname,
-                search: `?sessionId=${sessionId}&personaId=${selectedPersona.id}`,
-              });
-              await loadChat(sessionId);
-            }
-          }
-        } catch (error) {
-          reactory.error('ReactorChat: Auto-initialization failed', error);
-        } finally {
-          autoInitInProgress.current = false;
-          isManualNavigation.current = false;
-        }
-      }
-    })();
-  }, [selectedPersona?.id, refreshChatList, getMostRecentChatForPersona, useCase, hostEdges, autoResume]);
-
   const handleHeaderToggle = useCallback(() => setHeaderOpen((open) => !open), []);
 
   const handleChatMenuOpen = useCallback((event: React.MouseEvent<HTMLElement>) => setChatMenuAnchor(event.currentTarget), []);
@@ -1198,84 +984,11 @@ export default (props) => {
   }, []);
 
   const handleChatSelect = useCallback((chat) => {
-    // A conversation belongs to the persona that owns it. Resolve from the
-    // conversation first — NOT the persona already in the URL — otherwise
-    // opening agent B's conversation while agent A is selected would only
-    // change the session id and render B's history under agent A.
-    const target = resolveChatSelectionTarget({
-      chat,
-      queryPersonaId: queryParams.personaId,
-      selectedPersonaId: selectedPersona?.id,
-    });
-
-    sessionLogger?.info(`Chat selected: ${chat.id}`, { chatId: chat.id, previousChatId: chatState?.id, personaId: target.personaId }, 'ReactorChat');
-    console.log('ReactorChat: handleChatSelect called', {
-      chatId: chat.id,
-      currentChatId: chatState?.id,
-      targetPersonaId: target.personaId,
-      currentPersonaId: selectedPersona?.id,
-      isManualNavigation: isManualNavigation.current,
-      agentBusy
-    });
-
-    handleChatMenuClose(async () => {
-      if (!target.sessionId || !target.personaId) {
-        reactory.error('ReactorChat: Chat is missing a session or persona id', { chat });
-        return;
-      }
-
-      // Nothing to do only when both the session and the agent already match.
-      if (chatState?.id === target.sessionId && selectedPersona?.id === target.personaId) {
-        console.log('ReactorChat: Chat already selected, skipping');
-        return;
-      }
-
-      // Only a navigation already in progress blocks this. It used to also bail
-      // when `busy` was set, which meant that while the agent was working the
-      // row was silently dead: the handler returned before `navigate()`, so the
-      // URL never changed and the URL-driven loader had nothing to pick up once
-      // the agent finished. Deleting a chat had no such guard, which is why
-      // delete worked and select did not.
-      if (isManualNavigation.current) {
-        console.log('ReactorChat: Navigation already in progress, skipping');
-        return;
-      }
-
-      // Mark as manual navigation to prevent useEffect cascades
-      isManualNavigation.current = true;
-      console.log('ReactorChat: Starting manual navigation for chat', target.sessionId);
-
-      try {
-        // Switch the agent first so the header, prompt, tools and history all
-        // belong to the same persona as the conversation being opened.
-        if (isPersonaSwitch(target, selectedPersona?.id)) {
-          console.log('ReactorChat: Switching persona for selected chat', { from: selectedPersona?.id, to: target.personaId });
-          selectPersona(target.personaId);
-          // Force the per-persona chat list to reload for the new agent.
-          chatListLoadedForPersonaRef.current = null;
-        }
-
-        navigate({
-          pathname: location.pathname,
-          search: `?sessionId=${target.sessionId}&personaId=${target.personaId}`,
-        });
-
-        // Load the session and only reset the flag once loading completes
-        await loadChat(target.sessionId);
-
-        // Refresh the history list for the owning persona so the panel reflects
-        // the agent we just switched to without waiting for a manual refresh.
-        if (isPersonaSwitch(target, selectedPersona?.id)) {
-          await refreshChatListForPersona(target.personaId);
-        }
-      } catch (error) {
-        reactory.error('ReactorChat: Failed to load selected chat', error);
-      } finally {
-        isManualNavigation.current = false;
-        console.log('ReactorChat: Manual navigation flag reset');
-      }
-    });
-  }, [chatState?.id, selectedPersona?.id, queryParams.personaId, navigate, location.pathname, handleChatMenuClose, loadChat, selectPersona, refreshChatListForPersona, reactory, sessionLogger, agentBusy]);
+    const target = resolveChatSelectionTarget({ chat, queryPersonaId: queryParams.personaId, selectedPersonaId: selectedPersona?.id });
+    if (!target.sessionId) return;
+    handleChatMenuClose();
+    navigation.selectSession(target.sessionId, target.personaId);
+  }, [queryParams.personaId, selectedPersona?.id, handleChatMenuClose, navigation.selectSession]);
 
   const handlePersonaPanelToggle = useCallback(() => {
     // Close other panels first
@@ -1537,41 +1250,12 @@ export default (props) => {
    * with this one's context, then switch to it. The source conversation is left
    * intact and linked as the new session's parent.
    */
-  const handleChatTransfer = useCallback(
-    async (targetPersonaId: string) => {
-      const targetPersona = personas?.find((p: any) => p.id === targetPersonaId);
-      const sourceSessionId = chatState?.id;
-      if (!targetPersona || !sourceSessionId) {
-        throw new Error('No active conversation to transfer');
-      }
-
-      isManualNavigation.current = true;
-      try {
-        const newSessionId = await transferToPersona(targetPersona, sourceSessionId);
-        if (!newSessionId) throw new Error('The transfer did not return a session');
-
-        // Adopt the receiving agent, then navigate to the seeded session.
-        selectPersona(targetPersona.id);
-        chatListLoadedForPersonaRef.current = null;
-
-        navigate({
-          pathname: location.pathname,
-          search: `?sessionId=${newSessionId}&personaId=${targetPersona.id}`,
-        });
-
-        await loadChat(newSessionId);
-        await refreshChatListForPersona(targetPersona.id);
-
-        setChatTransferOpen(false);
-      } catch (error) {
-        reactory.error('ReactorChat: Failed to transfer conversation', error);
-        throw error;
-      } finally {
-        isManualNavigation.current = false;
-      }
-    },
-    [personas, chatState?.id, transferToPersona, selectPersona, navigate, location.pathname, loadChat, refreshChatListForPersona, reactory],
-  );
+  const handleChatTransfer = useCallback(async (targetPersonaId: string) => {
+    const target = personas.find(p => p.id === targetPersonaId);
+    if (!target || !chatState?.id) throw new Error('No active conversation to transfer');
+    await navigation.create(target);
+    setChatTransferOpen(false);
+  }, [personas, chatState?.id, navigation.create]);
 
   // Hoisted out of the JSX: as an inline arrow this prop was new on every
   // render, so ChatHistoryPanel could never be skipped by its memo.
@@ -1768,40 +1452,12 @@ export default (props) => {
   }, []);
 
   const handleSelectChildSession = useCallback((child: SubAgentSummary) => {
-    if (!child?.id) return;
-    if (isManualNavigation.current) return;
-    // Load the sub-agent conversation in place. This is NOT a page navigation:
-    // we only replace the `sessionId` query param on the current pathname so a
-    // minimized/hosted ReactorChat stays exactly where it is. We deliberately
-    // DROP the `personaId` param so the URL-driven persona effect stays inert
-    // and the reconcile effect switches to the child's persona from the loaded
-    // session — the same mechanism handleNavigateToParent relies on. The panel
-    // animates itself closed (slide-right) via onClose once selection starts.
-    isManualNavigation.current = true;
-    navigate({
-      pathname: location.pathname,
-      search: `?sessionId=${child.id}`,
-    }, { replace: true });
-    loadChat(child.id)
-      .then(() => setActiveSessionId(child.id))
-      .catch((error) => {
-        reactory.error('ReactorChat: Failed to load sub-agent session', error);
-      })
-      .finally(() => {
-        isManualNavigation.current = false;
-      });
-  }, [navigate, location.pathname, loadChat, reactory]);
+    if (child?.id) navigation.selectSession(child.id, child.personaId, true);
+  }, [navigation.selectSession]);
 
   const handleNavigateToParent = useCallback(() => {
-    const parentId = chatState?.parentSessionId;
-    if (!parentId) return;
-    isManualNavigation.current = true;
-    navigate({
-      pathname: location.pathname,
-      search: `?sessionId=${parentId}`,
-    });
-    loadChat(parentId);
-  }, [chatState?.parentSessionId, navigate, location.pathname, loadChat]);
+    if (chatState?.parentSessionId) navigation.selectSession(chatState.parentSessionId);
+  }, [chatState?.parentSessionId, navigation.selectSession]);
 
   const handleDebugPanelToggle = useCallback(() => {
     setPersonaPanelOpen(false);
@@ -1859,6 +1515,7 @@ export default (props) => {
 
 
   const handleRefreshChatVars = useCallback(async () => {
+    const isCurrent = chatFactory.captureSession();
     if (!chatState?.id) return;
     try {
       const response = await reactory.graphqlQuery<
@@ -1886,10 +1543,10 @@ export default (props) => {
 
       const result = response?.data?.ReactorConversation;
       if (result && 'vars' in result) {
-        setChatState(prev => ({
+        setChatState(prev => isCurrent() ? ({
           ...prev,
           ...result,
-        }));
+        }) : prev);
       }
     } catch (err) {
       reactory.log(`Failed to refresh chat vars: ${err}`, {}, 'warning');
@@ -1898,6 +1555,7 @@ export default (props) => {
 
   // Function to refresh chat state to update file count badge
   const handleRefreshChatState = useCallback(async () => {
+    const isCurrent = chatFactory.captureSession();
     if (chatState?.id) {
       try {
         // Refresh the chat state to get updated file information
@@ -1936,10 +1594,10 @@ export default (props) => {
         if (response?.data?.ReactorConversation && !('code' in response.data.ReactorConversation)) {
           const conversation = response.data.ReactorConversation;
           // Update the chat state with the new file information
-          setChatState(prev => ({
+          setChatState(prev => isCurrent() ? ({
             ...prev,
             files: conversation.files || []
-          }));
+          }) : prev);
         }
       } catch (error) {
         reactory.error('Failed to refresh chat state', error);
@@ -1950,72 +1608,18 @@ export default (props) => {
   const handleInitializeChat = useCallback(async () => {
     if (!chatState?.id && selectedPersona) {
       reactory.log('Initializing new chat session for file operations');
-      await newChat();
+      await navigation.create();
       return true;
     }
     return false;
-  }, [chatState?.id, selectedPersona, newChat, reactory]);
+  }, [chatState?.id, selectedPersona, navigation.create, reactory]);
 
   const handlePersonaSelect = useCallback((persona: Partial<IAIPersona>) => {
-    // Save current session to cache before switching
-    if (selectedPersona?.id && chatState?.id) {
-      previousSessionRef.current = {
-        sessionId: chatState.id,
-        personaId: selectedPersona.id,
-      };
-      sessionCache.current.set(selectedPersona.id, {
-        chatState: { ...chatState },
-        isInitialized: true,
-        sidePanelState: { ...sidePanelState },
-      });
-    }
-
-    selectPersona(persona.id);
+    if (persona.id) navigation.selectAgent(persona.id);
     setPersonaPanelOpen(false);
+  }, [navigation.selectAgent]);
 
-    // Reset the chat list ref so the auto-init useEffect re-runs for the new persona
-    chatListLoadedForPersonaRef.current = null;
-    autoInitInProgress.current = false;
-
-    // Navigate to current location with only personaId parameter.
-    // The auto-init useEffect will load chat list and resume/create a session.
-    const searchQuery = `?personaId=${persona.id}`;
-    navigate({
-      pathname: location.pathname,
-      search: searchQuery
-    });
-  }, [selectPersona, navigate, location.pathname, selectedPersona?.id, chatState]);
-
-  const handleNewChat = useCallback(async () => {
-    // Create a new chat with the existing persona
-    if (selectedPersona) {
-      reactory.log(`Creating new chat with persona: ${selectedPersona.name}`);
-      // Block the chat-loading useEffect from firing loadChat(OLD_ID) while we
-      // are in the process of creating a new session. Without this, the effect
-      // sees chatState.id === newId but queryParams.sessionId === oldId and
-      // eagerly loads the old conversation, overwriting the new one.
-      isManualNavigation.current = true;
-      try {
-        const sessionId = await newChat();
-        // Navigate with both sessionId and personaId so the server
-        // is immediately aware of client tools
-        const searchQuery = sessionId
-          ? `?sessionId=${sessionId}&personaId=${selectedPersona.id}`
-          : `?personaId=${selectedPersona.id}`;
-        navigate({
-          pathname: location.pathname,
-          search: searchQuery,
-        });
-        // Reload the full session from the server so tools/macros are in chatState.
-        // initializeChat may not fully populate them from the SSE response alone.
-        if (sessionId) {
-          await loadChat(sessionId);
-        }
-      } finally {
-        isManualNavigation.current = false;
-      }
-    }
-  }, [selectedPersona, newChat, reactory, navigate, location.pathname, loadChat]);
+  const handleNewChat = useCallback(() => navigation.create(), [navigation.create]);
 
   const handleCannedPrompts = useCallback(() => {
     // TODO: Implement canned prompts logic
@@ -2672,7 +2276,13 @@ export default (props) => {
                 minHeight: 0,
               }}
             >
-              {chatLoading ? (
+              {navigation.error && (
+                <Box role="alert" sx={{ p: 2 }}>
+                  <Typography>{navigation.error}</Typography>
+                  <Button onClick={navigation.retry}>Retry loading conversation</Button>
+                </Box>
+              )}
+              {(chatLoading || navigation.resolving) ? (
                 /* Loading skeleton — replaces the message list while a chat
                    session is being fetched so there is no stale-state flash. */
                 <Box
@@ -3219,7 +2829,7 @@ export default (props) => {
           speechTranscript={speechTranscript}
           countdown={recordingCountdown}
           onCancelCountdown={handleStopCountdown}
-          disabled={busy}
+          disabled={busy || navigation.resolving || !!navigation.error}
           placeholder={supportsImageGeneration
             ? "Ask me anything... or describe an image to create"
             : "Ask me anything..."}

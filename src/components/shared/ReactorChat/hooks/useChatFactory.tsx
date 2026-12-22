@@ -1,6 +1,7 @@
 import { recoverAssistantMessage } from '../language';
 import React, { useEffect } from "react"
 import { isEventForSession } from './sessionRouting';
+import { withChatDeadline } from './chatLoadDeadline';
 import { IAIPersona, ChatDataInput, ChatMessage, ChatState, ChatCompletionResponseMessageStore, ToolApprovalMode, UXChatMessage, MacroComponentDefinition, MacroToolDefinition, NetworkStatus, WaitingClientToolCall } from "../types"
 import useMacros from "./useMacros"
 import { exec } from "child_process"
@@ -82,10 +83,13 @@ interface ChatFactoryHookResult {
   rateMessage: (messageId: string, rating: number) => Promise<void>
   // loads a chat session by id
   loadChat: (chatSessionId: string) => Promise<void>
+  cancelChatLoad: () => void
+  captureSession: () => () => boolean
+  chatLoadError: string | null
   // fetches a lightweight summary of a session without switching the active chat
   fetchConversationMeta: (chatSessionId: string) => Promise<{ id: string; title?: string; personaId?: string } | null>
   // starts a new chat session, returns the new session ID
-  newChat: () => Promise<string | null>
+  newChat: (owner?: IAIPersona) => Promise<string | null>
   // function use to return all the available chats for the
   // current user.
   //
@@ -260,6 +264,8 @@ interface ChatFactorHookOptions {
   reactory: Reactory.Client.ReactorySDK
   persona: IAIPersona
   protocol: 'graphql' | 'sse' | 'websocket' | 'stdio' | 'rest'
+  /** Parent coordinator owns selection; persona/catalog changes only enrich. */
+  manageSelection?: boolean
   existingSession?: {
     chatState?: ChatState;
     isInitialized?: boolean;
@@ -1592,6 +1598,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
   /** Anything is in flight. Use for input affordances, never as an agent signal. */
   const busy = agentBusy || opBusy;
   const [chatLoading, setChatLoading] = React.useState<boolean>(false);
+  const [chatLoadError, setChatLoadError] = React.useState<string | null>(null);
   const [isInitialized, setIsInitialized] = React.useState<boolean>(
     existingSession?.isInitialized || false
   );
@@ -2150,6 +2157,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     navigationGenerationRef.current += 1;
     activeSessionIdRef.current = sessionId;
     loadInFlightRef.current = null;
+    setChatLoading(false);
+    setChatLoadError(null);
     resetStreamBuffers();
     const generation = navigationGenerationRef.current;
     return () => mountedRef.current && generation === navigationGenerationRef.current;
@@ -2556,6 +2565,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     // Scope the shell console to this conversation. Without it the console kept
     // showing every agent's terminals for the lifetime of the page.
     chatShellBus.setActiveConversation(chatState?.id || null);
+    setArchivedHistoryLoading(false);
     // Preserve server-observed work when loading a conversation mid-turn.
     setAgentBusy(!!chatState?.processing);
     setIsStreaming(false);
@@ -2757,7 +2767,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     };
 
     try {
-      const result = await graph.startChatSession(initSession);
+      const result = await withChatDeadline(graph.startChatSession(initSession));
       if (!isCurrent()) return null;
       if (result?.__typename === 'ReactorChatState') {
         const chat = result as unknown as Partial<ChatState>;
@@ -2775,6 +2785,9 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           setChatState((prevState) => ({
             ...prevState,
             id: chat.id as string || chatState.id,
+            personaId: persona.id,
+            persona,
+            botId: persona.id,
             updated: new Date(),
             // Only update macros and tools if the server actually returned non-empty arrays,
             // otherwise preserve existing ones. Note: [] is truthy in JS, so we must check .length.
@@ -2790,7 +2803,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           // converging on what this client actually supports.
           // Re-advertise onto the new session via the shared helper, so the
           // creation and resume paths cannot drift apart.
-          await syncClientCapabilitiesToSession(
+          void syncClientCapabilitiesToSession(
             reactory,
             chat.id as string,
             clientMacros,
@@ -2820,6 +2833,9 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         setChatState((prevState) => ({
           ...prevState,
           id: sseSessionId,
+          personaId: persona.id,
+          persona,
+          botId: persona.id,
           // Note: [] is truthy in JS, so we must check .length to avoid overwriting with empty arrays
           macros: (sseResult.chatState?.macros?.length > 0) ? sseResult.chatState.macros : (prevState.macros || []),
           tools: (sseResult.chatState?.tools?.length > 0) ? sseResult.chatState.tools : (prevState.tools || []),
@@ -2833,7 +2849,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           expiry: sseResult.expiry,
         });
         // Same re-advertisement as the non-SSE branch, through the shared helper.
-        await syncClientCapabilitiesToSession(reactory, sseSessionId, clientMacros, clientTools, 'create-sse');
+        void syncClientCapabilitiesToSession(reactory, sseSessionId, clientMacros, clientTools, 'create-sse');
 
         return isCurrent() ? sseSessionId : null;
       }
@@ -2848,6 +2864,12 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
   useEffect(() => {
     if (!persona?.id) return;
+    if (props.manageSelection) {
+      setChatState(prev => prev.personaId === persona.id || (!prev.id && !loadInFlightRef.current)
+        ? { ...prev, persona, botId: persona.id }
+        : prev);
+      return;
+    }
 
     // Check if the persona in chatState actually matches the new persona.
     // When switching FROM persona A (which has an active session) TO persona B,
@@ -2877,11 +2899,11 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     }
 
     return () => {};
-  }, [persona?.id]); // Only depend on persona ID, not tools/macros
+  }, [persona?.id, props.manageSelection ? chatState.personaId : null, props.manageSelection ? chatState.id : null]);
 
   // Update session state when existingSession changes (when switching between factories)
   useEffect(() => {
-    if (existingSession?.chatState) {
+    if (!props.manageSelection && existingSession?.chatState) {
       // Validate to ensure tools/macros are preserved when restoring session state
       setChatState(validateChatState(existingSession.chatState));
       setIsInitialized(existingSession.isInitialized || false);
@@ -3422,9 +3444,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
    *   * it is read-only: it does NOT write `chats`, so it cannot disturb the
    *     (possibly filtered) list the history panel is showing.
    *
-   * A probe failure resolves to `null`, matching what `listChats` used to
-   * produce (it caught and returned `[]`), so auto-init on a failed request
-   * behaves as it did before this change.
+   * A probe failure rejects: it is not evidence that no conversation exists.
+   * The navigation coordinator presents a retry instead of creating a session.
    */
   const fetchMostRecentChatImpl = async (personaId: string): Promise<any | null> => {
     if (!personaId) return null;
@@ -3443,7 +3464,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         { error, personaId },
         'warning',
       );
-      return null;
+      throw error;
     }
   };
 
@@ -3716,7 +3737,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     [],
   );
 
-  const newChat = async (): Promise<string | null> => {
+  const newChat = async (owner: IAIPersona = persona): Promise<string | null> => {
     const isCurrent = beginNavigation(null);
     sessionLogger?.info('Starting new chat', { personaId: persona?.id }, 'useChatFactory');
     setOpBusy(true);
@@ -3747,7 +3768,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       sse.disconnect();
       
       // Initialize a brand new session
-      const newSessionId = await initializeChat(persona);
+      const newSessionId = await initializeChat(owner);
       if (!isCurrent()) return null;
       if (newSessionId) {
         setIsInitialized(true);
@@ -3768,6 +3789,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
   // Upload file to chat session
   const uploadFile = async (file: File, chatSessionId: string) => {
+    const generation = navigationGenerationRef.current;
+    const isCurrent = () => mountedRef.current && generation === navigationGenerationRef.current;
     setOpBusy(true);
     try {
       // Initialize chat session on first file upload if not already initialized
@@ -3777,12 +3800,14 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         reactory.info(`ChatFactory: Initializing chat session on first file upload with persona ${persona.id}`);
         try {
           const newSessionId = await initializeChat(persona);
+          if (!isCurrent()) return;
           setIsInitialized(true);
           sessionId = newSessionId; // Use the session ID from initialization
           
           // Wait a moment for the chat session to be fully established
           await new Promise(resolve => setTimeout(resolve, 1000));
           
+          if (!isCurrent()) return;
           // Update the chat state with the new session ID
           setChatState(prev => ({
             ...prev,
@@ -3803,6 +3828,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       reactory.info(`ChatFactory: Attaching file ${file.name} to session ${sessionId}`);
       
       const result = await graph.attachFile(file, sessionId);
+      if (!isCurrent()) return;
       if (result) {
         if ((result as any).__typename === 'ReactorErrorResponse') {
           onError(new Error((result as any).message));
@@ -3812,6 +3838,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           // Wait a moment for the file to be properly attached
           await new Promise(resolve => setTimeout(resolve, 500));
           
+          if (!isCurrent()) return;
           // Refresh the chat state to include the new file
           if (chatState?.id) {
             try {
@@ -3850,10 +3877,10 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
               if (response?.data?.ReactorConversation && !('code' in response.data.ReactorConversation)) {
                 const conversation = response.data.ReactorConversation;
                 // Update the chat state with the new file information
-                setChatState(prev => ({
+                setChatState(prev => isCurrent() ? ({
                   ...prev,
                   files: conversation.files || []
-                }));
+                }) : prev);
                 reactory.info(`ChatFactory: File ${file.name} successfully attached and chat state updated`);
               }
             } catch (error) {
@@ -3863,23 +3890,25 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         }
       }
     } catch (error) {
+      if (!isCurrent()) return;
       onError(error);
     } finally {
-      setOpBusy(false);
+      if (isCurrent()) setOpBusy(false);
     }
   };
 
   const refreshSessionAttachments = React.useCallback(async () => {
     const id = chatState.id;
     if (!id) return;
+    const isCurrent = captureSession();
     try {
       const conv = await graph.getConversation(id);
       if (conv && (conv as any).__typename !== "ReactorErrorResponse") {
-        setChatState((prev) => ({
+        setChatState((prev) => isCurrent() ? ({
           ...prev,
           files: (conv as any).files ?? prev.files,
           folders: (conv as any).folders ?? prev.folders,
-        }));
+        }) : prev);
       }
     } catch (e) {
       reactory.error("ChatFactory: refreshSessionAttachments failed", e);
@@ -4312,6 +4341,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     sessionLogger?.info(`Loading chat session`, { chatSessionId }, 'useChatFactory');
     setOpBusy(true);
     setChatLoading(true);
+    setChatLoadError(null);
 
     // Tear down the outgoing session's transport before we adopt the new one.
     // This function owns the teardown: the effect keyed on `chatState.id` used
@@ -4319,12 +4349,14 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     // incoming session and could close the fresh connection instead.
     try {
       sse.disconnect();
-      const result = await graph.getConversation(chatSessionId);
+      const result = await withChatDeadline(graph.getConversation(chatSessionId));
       if (!isCurrent()) return;
+      if (!result) throw new Error('Conversation not found or unavailable. Please retry.');
       if (result) {
         if ((result as any).__typename === 'ReactorErrorResponse') {
-          onError(new Error((result as any).message));
+          throw errorFromResponse(result);
         } else {
+          if ((result as any).id !== chatSessionId) throw new Error('The server returned a different conversation. Please retry.');
           // Deduplicate tools by name to prevent duplicates
           const uniqueTools = (result as any).tools ? (result as any).tools.filter((tool, index, self) =>
             index === self.findIndex((t: any) => t.function?.name === tool.function?.name)
@@ -4363,7 +4395,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
             chats: Array.isArray((result as any).chats) ? (result as any).chats : [],
             started: (result as any).started,
             history: greetingEntry ? [greetingEntry, ...serverHistory] : serverHistory,
-            systemPrompt: (result as any).systemPrompt ?? prevState.systemPrompt,
+            systemPrompt: (result as any).systemPrompt ?? null,
             tools: uniqueTools,
             macros: (result as any).macros ?? [],
             vars: (result as any).vars ?? {},
@@ -4372,8 +4404,14 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
             toolApprovalMode: (result as any).toolApprovalMode,
             maxToolIterations: (result as any).maxToolIterations,
             processing: !!(result as any).processing,
-            files: (result as any).files ?? prevState.files,
-            folders: (result as any).folders ?? prevState.folders,
+            files: (result as any).files ?? [],
+            folders: (result as any).folders ?? [],
+            title: (result as any).title,
+            summary: (result as any).summary,
+            tags: (result as any).tags,
+            modelId: (result as any).modelId,
+            providerId: (result as any).providerId,
+            fileExplorer: (result as any).fileExplorer,
             sidePanelState: (result as any).sidePanelState ?? null,
             // Window metadata for the bounded history read, so the list can
             // offer "show earlier" without a separate round trip.
@@ -4556,14 +4594,14 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
           // stream, so the probe was skipped and the session the user had just
           // opened was left with no transport at all.
           if (protocol === 'sse') {
-            graph.sendMessage({
+            withChatDeadline(graph.sendMessage({
               message: '',
               personaId: (result as any)?.personaId || persona?.id,
               chatSessionId,
               streamingMode: 'SSE',
               // NOTE: do NOT set continueAfterTools here — this is only a
               // transport reconnect probe that must not invoke the AI.
-            }).then((resp: any) => {
+            })).then((resp: any) => {
               if (!isCurrent()) return;
               if (resp?.__typename === 'ReactorInitiateSSE') {
                 sse.disconnect();
@@ -4572,8 +4610,12 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
                   sessionId: resp.sessionId,
                   headers: resp.headers,
                 });
+              } else {
+                throw new Error(resp?.message || 'Unable to reconnect conversation. Please retry.');
               }
             }).catch((err: any) => {
+              if (!isCurrent()) return;
+              setChatLoadError(chatErrorMessage(err));
               reactory.log(`ChatFactory: Failed to re-establish SSE for loaded session: ${err?.message}`, {}, 'warning');
             });
           }
@@ -4582,6 +4624,9 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     } catch (error) {
       if (!isCurrent()) return;
       reactory.error(`ChatFactory: Error loading chat session ${chatSessionId}`, error);
+      setChatLoadError(chatErrorMessage(error));
+      setIsInitialized(false);
+      setChatState(prev => ({ ...getInitialChatState(), sidePanel: prev.sidePanel, hostBindings: prev.hostBindings }));
       onError(error);
     } finally {
       if (isCurrent()) {
@@ -4626,6 +4671,15 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     void loadChatImplRef.current(chatSessionId, isCurrent).then(resolve, reject);
     return promise;
   }, []);
+
+  const cancelChatLoadImplRef = React.useRef<() => void>(() => {});
+  cancelChatLoadImplRef.current = () => {
+    beginNavigation(chatStateRef.current?.id || null);
+    setOpBusy(false);
+    setAgentBusy(false);
+    sse.disconnect();
+  };
+  const cancelChatLoad = React.useCallback(() => cancelChatLoadImplRef.current(), []);
 
   /**
    * Fetch a lightweight summary of another session (e.g. the parent of the
@@ -6070,7 +6124,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
   // on unmount and whenever the turn is no longer busy — no separate effect
   // here, and deliberately no timer that concludes anything from silence.
 
-  const loadingEarlierHistoryRef = React.useRef<boolean>(false);
+  const loadingEarlierHistoryRef = React.useRef<number | null>(null);
 
   /**
    * Fetch the page of history immediately older than the loaded window and
@@ -6082,8 +6136,10 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     const sessionId = chatState.id;
     const before = chatState.historyWindow?.oldestId;
     if (!sessionId || !before) return;
-    if (loadingEarlierHistoryRef.current) return;
-    loadingEarlierHistoryRef.current = true;
+    const generation = navigationGenerationRef.current;
+    const isCurrent = captureSession();
+    if (loadingEarlierHistoryRef.current === generation) return;
+    loadingEarlierHistoryRef.current = generation;
 
     try {
       const response = await reactory.graphqlQuery<
@@ -6123,7 +6179,9 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       const page = response?.data?.ReactorConversationHistory;
       if (!page || !Array.isArray(page.items)) return;
 
+      if (!isCurrent()) return;
       setChatState((prevState) => {
+        if (!isCurrent() || prevState.id !== sessionId) return prevState;
         const existingIds = new Set(
           (prevState.history || []).map((m: any) => String(m._id ?? m.id))
         );
@@ -6143,14 +6201,15 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         };
       });
     } catch (error) {
+      if (!isCurrent()) return;
       reactory.error('ChatFactory: loadEarlierHistory failed', error);
       onError(error as Error);
     } finally {
-      loadingEarlierHistoryRef.current = false;
+      if (loadingEarlierHistoryRef.current === generation) loadingEarlierHistoryRef.current = null;
     }
   }, [chatState.id, chatState.historyWindow?.oldestId, reactory, setChatState, onError]);
 
-  const loadingArchivedHistoryRef = React.useRef<boolean>(false);
+  const loadingArchivedHistoryRef = React.useRef<number | null>(null);
   const [archivedHistoryLoading, setArchivedHistoryLoading] =
     React.useState<boolean>(false);
 
@@ -6167,8 +6226,10 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
   const loadArchivedHistory = React.useCallback(async () => {
     const sessionId = chatState.id;
     if (!sessionId) return;
-    if (loadingArchivedHistoryRef.current) return;
-    loadingArchivedHistoryRef.current = true;
+    const generation = navigationGenerationRef.current;
+    const isCurrent = captureSession();
+    if (loadingArchivedHistoryRef.current === generation) return;
+    loadingArchivedHistoryRef.current = generation;
     setArchivedHistoryLoading(true);
 
     try {
@@ -6211,7 +6272,9 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       const page = response?.data?.ReactorConversationArchivedHistory;
       if (!page || !Array.isArray(page.items) || page.items.length === 0) return;
 
+      if (!isCurrent()) return;
       setChatState((prevState) => {
+        if (!isCurrent() || prevState.id !== sessionId) return prevState;
         const existingIds = new Set(
           (prevState.history || []).map((m: any) => String(m._id ?? m.id))
         );
@@ -6225,11 +6288,12 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         };
       });
     } catch (error) {
+      if (!isCurrent()) return;
       reactory.error('ChatFactory: loadArchivedHistory failed', error);
       onError(error as Error);
     } finally {
-      loadingArchivedHistoryRef.current = false;
-      setArchivedHistoryLoading(false);
+      if (loadingArchivedHistoryRef.current === generation) loadingArchivedHistoryRef.current = null;
+      if (isCurrent()) setArchivedHistoryLoading(false);
     }
   }, [chatState.id, reactory, setChatState, onError]);
 
@@ -6240,6 +6304,9 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     newChat,
     sendMessage,
     loadChat,
+    cancelChatLoad,
+    captureSession,
+    chatLoadError,
     loadEarlierHistory,
     loadArchivedHistory,
     archivedHistoryLoading,
