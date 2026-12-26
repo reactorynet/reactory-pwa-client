@@ -200,6 +200,7 @@ interface ChatFactoryHookResult {
   // sets the chat state
   setChatState: React.Dispatch<React.SetStateAction<ChatState>>
   // model override: allows changing the model/provider mid-conversation
+  ensureThinkingSession: () => Promise<string | null>;
   modelOverride: { modelId?: string; providerId?: string } | null
   setModelOverride: React.Dispatch<React.SetStateAction<{ modelId?: string; providerId?: string } | null>>
   // sets the maximum number of auto tool iterations for the chat session
@@ -2675,26 +2676,29 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
    * Wraps setModelOverride to also persist the selection to the server
    * when an active conversation exists.
    */
+  const modelChangeEpoch = React.useRef(0);
   const handleModelChange = React.useCallback((override: { modelId?: string; providerId?: string } | null) => {
+    if (agentBusy) return;
+    const epoch = ++modelChangeEpoch.current;
+    const sessionId = chatState?.id;
+    const target = override ?? { modelId: persona?.modelId, providerId: persona?.providerId };
     setModelOverride(override);
-    if (chatState?.id && override && typeof graph?.setChatModelProvider === 'function') {
-      graph.setChatModelProvider(chatState.id, override.modelId, override.providerId)
+    setChatState(prev => ({ ...prev, modelId: target.modelId, providerId: target.providerId }));
+    if (sessionId && typeof graph?.setChatModelProvider === 'function') {
+      graph.setChatModelProvider(sessionId, target.modelId, target.providerId)
         .then((result: any) => {
-          // Update chatState with the new maxTokens returned by the server
-          if (result?.maxTokens != null) {
-            setChatState(prev => ({
-              ...prev,
-              maxTokens: result.maxTokens,
-              tokenCount: result.tokenCount ?? prev.tokenCount,
-              tokenPressure: result.tokenPressure ?? prev.tokenPressure,
-            }));
-          }
+          if (epoch !== modelChangeEpoch.current || activeSessionIdRef.current !== sessionId) return;
+          if (result?.maxTokens != null) setChatState(prev => prev.id === sessionId ? ({
+            ...prev, maxTokens: result.maxTokens,
+            tokenCount: result.tokenCount ?? prev.tokenCount,
+            tokenPressure: result.tokenPressure ?? prev.tokenPressure,
+          }) : prev);
         })
         .catch((err: any) => {
           reactory.log(`ChatFactory: Failed to persist model/provider override: ${err?.message}`, {}, 'warning');
         });
     }
-  }, [chatState?.id, graph, reactory, setChatState]);
+  }, [chatState?.id, graph, reactory, setChatState, agentBusy, persona?.modelId, persona?.providerId]);
 
   /**
    * Initializes the chat session with a given persona.
@@ -6338,6 +6342,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     isStreaming: (sse as any).isStreaming || isStreaming,
     currentStreamingMessage: (sse as any).currentStreamingMessage,
     setChatState,
+    ensureThinkingSession: ensureSessionForAttachments,
     modelOverride,
     setModelOverride: handleModelChange,
     setMaxToolIterations,

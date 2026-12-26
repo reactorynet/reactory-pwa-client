@@ -1,0 +1,37 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import ThinkingControls from '../ThinkingControls';
+const query = jest.fn(); const mutate = jest.fn();
+const client = { query, mutate };
+jest.mock('@apollo/client', () => ({ ...jest.requireActual('@apollo/client'), useApolloClient: () => client }));
+const model: any = { id: 'm', name: 'Model', thinking: { supported: true, canDisable: true, control: 'levels', levels: ['low', 'high'], effort: 'high' } };
+beforeEach(() => { jest.clearAllMocks(); query.mockResolvedValue({ data: { ReactorThinkingPreference: {} } }); mutate.mockResolvedValue({ data: { ReactorSetThinkingPreference: true } }); });
+test('unknown capability is not presented as unsupported', () => { render(<ThinkingControls model={{ ...model, thinking: undefined }} />); expect(screen.getByText(/not configured/)).toBeTruthy(); expect(query).not.toHaveBeenCalled(); });
+test('unsupported has no input', () => { render(<ThinkingControls model={{ ...model, thinking: { supported: false } }} />); expect(screen.getByText(/does not support/)).toBeTruthy(); expect(screen.queryByRole('combobox')).toBeNull(); });
+test('loads exact provider/model preference', async () => { render(<ThinkingControls model={model} providerId="gateway" sessionId="s" />); await waitFor(() => expect(screen.getByRole('button', { name: /Reset/ })).not.toBeDisabled()); expect(query.mock.calls[0][0].variables).toEqual({ chatSessionId: 's', providerId: 'gateway', modelId: 'm' }); });
+test('reset persists empty preference without changing model', async () => { render(<ThinkingControls model={model} providerId="p" sessionId="s" />); const reset = screen.getByRole('button', { name: /Reset/ }); await waitFor(() => expect(reset).not.toBeDisabled()); fireEvent.click(reset); await waitFor(() => expect(mutate).toHaveBeenCalled()); expect(mutate.mock.calls[0][0].variables.preference).toEqual({}); expect(await screen.findByText(/Saved for this conversation/)).toBeTruthy(); });
+test('busy disables settings', async () => { render(<ThinkingControls model={model} providerId="p" sessionId="s" busy />); await waitFor(() => expect(query).toHaveBeenCalled()); expect(screen.getByRole('button', { name: /Reset/ })).toBeDisabled(); expect(screen.getByText(/Available after this turn/)).toBeTruthy(); });
+test('new chat explicitly creates session before editing', async () => { const ensure = jest.fn().mockResolvedValue('s'); render(<ThinkingControls model={model} providerId="p" ensureSession={ensure} />); expect(screen.getByRole('button', { name: /Apply/ })).toBeDisabled(); fireEvent.click(screen.getByRole('button', { name: /Create conversation/ })); await waitFor(() => expect(ensure).toHaveBeenCalled()); expect(mutate).not.toHaveBeenCalled(); });
+test('load errors do not allow overwriting unknown preference', async () => { query.mockRejectedValue(new Error('Unavailable')); render(<ThinkingControls model={model} providerId="p" sessionId="s" />); expect(await screen.findByText('Unavailable')).toBeTruthy(); expect(screen.getByRole('button', { name: /Reset/ })).toBeDisabled(); });
+test('save failure is visible', async () => { mutate.mockRejectedValue(new Error('Save failed')); render(<ThinkingControls model={model} providerId="p" sessionId="s" />); const reset = screen.getByRole('button', { name: /Reset/ }); await waitFor(() => expect(reset).not.toBeDisabled()); fireEvent.click(reset); expect(await screen.findByText('Save failed')).toBeTruthy(); expect(screen.queryByText(/Saved for/)).toBeNull(); });
+test('stale load cannot replace another model preference', async () => { let finish: any; query.mockImplementationOnce(() => new Promise(r => { finish = r; })); const { rerender } = render(<ThinkingControls model={model} providerId="p" sessionId="s" />); rerender(<ThinkingControls model={{ ...model, id: 'm2' }} providerId="p" sessionId="s" />); await waitFor(() => expect(query).toHaveBeenCalledTimes(2)); finish({ data: { ReactorThinkingPreference: { effort: 'obsolete' } } }); await waitFor(() => expect(screen.queryByText(/obsolete/)).toBeNull()); });
+test('budget automatic and custom are distinct options', async () => { render(<ThinkingControls model={{ ...model, thinking: { supported: true, control: 'budget', canDisable: false, budgetMin: 1024, budgetMax: 4096, supportsAutoBudget: true } }} providerId="p" sessionId="s" />); await waitFor(() => expect(screen.getByRole('button', { name: /Reset/ })).not.toBeDisabled()); fireEvent.mouseDown(screen.getByRole('combobox')); expect(screen.getByRole('option', { name: 'Automatic' })).toBeTruthy(); expect(screen.getByRole('option', { name: 'Custom' })).toBeTruthy(); });
+test('choosing a level sends exact value, never a numeric approximation', async () => {
+  render(<ThinkingControls model={model} providerId="p" sessionId="s" />);
+  await waitFor(() => expect(screen.getByRole('button', { name: /Reset/ })).not.toBeDisabled());
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Effort' }));
+  fireEvent.click(screen.getByRole('option', { name: 'low' }));
+  fireEvent.click(screen.getByRole('button', { name: /Apply/ }));
+  await waitFor(() => expect(mutate).toHaveBeenCalled());
+  expect(mutate.mock.calls[0][0].variables.preference).toEqual({ enabled: undefined, effort: 'low' });
+});
+test('off clears effort instead of sending contradictory fields', async () => {
+  query.mockResolvedValue({ data: { ReactorThinkingPreference: { effort: 'high' } } });
+  render(<ThinkingControls model={model} providerId="p" sessionId="s" />);
+  await waitFor(() => expect(screen.getByRole('button', { name: /Reset/ })).not.toBeDisabled());
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Thinking' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Disabled' }));
+  fireEvent.click(screen.getByRole('button', { name: /Apply/ }));
+  await waitFor(() => expect(mutate).toHaveBeenCalled());
+  expect(mutate.mock.calls[0][0].variables.preference).toEqual({ enabled: false });
+});

@@ -360,6 +360,7 @@ export default (props) => {
     setChatState,
     modelOverride,
     setModelOverride,
+    ensureThinkingSession,
     setMaxToolIterations,
     continueToolExecution,
     interruptExecution,
@@ -2399,6 +2400,8 @@ export default (props) => {
               onToolExecute={onToolExecute}
               modelOverride={modelOverride}
               onModelChange={setModelOverride}
+              thinkingBusy={busy}
+              ensureThinkingSession={ensureThinkingSession}
               personaModelId={selectedPersona?.modelId}
               personaProviderId={selectedPersona?.providerId}
               providers={providers}
