@@ -33,7 +33,9 @@ export default function ThinkingControls(props: ThinkingControlsProps) {
     </Typography>;
   }
   const supported = props.model?.thinking?.supported;
-  if (supported !== true) {
+  // Missing capabilities must not strand an existing exact-pair preference.
+  // Unknown identities and new chats remain read-only: recovery never creates a session.
+  if (supported !== true && !(props.sessionId && props.providerId && props.model?.id)) {
     const key = supported === false ? 'unsupported' : 'unknown';
     const fallback = supported === false ? 'This model does not support configurable thinking.' : 'Thinking controls are not configured for this model.';
     return <Typography variant="caption" sx={{ display: 'block', mt: 2 }}>{props.t?.(`reactor.client.thinking.${key}`, { defaultValue: fallback }) ?? fallback}</Typography>;
@@ -58,7 +60,8 @@ function ConfiguredThinkingControls({ sessionId, providerId, model, busy, ensure
   const [notice, setNotice] = React.useState('');
   const [budgetText, setBudgetText] = React.useState('');
   const generation = React.useRef(0);
-  const capability = model!.thinking!;
+  const capability = model?.thinking ?? {};
+  const resetOnly = capability.supported !== true;
   const variables = { chatSessionId: sessionId, providerId, modelId: model?.id };
   const read = async () => {
     const result = await client.query({ query: GET_THINKING, variables, fetchPolicy: 'network-only', errorPolicy: 'none' });
@@ -95,7 +98,7 @@ function ConfiguredThinkingControls({ sessionId, providerId, model, busy, ensure
   }, [client, sessionId, providerId, model?.id, JSON.stringify(capability), refresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const operationDisabled = !!busy || pending !== null || !sessionId || !providerId || !model?.id;
-  const disabled = operationDisabled || !loaded;
+  const disabled = resetOnly || operationDisabled || !loaded;
   // Only the exact-pair delete is safe when a read failed; edits remain fail-closed.
   const resetDisabled = operationDisabled || !(loaded || loadFailed);
   const invalidBudget = preference.budgetTokens !== undefined && (!Number.isSafeInteger(preference.budgetTokens)
@@ -131,7 +134,12 @@ function ConfiguredThinkingControls({ sessionId, providerId, model, busy, ensure
   };
   return <Box sx={{ mt: 2, minWidth: 0 }} aria-busy={pending !== null}>
     <Typography variant="subtitle2" sx={{ mb: 1 }}>{text('title', 'Thinking & effort')}</Typography>
-    {!sessionId && <Box sx={{ mb: 1 }}>
+    {resetOnly && <Typography variant="caption" sx={{ display: 'block', mb: 1 }}>
+      {capability.supported === false
+        ? text('unsupported', 'This model does not support configurable thinking.')
+        : text('unknown', 'Thinking controls are not configured for this model.')}
+    </Typography>}
+    {!resetOnly && !sessionId && <Box sx={{ mb: 1 }}>
       <Typography variant="caption">{text('startFirst', 'Create an empty conversation to configure thinking before your first message.')}</Typography>
       <Button size="small" disabled={!!busy || pending !== null || !ensureSession} onClick={async () => {
         if (operation.current) return;
@@ -142,6 +150,7 @@ function ConfiguredThinkingControls({ sessionId, providerId, model, busy, ensure
         finally { operation.current = false; if (current === generation.current) setPending(null); }
       }}>{text('start', 'Create conversation')}</Button>
     </Box>}
+    {!resetOnly && <>
     <Stack spacing={2} direction={{ xs: 'column', sm: 'row' }}>
       {capability.canDisable === true ? <TextField select size="small" label={text('enabled', 'Thinking')} disabled={disabled}
         value={preference.enabled === undefined ? 'default' : String(preference.enabled)} sx={{ minWidth: { xs: 0, sm: 170 }, flex: 1 }}
@@ -173,8 +182,9 @@ function ConfiguredThinkingControls({ sessionId, providerId, model, busy, ensure
     </Stack>
     {capability.control === 'none' && <Typography variant="body2">{text('notAdjustable', 'This model does not expose an adjustable effort level.')}</Typography>}
     <Typography variant="caption" sx={{ display: 'block', mt: 1 }}>{text('cost', 'Higher effort may increase response time and token usage. Default inherits persona/model/provider settings; it is not the same as Automatic.')}</Typography>
+    </>}
     {busy && <Typography role="status" variant="caption">{text('busy', 'Available after this turn or settings update finishes.')}</Typography>}
-    {invalidEffort && <Alert severity="warning">{text('invalid', 'The saved effort is no longer supported. Select a valid value or reset.')}</Alert>}
+    {!resetOnly && invalidEffort && <Alert severity="warning">{text('invalid', 'The saved effort is no longer supported. Select a valid value or reset.')}</Alert>}
     {pending && <Typography role="status" variant="caption">{
       pending === 'loading' ? text('loading', 'Loading thinking settings…')
         : pending === 'creating' ? text('creating', 'Creating conversation…') : text('saving', 'Saving thinking settings…')
@@ -194,7 +204,7 @@ function ConfiguredThinkingControls({ sessionId, providerId, model, busy, ensure
     </Alert>}
     {notice && <Typography role="status" variant="caption">{notice}</Typography>}
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 1 }}>
-      <Button size="small" disabled={disabled || !dirty || invalidBudget || invalidEffort} onClick={() => save(preference)}>{text('apply', 'Apply to conversation')}</Button>
+      {!resetOnly && <Button size="small" disabled={disabled || !dirty || invalidBudget || invalidEffort} onClick={() => save(preference)}>{text('apply', 'Apply to conversation')}</Button>}
       <Button size="small" disabled={resetDisabled} onClick={() => save({}, true)}>{text('reset', 'Reset thinking settings')}</Button>
     </Stack>
   </Box>;
