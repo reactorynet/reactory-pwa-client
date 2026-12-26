@@ -19,6 +19,7 @@ export interface ThinkingControlsProps {
   providerId?: string;
   model?: ProviderModel;
   busy?: boolean;
+  metadataLoading?: boolean;
   beginOperation?: () => (() => void) | null;
   ensureSession?: () => Promise<string | null>;
   t?: (key: string, options: { defaultValue: string }) => string;
@@ -26,6 +27,11 @@ export interface ThinkingControlsProps {
 
 /** Own the identity key here too: standalone callers cannot leak drafts across conversations. */
 export default function ThinkingControls(props: ThinkingControlsProps) {
+  if (props.metadataLoading) {
+    return <Typography role="status" aria-live="polite" variant="caption" sx={{ display: 'block', mt: 2 }}>
+      {props.t?.('reactor.client.thinking.metadataLoading', { defaultValue: 'Loading thinking capabilities…' }) ?? 'Loading thinking capabilities…'}
+    </Typography>;
+  }
   const supported = props.model?.thinking?.supported;
   if (supported !== true) {
     const key = supported === false ? 'unsupported' : 'unknown';
@@ -48,13 +54,14 @@ function ConfiguredThinkingControls({ sessionId, providerId, model, busy, ensure
   const [refresh, setRefresh] = React.useState(0);
   const [loaded, setLoaded] = React.useState(!sessionId);
   const [error, setError] = React.useState('');
+  const [loadFailed, setLoadFailed] = React.useState(false);
   const [notice, setNotice] = React.useState('');
   const [budgetText, setBudgetText] = React.useState('');
   const generation = React.useRef(0);
   const capability = model!.thinking!;
   const variables = { chatSessionId: sessionId, providerId, modelId: model?.id };
   const read = async () => {
-    const result = await client.query({ query: GET_THINKING, variables, fetchPolicy: 'network-only' });
+    const result = await client.query({ query: GET_THINKING, variables, fetchPolicy: 'network-only', errorPolicy: 'none' });
     if (!result.data?.ReactorEffectiveThinking?.source) {
       throw new Error(text('effectiveUnavailable', 'Effective thinking settings are unavailable. Retry after the server is updated.'));
     }
@@ -65,41 +72,54 @@ function ConfiguredThinkingControls({ sessionId, providerId, model, busy, ensure
   };
   const accept = ({ clean, effective: resolved }: Awaited<ReturnType<typeof read>>) => {
     setPreference(clean); setSaved(clean); setEffective(resolved);
+    setLoadFailed(false);
     setBudgetText(clean.budgetTokens == null ? '' : String(clean.budgetTokens)); setLoaded(true);
+  };
+  const reportLoadError = (e: Error) => {
+    setLoadFailed(true);
+    const conflict = /effort is not an allowed level|Saved thinking settings are no longer supported/i.test(e.message);
+    setError(conflict
+      ? text('savedConflict', 'Saved thinking settings are no longer supported for this model. Reset thinking settings.')
+      : e.message);
   };
   React.useEffect(() => {
     const current = ++generation.current;
-    setPreference({}); setSaved({}); setEffective(null); setError(''); setNotice(''); setBudgetText(''); setLoaded(false);
+    setPreference({}); setSaved({}); setEffective(null); setError(''); setNotice(''); setBudgetText(''); setLoaded(false); setLoadFailed(false);
     if (sessionId && providerId && model?.id) {
       setPending('loading');
       read().then(result => { if (current === generation.current) accept(result); })
-        .catch(e => { if (current === generation.current) setError(e.message); })
+        .catch(e => { if (current === generation.current) reportLoadError(e); })
         .finally(() => { if (current === generation.current) setPending(null); });
     }
     return () => { generation.current++; };
   }, [client, sessionId, providerId, model?.id, JSON.stringify(capability), refresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const disabled = !!busy || pending !== null || !loaded || !sessionId || !providerId || !model?.id;
+  const operationDisabled = !!busy || pending !== null || !sessionId || !providerId || !model?.id;
+  const disabled = operationDisabled || !loaded;
+  // Only the exact-pair delete is safe when a read failed; edits remain fail-closed.
+  const resetDisabled = operationDisabled || !(loaded || loadFailed);
   const invalidBudget = preference.budgetTokens !== undefined && (!Number.isSafeInteger(preference.budgetTokens)
     || preference.budgetTokens < (capability.budgetMin ?? 0) || preference.budgetTokens > (capability.budgetMax ?? Infinity)
     || (preference.budgetTokens - (capability.budgetMin ?? 0)) % (capability.budgetStep ?? 1) !== 0);
   const invalidEffort = preference.effort !== undefined && !capability.levels?.includes(preference.effort);
   const dirty = ['enabled', 'effort', 'budgetTokens', 'automatic'].some(key => preference[key as keyof ThinkingPreference] !== saved[key as keyof ThinkingPreference]);
   const change = (next: ThinkingPreference) => { setPreference(next); setNotice(''); setError(''); };
-  const save = async (next: ThinkingPreference) => {
-    if (disabled || operation.current) return;
+  const save = async (next: ThinkingPreference, reset = false) => {
+    if ((reset ? resetDisabled : disabled) || operation.current) return;
     const release = beginOperation ? beginOperation() : () => {};
     if (!release) return;
     operation.current = true;
     const current = generation.current;
     setPending('saving'); setError(''); setNotice('');
     try {
-      const result = await client.mutate({ mutation: SET_THINKING, variables: { ...variables, preference: next } });
+      const result = await client.mutate({ mutation: SET_THINKING, errorPolicy: 'none', variables: { ...variables, preference: reset ? {} : next } });
       if (result.data?.ReactorSetThinkingPreference !== true) throw new Error(text('saveFailed', 'Thinking settings were not saved.'));
       if (current !== generation.current) return;
       // Never infer effective values locally. Refresh both persisted preference and provenance.
       setEffective(null); setLoaded(false);
-      const resolved = await read();
+      let resolved: Awaited<ReturnType<typeof read>>;
+      try { resolved = await read(); }
+      catch (e) { if (current === generation.current) reportLoadError(e as Error); return; }
       if (current !== generation.current) return;
       accept(resolved);
       setNotice(text('saved', 'Saved for this conversation. Applies to the next turn.'));
@@ -175,7 +195,7 @@ function ConfiguredThinkingControls({ sessionId, providerId, model, busy, ensure
     {notice && <Typography role="status" variant="caption">{notice}</Typography>}
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 1 }}>
       <Button size="small" disabled={disabled || !dirty || invalidBudget || invalidEffort} onClick={() => save(preference)}>{text('apply', 'Apply to conversation')}</Button>
-      <Button size="small" disabled={disabled} onClick={() => save({})}>{text('reset', 'Reset thinking settings')}</Button>
+      <Button size="small" disabled={resetDisabled} onClick={() => save({}, true)}>{text('reset', 'Reset thinking settings')}</Button>
     </Stack>
   </Box>;
 }

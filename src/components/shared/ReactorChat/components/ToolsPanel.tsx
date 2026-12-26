@@ -212,6 +212,7 @@ interface ToolsPanelProps {
   personaProviderId?: string;
   /** All loaded providers */
   providers?: Provider[];
+  providersLoading?: boolean;
   /** Why the provider list could not be loaded, if it failed */
   providersError?: string;
   /** Auth status per provider */
@@ -265,6 +266,7 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
   personaModelId,
   personaProviderId,
   providers = [],
+  providersLoading,
   providersError,
   providerAuthStatuses = [],
   onProviderAuthSave,
@@ -516,6 +518,7 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
           sessionId={chatState?.id}
           providerId={activeProvider?.id}
           model={activeModel}
+          metadataLoading={providersLoading}
           busy={thinkingBusy}
           ensureSession={ensureThinkingSession}
           beginOperation={beginThinkingOperation}

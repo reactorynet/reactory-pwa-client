@@ -133,8 +133,6 @@ const renderChat = (overrides: Record<string, unknown> = {}) => {
   return renderHook(() => useChatFactory(options as unknown as Parameters<typeof useChatFactory>[0]));
 };
 
-const latest = (): FakeEventSource => FakeEventSource.instances[FakeEventSource.instances.length - 1];
-
 const flush = async () => {
   await act(async () => {
     await Promise.resolve();
@@ -206,6 +204,7 @@ it('keeps the confirmed model and blocks Send while persistence is unresolved', 
   act(() => { result.current.setModelOverride({ modelId: 'next', providerId: 'p' }); });
   expect(result.current.modelOverride).toBeNull();
   expect(result.current.busy).toBe(true);
+  expect(result.current.agentBusy).toBe(false);
   await act(async () => { await result.current.sendMessage('Hello', 'sess-1'); });
   expect(graph.sendMessage).not.toHaveBeenCalled();
   await act(async () => { pending.resolve({ __typename: 'ReactorErrorResponse', message: 'Denied' }); });
@@ -220,6 +219,7 @@ it.each(['graphql', 'sse'])('creates once in %s mode, blocks model selection, an
   let a!: Promise<any>, b!: Promise<any>;
   act(() => { a = result.current.ensureThinkingSession(); b = result.current.ensureThinkingSession(); });
   expect(result.current.busy).toBe(true);
+  expect(result.current.agentBusy).toBe(false);
   act(() => { result.current.setModelOverride({ providerId: 'p', modelId: 'other' }); });
   expect(result.current.modelOverride).toBeNull();
   await flush();
@@ -263,18 +263,24 @@ it.each([undefined, { __typename: 'ReactorInitiateSSE' }, { __typename: 'Reactor
   expect(result.current.isInitialized).toBe(true);
 });
 
-it('does not let an abandoned creation release the next creation lock or restore its model', async () => {
+it('newChat(resetModel) supersedes ensureThinkingSession with its own creation intent', async () => {
   const old = deferred<any>(), next = deferred<any>();
   graph.startChatSession.mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise);
-  const { result } = renderChat({ existingSession: undefined, protocol: 'graphql' });
+  const { result } = renderChat({ existingSession: undefined, protocol: 'graphql', contextFromSessionId: 'source' });
   let first!: Promise<any>, second!: Promise<any>;
   await act(async () => { result.current.setModelOverride({ modelId: 'old-model', providerId: 'old-provider' }); });
   act(() => { first = result.current.ensureThinkingSession(); }); await flush();
   act(() => { second = result.current.newChat(); }); await flush();
+  expect(graph.startChatSession).toHaveBeenCalledTimes(2);
+  expect(graph.startChatSession.mock.calls[0][0]).toMatchObject({ personaId: persona.id, modelId: 'old-model', providerId: 'old-provider', contextFromSessionId: 'source' });
+  expect(graph.startChatSession.mock.calls[1][0]).toMatchObject({ personaId: persona.id, contextFromSessionId: undefined });
   expect(graph.startChatSession.mock.calls[1][0].modelId).toBeUndefined();
+  expect(graph.startChatSession.mock.calls[1][0].providerId).toBeUndefined();
   await act(async () => { old.resolve({ __typename: 'ReactorChatState', id: 'old' }); await first; });
-  expect(result.current.busy).toBe(true); expect(result.current.isInitialized).toBe(false);
+  expect(result.current.busy).toBe(true);
+  expect(result.current.agentBusy).toBe(false); expect(result.current.isInitialized).toBe(false);
   await act(async () => { next.resolve({ __typename: 'ReactorChatState', id: 'new' }); await second; });
+  expect(await first).toBeNull(); expect(await second).toBe('new');
   expect(result.current.chatState.id).toBe('new'); expect(result.current.modelOverride).toBeNull();
 });
 
@@ -319,6 +325,7 @@ it('ignores old model completion after navigation and does not release a new thi
   await act(async () => { pending.resolve({ __typename: 'ReactorChatState', id: 'sess-1', modelId: 'old', providerId: 'p' }); });
   expect(result.current.chatState.id).toBe('other'); expect(result.current.chatState.modelId).not.toBe('old');
   expect(result.current.busy).toBe(true);
+  expect(result.current.agentBusy).toBe(false);
   await act(async () => { await result.current.sendMessage('blocked', 'other'); });
   expect(graph.sendMessage).not.toHaveBeenCalled();
   act(() => release()); expect(result.current.busy).toBe(false);
@@ -333,6 +340,7 @@ it('waits for outstanding model persistence before reloading the same session', 
   let reload!: Promise<void>;
   act(() => { reload = result.current.loadChat('sess-1'); });
   expect(result.current.busy).toBe(true);
+  expect(result.current.agentBusy).toBe(false);
   act(() => { result.current.setModelOverride({ modelId: 'second', providerId: 'p' }); });
   expect(graph.setChatModelProvider).toHaveBeenCalledTimes(1);
   await act(async () => { await result.current.sendMessage('blocked', 'sess-1'); });

@@ -72,7 +72,7 @@ interface ChatFactoryHookResult {
   // represents the chat state
   chatState: ChatState
   // indicates if the chat is busy loading or waiting
-  // for a response. This is `agentBusy || opBusy` — true for ANY in-flight
+  // for a response. This is `agentBusy || opBusy || conversationOperations.pending !== null` — true for ANY in-flight
   // work, so it must not be used to decide whether the agent is running.
   busy: boolean
   /** True only while the model is generating or its tool loop is running.
@@ -909,7 +909,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
       // The server has signalled completion: this is the one case where the
       // client knows for certain that the turn is over, so clear the indicators
-      // directly (`useStreamRecovery` disarms its timer when `busy` goes false).
+      // directly (`useStreamRecovery` receives agentBusy, never UI-operation busy).
       setAgentBusy(false);
 
       // The turn is over: any pause view is stale.
@@ -2531,6 +2531,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
      */
     const recovery = useStreamRecovery({
       sessionId: activeSessionIdRef.current,
+      // Agent liveness only: model/thinking persistence must not arm recovery.
       busy: agentBusy,
       enabled: protocol === 'sse',
       resync: resyncConversation,
@@ -2736,7 +2737,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
    */
   const initializeChat = (persona, contextFromSessionId?: string, resetModel = false) => {
     const generation = navigationGenerationRef.current;
-    return conversationOperations.create(async () => {
+    return conversationOperations.create({ personaId: persona.id, resetModel, contextFromSessionId }, async () => {
       if (!mountedRef.current || generation !== navigationGenerationRef.current) return null;
       const id = await initializeChatRequest(persona, contextFromSessionId, resetModel);
       if (!id || !mountedRef.current || generation !== navigationGenerationRef.current) return null;
