@@ -1,0 +1,22 @@
+{
+  "extends": "../../tsconfig.test.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "incremental": false,
+    "types": [
+      "jest",
+      "node"
+    ]
+  },
+  "exclude": [
+    "../../node_modules"
+  ],
+  "include": [
+    "../../src/components/shared/ReactorChat/__tests__/thinkingLifecycle.test.tsx",
+    "../../src/components/shared/ReactorChat/components/__tests__/ThinkingControls.test.tsx",
+    "../../src/components/shared/ReactorChat/hooks/graphql/__tests__/useGraph.test.ts",
+    "./browser-fixture.tsx",
+    "../../src/types/**/*.d.ts",
+    "./matchers.d.ts"
+  ]
+}

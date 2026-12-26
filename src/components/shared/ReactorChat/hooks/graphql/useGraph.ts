@@ -551,7 +551,12 @@ const useGraph = ({ reactory }: UseGraphOptions) => {
       { ReactorSetChatModelProvider: any },
       { chatSessionId: string; modelId?: string; providerId?: string }
     >(REACTOR_SET_MODEL_PROVIDER as any, { chatSessionId, modelId, providerId });
-    return response?.data?.ReactorSetChatModelProvider;
+    const result = response?.data?.ReactorSetChatModelProvider;
+    if (result?.__typename === 'ReactorErrorResponse') throw new Error(result.message || 'Model selection was not saved.');
+    if (!result || result.__typename !== 'ReactorChatState' || result.id !== chatSessionId) {
+      throw new Error('The server did not confirm the model selection.');
+    }
+    return result;
   };
 
   const attachUserFileToSession = async (params: {

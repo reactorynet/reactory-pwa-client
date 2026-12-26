@@ -1,3 +1,4 @@
+import useConversationOperations from './useConversationOperations';
 import { recoverAssistantMessage } from '../language';
 import React, { useEffect } from "react"
 import { isEventForSession } from './sessionRouting';
@@ -201,6 +202,7 @@ interface ChatFactoryHookResult {
   setChatState: React.Dispatch<React.SetStateAction<ChatState>>
   // model override: allows changing the model/provider mid-conversation
   ensureThinkingSession: () => Promise<string | null>;
+  beginThinkingOperation: () => (() => void) | null;
   modelOverride: { modelId?: string; providerId?: string } | null
   setModelOverride: React.Dispatch<React.SetStateAction<{ modelId?: string; providerId?: string } | null>>
   // sets the maximum number of auto tool iterations for the chat session
@@ -600,6 +602,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
   const activeSessionIdRef = React.useRef<string | null>(existingSession?.chatState?.id || null);
   const navigationGenerationRef = React.useRef(0);
+  const conversationOperations = useConversationOperations();
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
     mountedRef.current = true;
@@ -1185,6 +1188,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
 
   const sendMessage = async (message: string, chatSessionId: string, images?: string[]) => {
+    if (loadInFlightRef.current || conversationOperations.isPending('model') || conversationOperations.isPending('thinking')) return;
     const generation = navigationGenerationRef.current;
     const isCurrent = () => mountedRef.current && generation === navigationGenerationRef.current;
     let streamingHandedOff = false;
@@ -1219,7 +1223,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         try {
           const newSessionId = await initializeChat(persona, props.contextFromSessionId);
           if (!isCurrent()) return;
-          setIsInitialized(true);
+          if (!newSessionId) return;
           sessionId = newSessionId; // Use the session ID from initialization
         } catch (error) {
           onError(error);
@@ -1597,7 +1601,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
    */
   const [opBusy, setOpBusy] = React.useState<boolean>(false);
   /** Anything is in flight. Use for input affordances, never as an agent signal. */
-  const busy = agentBusy || opBusy;
+  const busy = agentBusy || opBusy || conversationOperations.pending !== null;
   const [chatLoading, setChatLoading] = React.useState<boolean>(false);
   const [chatLoadError, setChatLoadError] = React.useState<string | null>(null);
   const [isInitialized, setIsInitialized] = React.useState<boolean>(
@@ -2156,6 +2160,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
   const beginNavigation = (sessionId: string | null) => {
     navigationGenerationRef.current += 1;
+    conversationOperations.invalidate();
     activeSessionIdRef.current = sessionId;
     loadInFlightRef.current = null;
     setChatLoading(false);
@@ -2676,29 +2681,51 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
    * Wraps setModelOverride to also persist the selection to the server
    * when an active conversation exists.
    */
-  const modelChangeEpoch = React.useRef(0);
-  const handleModelChange = React.useCallback((override: { modelId?: string; providerId?: string } | null) => {
-    if (agentBusy) return;
-    const epoch = ++modelChangeEpoch.current;
-    const sessionId = chatState?.id;
+  const modelWrites = React.useRef(new Map<string, Promise<any>>());
+  const handleModelChange = React.useCallback(async (override: { modelId?: string; providerId?: string } | null) => {
+    if (agentBusyRef.current || opBusy || loadInFlightRef.current) return;
+    const release = conversationOperations.begin('model');
+    if (!release) return;
+    const isCurrent = captureSession();
+    const sessionId = activeSessionIdRef.current;
     const target = override ?? { modelId: persona?.modelId, providerId: persona?.providerId };
-    setModelOverride(override);
-    setChatState(prev => ({ ...prev, modelId: target.modelId, providerId: target.providerId }));
-    if (sessionId && typeof graph?.setChatModelProvider === 'function') {
-      graph.setChatModelProvider(sessionId, target.modelId, target.providerId)
-        .then((result: any) => {
-          if (epoch !== modelChangeEpoch.current || activeSessionIdRef.current !== sessionId) return;
-          if (result?.maxTokens != null) setChatState(prev => prev.id === sessionId ? ({
-            ...prev, maxTokens: result.maxTokens,
-            tokenCount: result.tokenCount ?? prev.tokenCount,
-            tokenPressure: result.tokenPressure ?? prev.tokenPressure,
-          }) : prev);
-        })
-        .catch((err: any) => {
-          reactory.log(`ChatFactory: Failed to persist model/provider override: ${err?.message}`, {}, 'warning');
-        });
-    }
-  }, [chatState?.id, graph, reactory, setChatState, agentBusy, persona?.modelId, persona?.providerId]);
+    try {
+      // A navigation A → B → A cannot let two writes to A finish in reverse order.
+      const previous = sessionId ? modelWrites.current.get(sessionId) : undefined;
+      const write = async () => {
+        if (!isCurrent()) return null;
+        return sessionId ? graph.setChatModelProvider(sessionId, target.modelId, target.providerId) : target;
+      };
+      const request = previous ? previous.catch(() => {}).then(write) : write();
+      if (sessionId) modelWrites.current.set(sessionId, request);
+      let result: any;
+      try { result = await request; }
+      finally {
+        if (sessionId && modelWrites.current.get(sessionId) === request) modelWrites.current.delete(sessionId);
+      }
+      if (!isCurrent()) return;
+      if (!result || result.__typename === 'ReactorErrorResponse') {
+        throw new Error(result?.message || 'Model selection was not saved.');
+      }
+      if (sessionId && (result.__typename !== 'ReactorChatState' || result.id !== sessionId)) {
+        throw new Error('The server did not confirm the model selection.');
+      }
+      // Keep the previous confirmed pair on failure, including failed Reset.
+      setModelOverride(override ? { modelId: result.modelId, providerId: result.providerId } : null);
+      setChatState(prev => ({ ...prev, modelId: result.modelId, providerId: result.providerId,
+        maxTokens: result.maxTokens ?? prev.maxTokens,
+        tokenCount: result.tokenCount ?? prev.tokenCount,
+        tokenPressure: result.tokenPressure ?? prev.tokenPressure,
+      }));
+    } catch (error) {
+      if (isCurrent()) onError(error);
+    } finally { release(); }
+  }, [graph, opBusy, persona?.modelId, persona?.providerId, conversationOperations.begin]);
+
+  const beginThinkingOperation = () => {
+    if (agentBusyRef.current || opBusy || loadInFlightRef.current) return null;
+    return conversationOperations.begin('thinking');
+  };
 
   /**
    * Initializes the chat session with a given persona.
@@ -2707,7 +2734,18 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
    * call on the front end.
    * @param persona 
    */
-  const initializeChat = async (persona, contextFromSessionId?: string) => {
+  const initializeChat = (persona, contextFromSessionId?: string, resetModel = false) => {
+    const generation = navigationGenerationRef.current;
+    return conversationOperations.create(async () => {
+      if (!mountedRef.current || generation !== navigationGenerationRef.current) return null;
+      const id = await initializeChatRequest(persona, contextFromSessionId, resetModel);
+      if (!id || !mountedRef.current || generation !== navigationGenerationRef.current) return null;
+      setIsInitialized(true);
+      return id;
+    });
+  };
+
+  const initializeChatRequest = async (persona, contextFromSessionId?: string, resetModel = false) => {
     const generation = navigationGenerationRef.current;
     const isCurrent = () => mountedRef.current && generation === navigationGenerationRef.current;
     sessionLogger?.info(`Initializing chat session`, { personaId: persona?.id, contextFromSessionId }, 'useChatFactory');
@@ -2766,8 +2804,8 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       tools: [...clientTools],
       streamingMode: protocol === 'sse' ? 'SSE' : 'NONE',
       contextFromSessionId,
-      ...(modelOverride?.modelId ? { modelId: modelOverride.modelId } : {}),
-      ...(modelOverride?.providerId ? { providerId: modelOverride.providerId } : {}),
+      ...(!resetModel && modelOverride?.modelId ? { modelId: modelOverride.modelId } : {}),
+      ...(!resetModel && modelOverride?.providerId ? { providerId: modelOverride.providerId } : {}),
     };
 
     try {
@@ -2823,6 +2861,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       if (result?.__typename === 'ReactorInitiateSSE') {
         const sseResult = result as any;
         const sseSessionId = sseResult.sessionId as string;
+        if (!sseSessionId) throw new Error('No session ID in initialization response');
         activeSessionIdRef.current = sseSessionId;
 
         console.log('🔧 [useChatFactory] ReactorInitiateSSE response details:', {
@@ -2888,6 +2927,12 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       return;
     }
 
+    // Invalidate creation and model completions owned by the outgoing persona.
+    // A persona catalog update during a conversation load does not own navigation.
+    if (!loadInFlightRef.current) {
+      beginNavigation(existingSession?.chatState?.persona?.id === persona.id ? existingSession.chatState.id : null);
+      setModelOverride(null);
+    }
     // Persona changed — check for a cached session injected from the parent
     if (existingSession?.chatState?.persona?.id === persona.id) {
       // Restore the cached session for this persona, validating critical state is preserved
@@ -2908,6 +2953,10 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
   // Update session state when existingSession changes (when switching between factories)
   useEffect(() => {
     if (!props.manageSelection && existingSession?.chatState) {
+      if (activeSessionIdRef.current !== existingSession.chatState.id) {
+        beginNavigation(existingSession.chatState.id || null);
+        setModelOverride(null);
+      }
       // Validate to ensure tools/macros are preserved when restoring session state
       setChatState(validateChatState(existingSession.chatState));
       setIsInitialized(existingSession.isInitialized || false);
@@ -3772,7 +3821,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       sse.disconnect();
       
       // Initialize a brand new session
-      const newSessionId = await initializeChat(owner);
+      const newSessionId = await initializeChat(owner, undefined, true);
       if (!isCurrent()) return null;
       if (newSessionId) {
         setIsInitialized(true);
@@ -3805,7 +3854,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         try {
           const newSessionId = await initializeChat(persona);
           if (!isCurrent()) return;
-          setIsInitialized(true);
+          if (!newSessionId) return;
           sessionId = newSessionId; // Use the session ID from initialization
           
           // Wait a moment for the chat session to be fully established
@@ -3919,22 +3968,12 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     }
   }, [chatState.id, graph, reactory, setChatState]);
 
-  const ensureSessionForAttachments = React.useCallback(async (): Promise<string | null> => {
-    let sessionId = chatState.id;
-    if (!isInitialized && persona?.id) {
-      reactory.info(`ChatFactory: Initializing chat session for file/folder pin with persona ${persona.id}`);
-      try {
-        const newSessionId = await initializeChat(persona);
-        setIsInitialized(true);
-        sessionId = newSessionId;
-        setChatState((prev) => ({ ...prev, id: newSessionId || prev.id }));
-      } catch (error) {
-        onError(error);
-        return null;
-      }
-    }
-    return sessionId || null;
-  }, [chatState.id, isInitialized, persona, initializeChat, reactory, setChatState]);
+  const ensureSessionForAttachments = async (): Promise<string | null> => {
+    if (activeSessionIdRef.current) return activeSessionIdRef.current;
+    if (!persona?.id || loadInFlightRef.current) return null;
+    try { return await initializeChat(persona, props.contextFromSessionId); }
+    catch { return null; } // initializeChatRequest reports errors only to its current owner.
+  };
 
   const pinUserFileForChat = async (
     fileId: string,
@@ -4074,6 +4113,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
 
   // Send audio to chat session
   const sendAudio = async (audio: File | Blob, chatSessionId: string) => {
+    if (loadInFlightRef.current || conversationOperations.isPending('model') || conversationOperations.isPending('thinking')) return;
     setAgentBusy(true);
     try {
       // Initialize chat session on first audio message if not already initialized
@@ -4083,7 +4123,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         reactory.info(`ChatFactory: Initializing chat session on first audio message with persona ${persona.id}`);
         try {
           const newSessionId = await initializeChat(persona);
-          setIsInitialized(true);
+          if (!newSessionId) return;
           sessionId = newSessionId; // Use the session ID from initialization
         } catch (error) {
           onError(error);
@@ -4156,7 +4196,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         reactory.info(`ChatFactory: Initializing chat session on tool approval mode change with persona ${persona.id}`);
         try {
           const newSessionId = await initializeChat(persona);
-          setIsInitialized(true);
+          if (!newSessionId) return;
           sessionId = newSessionId; // Use the session ID from initialization
         } catch (error) {
           onError(error);
@@ -4204,7 +4244,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
         reactory.info(`ChatFactory: Initializing chat session on max tool iterations change with persona ${persona.id}`);
         try {
           const newSessionId = await initializeChat(persona);
-          setIsInitialized(true);
+          if (!newSessionId) return;
           sessionId = newSessionId;
         } catch (error) {
           onError(error);
@@ -4341,6 +4381,13 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
    */
   const loadChatImpl = async (chatSessionId: string, isCurrent: () => boolean) => {
     if (!isCurrent()) return;
+    setOpBusy(true);
+    setChatLoading(true);
+    const pendingModelWrite = modelWrites.current.get(chatSessionId);
+    if (pendingModelWrite) {
+      try { await pendingModelWrite; } catch { /* reload the last confirmed server state */ }
+      if (!isCurrent()) return;
+    }
 
     sessionLogger?.info(`Loading chat session`, { chatSessionId }, 'useChatFactory');
     setOpBusy(true);
@@ -6343,6 +6390,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     currentStreamingMessage: (sse as any).currentStreamingMessage,
     setChatState,
     ensureThinkingSession: ensureSessionForAttachments,
+    beginThinkingOperation,
     modelOverride,
     setModelOverride: handleModelChange,
     setMaxToolIterations,

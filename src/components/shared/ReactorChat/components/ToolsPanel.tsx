@@ -202,6 +202,7 @@ interface ToolsPanelProps {
   /** Currently active model override — passed through to ModelSelector */
   modelOverride: ModelOverride | null;
   thinkingBusy?: boolean;
+  beginThinkingOperation?: () => (() => void) | null;
   ensureThinkingSession?: () => Promise<string | null>;
   /** Callback when user selects a different model */
   onModelChange: (override: ModelOverride | null) => void;
@@ -259,6 +260,7 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
   modelOverride,
   thinkingBusy,
   ensureThinkingSession,
+  beginThinkingOperation,
   onModelChange,
   personaModelId,
   personaProviderId,
@@ -516,6 +518,7 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
           model={activeModel}
           busy={thinkingBusy}
           ensureSession={ensureThinkingSession}
+          beginOperation={beginThinkingOperation}
           t={il8n?.t?.bind(il8n)}
         />
         {modelOverride && (

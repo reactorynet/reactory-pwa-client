@@ -361,6 +361,7 @@ export default (props) => {
     modelOverride,
     setModelOverride,
     ensureThinkingSession,
+    beginThinkingOperation,
     setMaxToolIterations,
     continueToolExecution,
     interruptExecution,
@@ -2402,6 +2403,7 @@ export default (props) => {
               onModelChange={setModelOverride}
               thinkingBusy={busy}
               ensureThinkingSession={ensureThinkingSession}
+              beginThinkingOperation={beginThinkingOperation}
               personaModelId={selectedPersona?.modelId}
               personaProviderId={selectedPersona?.providerId}
               providers={providers}
