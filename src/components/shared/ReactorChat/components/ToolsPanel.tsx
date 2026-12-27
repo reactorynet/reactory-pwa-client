@@ -1,3 +1,4 @@
+import ThinkingControls from './ThinkingControls';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { ChatState, MacroToolDefinition, ToolApprovalMode, IToolProfile } from '../types';
 import ModelSelector, { ModelOverride } from './ModelSelector';
@@ -200,6 +201,9 @@ interface ToolsPanelProps {
   onToolExecute: (toolCall: MacroToolDefinition & { args?: any, calledBy?: string, callId?: string }) => void;
   /** Currently active model override — passed through to ModelSelector */
   modelOverride: ModelOverride | null;
+  thinkingBusy?: boolean;
+  beginThinkingOperation?: () => (() => void) | null;
+  ensureThinkingSession?: () => Promise<string | null>;
   /** Callback when user selects a different model */
   onModelChange: (override: ModelOverride | null) => void;
   /** Default model ID from the persona */
@@ -208,6 +212,7 @@ interface ToolsPanelProps {
   personaProviderId?: string;
   /** All loaded providers */
   providers?: Provider[];
+  providersLoading?: boolean;
   /** Why the provider list could not be loaded, if it failed */
   providersError?: string;
   /** Auth status per provider */
@@ -254,10 +259,14 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
   onToolsChange,
   onToolExecute,
   modelOverride,
+  thinkingBusy,
+  ensureThinkingSession,
+  beginThinkingOperation,
   onModelChange,
   personaModelId,
   personaProviderId,
   providers = [],
+  providersLoading,
   providersError,
   providerAuthStatuses = [],
   onProviderAuthSave,
@@ -453,6 +462,12 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
     Alert,
   } = Material.MaterialCore;
 
+  const activeProviderId = modelOverride?.providerId || chatState?.providerId || personaProviderId;
+  const activeModelId = modelOverride?.modelId || chatState?.modelId || personaModelId;
+  const activeProvider = providers.find(p => p.id === activeProviderId)
+    ?? providers.find(p => p.id.toLowerCase() === activeProviderId?.toLowerCase());
+  const activeModel = activeProvider?.models.find(m => m.id === activeModelId);
+
   return (
     <Paper
       elevation={3}
@@ -494,8 +509,20 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
         <ModelSelector
           modelOverride={modelOverride}
           onModelChange={onModelChange}
+          disabled={thinkingBusy}
           personaModelId={personaModelId}
           personaProviderId={personaProviderId}
+        />
+        <ThinkingControls
+          key={`${chatState?.id || 'new'}:${activeProvider?.id}:${activeModelId}`}
+          sessionId={chatState?.id}
+          providerId={activeProvider?.id}
+          model={activeModel}
+          metadataLoading={providersLoading}
+          busy={thinkingBusy}
+          ensureSession={ensureThinkingSession}
+          beginOperation={beginThinkingOperation}
+          t={il8n?.t?.bind(il8n)}
         />
         {modelOverride && (
           <Typography variant="caption" color="primary" sx={{ mt: 1, display: 'block' }}>

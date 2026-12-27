@@ -20,6 +20,7 @@ export interface ModelOverride {
 }
 
 interface ModelSelectorProps {
+  disabled?: boolean;
   /** Currently active model override, or null for persona default */
   modelOverride: ModelOverride | null;
   /** Callback when user selects a different model */
@@ -30,6 +31,7 @@ interface ModelSelectorProps {
 }
 
 const ModelSelector: React.FC<ModelSelectorProps> = ({
+  disabled,
   modelOverride,
   onModelChange,
   personaModelId,
@@ -70,6 +72,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({
   const getActiveModelName = (): string => {
     if (!activeModelId) return 'Default Model';
     for (const provider of providers) {
+      if (activeProviderId && provider.id.toLowerCase() !== activeProviderId.toLowerCase()) continue;
       const model = provider.models.find((m) => m.id === activeModelId);
       if (model) return model.name;
     }
@@ -89,6 +92,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({
     <>
       <Tooltip title={activeUnlisted ? 'This model is not one you can use. Choose another model.' : 'Change AI model'}>
         <Button
+          disabled={disabled}
           size="small"
           onClick={handleClick}
           endIcon={loading ? <CircularProgress size={14} /> : <ExpandMore />}
