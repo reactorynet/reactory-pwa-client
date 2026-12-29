@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import MaterialTableWidget from '../MaterialTableWidget';
 import LinkFieldWidget from '../../LinkFieldWidget';
@@ -808,6 +808,48 @@ describe('MaterialTableWidget', () => {
       );
 
       expect(await screen.findByText('Remote Row')).toBeInTheDocument();
+    });
+
+    it('re-fetches and shows the changed row when a refresh event fires', async () => {
+      // A real listener registry, so the test exercises the same path as
+      // reactory.emit(refreshEvent) in the app.
+      const listeners: Record<string, Array<(...args: any[]) => void>> = {};
+      mockReactoryInstance.on.mockImplementation((name: string, fn: any) => {
+        (listeners[name] = listeners[name] || []).push(fn);
+      });
+      mockReactoryInstance.removeListener.mockImplementation((name: string, fn: any) => {
+        listeners[name] = (listeners[name] || []).filter((f) => f !== fn);
+      });
+      const result = (name: string) => ({
+        data: {
+          items: {
+            data: [{ id: 'r1', name, status: 'active' }],
+            paging: { page: 1, pageSize: 10, total: 1, hasNext: false },
+          },
+        },
+      });
+      mockReactoryInstance.graphqlQuery.mockResolvedValue(result('Before Edit'));
+
+      const props = {
+        ...propsWithRemoteData,
+        formData: [],
+        uiSchema: {
+          ...propsWithRemoteData.uiSchema,
+          'ui:options': {
+            ...propsWithRemoteData.uiSchema['ui:options'],
+            refreshEvents: [{ name: 'test.ItemChanged' }],
+          },
+        },
+      };
+      render(<MaterialTableWidget {...props} />);
+      expect(await screen.findByText('Before Edit')).toBeInTheDocument();
+
+      mockReactoryInstance.graphqlQuery.mockResolvedValue(result('After Edit'));
+      await act(async () => {
+        (listeners['test.ItemChanged'] || []).forEach((fn) => fn({ id: 'r1' }));
+      });
+
+      expect(await screen.findByText('After Edit')).toBeInTheDocument();
     });
   });
 
