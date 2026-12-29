@@ -17,6 +17,12 @@ export { safeVerificationUrl };
 
 export type ProviderAuthScope = 'session' | 'account' | 'app';
 
+/**
+ * The role that lets a user keep their own provider key. Without it the dialog offers
+ * only "This chat only", and the server refuses an account save (it checks the same role).
+ */
+export const AI_ALLOW_PROVIDER_USER_KEY_ROLE = 'AI_ALLOW_PROVIDER_USER_KEY';
+
 interface Translator {
   t: (key: string, options?: Record<string, unknown>) => string;
 }
@@ -37,6 +43,15 @@ export interface ProviderConfigDialogProps {
   onSignInPoll?: (providerId: string) => Promise<ProviderSignInResult>;
   onSignOut?: (providerId: string) => Promise<unknown>;
   onTest?: (providerId: string, testModelId?: string) => Promise<ProviderTestResult>;
+  /**
+   * `user` (default): the chat's dialog, for the user's own credentials.
+   * `app`: the admin provider screen. Sets the app-wide key only: no chat or account
+   * scope, `authStatus` is the app entry's status, saves go to `onSaveApp` and Revert
+   * removes the app key through `onRemoveApp`.
+   */
+  mode?: 'user' | 'app';
+  onSaveApp?: (providerId: string, credentials: Record<string, string>) => Promise<void>;
+  onRemoveApp?: (providerId: string) => Promise<void>;
   Material: Reactory.Client.Web.IMaterialModule;
   il8n?: Translator;
   reactory?: Reactory.Client.ReactorySDK;
@@ -91,6 +106,9 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
   onSignInPoll,
   onSignOut,
   onTest,
+  mode = 'user',
+  onSaveApp,
+  onRemoveApp,
   Material,
   il8n,
   reactory,
@@ -119,6 +137,11 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
   const providerId = provider?.id ?? null;
   const authMethod: ProviderAuthMethod = provider?.authMethod ?? 'API_KEY';
   const isAdmin = reactory?.hasRole?.(['ADMIN']) === true;
+  const appMode = mode === 'app';
+  // A key of your own needs the role; the server checks it again on save.
+  const canKeepOwnKey = reactory?.hasRole?.([AI_ALLOW_PROVIDER_USER_KEY_ROLE]) === true;
+  const accountScopeAvailable = !appMode && canKeepOwnKey;
+  const appScopeAvailable = appMode ? Boolean(onSaveApp) : isAdmin;
 
   const credentialFields = useMemo<ProviderCredentialField[]>(() => {
     if (!provider || authMethod !== 'API_KEY') return [];
@@ -172,12 +195,12 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
     setAccountDefault(authStatus?.configured ? authStatus.isDefault === true : !hasOtherAccountDefault);
     if (opening) {
       edited.current = false;
-      setScope('account');
+      setScope(appMode ? 'app' : accountScopeAvailable ? 'account' : chatSessionId && onSaveSession ? 'session' : isAdmin ? 'app' : 'session');
       setTestResult(null);
       setActionError(null);
     }
     seeded.current = { providerId, withStatus: authStatus !== undefined };
-  }, [open, providerId, credentialFields, authStatus, hasOtherAccountDefault]);
+  }, [open, providerId, credentialFields, authStatus, hasOtherAccountDefault, appMode, accountScopeAvailable]);
 
   if (!provider) return null;
 
@@ -203,7 +226,8 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
   const canSave =
     !saving &&
     (scope !== 'session' || Boolean(chatSessionId && onSaveSession && sessionScopeSupported)) &&
-    (scope === 'session' || Boolean(onSave)) &&
+    (scope !== 'account' || (accountScopeAvailable && Boolean(onSave))) &&
+    (scope !== 'app' || (appMode ? Boolean(onSaveApp) : isAdmin && Boolean(onSave))) &&
     credentialFields.every((field) => {
       if (!field.required) return true;
       if (scope === 'session' && !isSessionField(field)) return true;
@@ -239,6 +263,19 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
       onClose();
       return;
     }
+    if (appMode) {
+      if (!onSaveApp) return;
+      setSaving(true);
+      try {
+        await onSaveApp(provider.id, credentials);
+        onClose();
+      } catch (error) {
+        fail('save', error);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     if (!onSave) return;
     setSaving(true);
     try {
@@ -257,11 +294,12 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
   };
 
   const handleRevert = async () => {
-    if (!onRevert) return;
+    const revert = appMode ? onRemoveApp : onRevert;
+    if (!revert) return;
     setReverting(true);
     setActionError(null);
     try {
-      await onRevert(provider.id);
+      await revert(provider.id);
       onClose();
     } catch (error) {
       fail('revert', error);
@@ -343,9 +381,51 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
     );
   };
 
+  // Where the key for this provider comes from, for a user who may not keep their own.
+  const renderKeySourceHint = () => {
+    if (appMode) {
+      return (
+        <Alert severity="info">
+          {t(
+            'reactor.client.providers.auth.hint.app',
+            'This key is used by everyone in this app who has no key of their own. It is stored encrypted and never shown again; leave the field blank to keep the stored key. A user\'s own key, if they may keep one, takes priority. If there is no app key, the server\'s environment variables are used.'
+          )}
+        </Alert>
+      );
+    }
+    if (canKeepOwnKey) {
+      return (
+        <Typography variant="caption" color="text.secondary">
+          {t(
+            'reactor.client.providers.auth.hint.ownKey',
+            'Your own key takes priority. Without one, the key an administrator set for this app is used, then the server\'s environment.'
+          )}
+        </Typography>
+      );
+    }
+    const appKeySet = authStatus?.isAppDefault === true;
+    return (
+      <Alert severity={appKeySet ? 'success' : 'info'}>
+        {appKeySet
+          ? t(
+            'reactor.client.providers.auth.hint.usingAppKey',
+            'This provider uses the key an administrator set for this app. You can use a different key in this chat only. To keep a key on your account, ask an administrator for the {{role}} role.',
+            { role: AI_ALLOW_PROVIDER_USER_KEY_ROLE }
+          )
+          : t(
+            'reactor.client.providers.auth.hint.noAppKey',
+            'No key is set for this app yet, so the server uses its own configuration if it has one. You can use a key in this chat only. To keep a key on your account, ask an administrator for the {{role}} role, or to set a key for everyone.',
+            { role: AI_ALLOW_PROVIDER_USER_KEY_ROLE }
+          )}
+      </Alert>
+    );
+  };
+
   const renderApiKey = () => (
     <>
+      {renderKeySourceHint()}
       {credentialFields.map(renderCredentialField)}
+      {!appMode && (
       <FormControl>
         <FormLabel id="provider-auth-scope-label">
           {t('reactor.client.providers.auth.appliesTo', 'Applies to')}
@@ -361,12 +441,14 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
             disabled={!chatSessionId || !onSaveSession || !sessionScopeSupported}
             label={t('reactor.client.providers.auth.scope.session', 'This chat only (stored in this browser)')}
           />
-          <FormControlLabel
-            value="account"
-            control={<Radio size="small" />}
-            label={t('reactor.client.providers.auth.scope.account', 'My account')}
-          />
-          {isAdmin && (
+          {accountScopeAvailable && (
+            <FormControlLabel
+              value="account"
+              control={<Radio size="small" />}
+              label={t('reactor.client.providers.auth.scope.account', 'My account')}
+            />
+          )}
+          {appScopeAvailable && (
             <FormControlLabel
               value="app"
               control={<Radio size="small" />}
@@ -375,7 +457,8 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
           )}
         </RadioGroup>
       </FormControl>
-      {scope !== 'session' && (
+      )}
+      {scope === 'account' && (
         <FormControlLabel
           control={
             <Checkbox
@@ -540,7 +623,9 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
       fullWidth
     >
       <DialogTitle>
-        {t('reactor.client.providers.auth.dialog.title', `Configure ${provider.name}`, { name: provider.name })}
+        {appMode
+          ? t('reactor.client.providers.auth.dialog.appTitle', `App key for ${provider.name}`, { name: provider.name })
+          : t('reactor.client.providers.auth.dialog.title', `Configure ${provider.name}`, { name: provider.name })}
       </DialogTitle>
       <DialogContent>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 1 }}>
@@ -565,10 +650,12 @@ const ProviderConfigDialog: React.FC<ProviderConfigDialogProps> = ({
           <>
             <Button
               color="warning"
-              disabled={reverting || !onRevert || !authStatus?.configured}
+              disabled={reverting || !(appMode ? onRemoveApp : onRevert) || !authStatus?.configured}
               onClick={handleRevert}
             >
-              {t('reactor.client.providers.auth.revert', 'Revert to defaults')}
+              {appMode
+                ? t('reactor.client.providers.auth.removeAppKey', 'Remove app key')
+                : t('reactor.client.providers.auth.revert', 'Revert to defaults')}
             </Button>
             <Box sx={{ flex: '1 1 auto' }} />
             <Button onClick={onClose}>{t('common.cancel', 'Cancel')}</Button>

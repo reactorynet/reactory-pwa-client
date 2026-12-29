@@ -148,14 +148,20 @@ const il8n = {
 
 type MockSDKWithRoles = MockReactorySDK & { hasRole: jest.Mock<boolean, [string[]]> };
 
-const makeSdk = (isAdmin: boolean): MockSDKWithRoles => ({
+/**
+ * `isAdmin` adds ADMIN. Every test user holds AI_ALLOW_PROVIDER_USER_KEY (may keep their own
+ * key) unless `canKeepOwnKey` is false: the "without the role" tests below cover that.
+ */
+const makeSdk = (isAdmin: boolean, canKeepOwnKey = true): MockSDKWithRoles => ({
   ...createMockReactorySDK(),
-  hasRole: jest.fn((roles: string[]) => isAdmin && roles.includes('ADMIN')),
+  hasRole: jest.fn((roles: string[]) =>
+    (isAdmin && roles.includes('ADMIN')) || (canKeepOwnKey && roles.includes('AI_ALLOW_PROVIDER_USER_KEY'))
+  ),
 });
 
 const asSdk = (sdk: MockSDKWithRoles) => sdk as unknown as Reactory.Client.ReactorySDK;
 
-const makeReactory = (isAdmin: boolean) => asSdk(makeSdk(isAdmin));
+const makeReactory = (isAdmin: boolean, canKeepOwnKey = true) => asSdk(makeSdk(isAdmin, canKeepOwnKey));
 
 const apiKeyProvider: Provider = {
   id: 'openai',
@@ -538,6 +544,81 @@ describe('ProviderConfigDialog', () => {
     it('disables this chat only without a chat session', () => {
       renderDialog({ chatSessionId: undefined });
       expect(screen.getByLabelText('This chat only (stored in this browser)')).toBeDisabled();
+    });
+
+    describe('without AI_ALLOW_PROVIDER_USER_KEY', () => {
+      it('hides my account, defaults to this chat only and explains how to keep a key', () => {
+        renderDialog({ reactory: makeReactory(false, false) });
+        expect(screen.queryByLabelText('My account')).not.toBeInTheDocument();
+        expect(screen.getByLabelText('This chat only (stored in this browser)')).toBeChecked();
+        expect(screen.queryByText('Use as my default provider')).not.toBeInTheDocument();
+        expect(screen.getByText(/ask an administrator for the AI_ALLOW_PROVIDER_USER_KEY role/)).toBeInTheDocument();
+      });
+
+      it('says when the app key is in use', () => {
+        renderDialog({
+          reactory: makeReactory(false, false),
+          authStatus: { provider: 'openai', configured: false, isDefault: false, isAppDefault: true },
+        });
+        expect(screen.getByText(/uses the key an administrator set for this app/)).toBeInTheDocument();
+      });
+
+      it('still lets an admin set the app key from the chat', async () => {
+        const { props } = renderDialog({ reactory: makeReactory(true, false) });
+        expect(screen.queryByLabelText('My account')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByLabelText('Everyone in this app'));
+        fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-app-key-123456' } });
+        fireEvent.change(screen.getByLabelText('Deployment Name'), { target: { value: 'dep' } });
+        await act(async () => {
+          fireEvent.click(saveButton());
+        });
+        expect(props.onSave).toHaveBeenCalledWith(expect.objectContaining({ setAsAppDefault: true }));
+      });
+
+      it('cannot save anywhere without a chat session or admin rights', () => {
+        renderDialog({ reactory: makeReactory(false, false), chatSessionId: undefined });
+        fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-some-key-123456' } });
+        fireEvent.change(screen.getByLabelText('Deployment Name'), { target: { value: 'dep' } });
+        expect(saveButton()).toBeDisabled();
+      });
+    });
+
+    describe('app mode (admin provider screen)', () => {
+      const appStatus = {
+        provider: 'openai',
+        configured: true,
+        isDefault: false,
+        isAppDefault: true,
+        maskedKeyHint: 'sk-…7890',
+        storedSecretFields: ['apiKey'],
+        fieldValues: { deploymentName: 'gpt-4o-dep' },
+      };
+
+      it('offers no scope choice, explains the app key, and saves through onSaveApp only', async () => {
+        const onSaveApp = jest.fn().mockResolvedValue(undefined);
+        const { props } = renderDialog({ mode: 'app', onSaveApp, authStatus: appStatus, reactory: makeReactory(true, false) });
+        expect(screen.queryByText('Applies to')).not.toBeInTheDocument();
+        expect(screen.getByText(/used by everyone in this app who has no key of their own/)).toBeInTheDocument();
+        expect(screen.getByText('Stored: sk-…7890. Leave blank to keep it.')).toBeInTheDocument();
+        expect(screen.getByLabelText('Deployment Name')).toHaveValue('gpt-4o-dep');
+
+        await act(async () => {
+          fireEvent.click(saveButton());
+        });
+        // The stored key is left out (kept on the server); a blank endpoint is sent to clear it.
+        expect(onSaveApp).toHaveBeenCalledWith('openai', { deploymentName: 'gpt-4o-dep', endpoint: '' });
+        expect(props.onSave).not.toHaveBeenCalled();
+      });
+
+      it('removes the app key through onRemoveApp', async () => {
+        const onRemoveApp = jest.fn().mockResolvedValue(undefined);
+        const { props } = renderDialog({ mode: 'app', onSaveApp: jest.fn(), onRemoveApp, authStatus: appStatus, reactory: makeReactory(true) });
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Remove app key' }));
+        });
+        expect(onRemoveApp).toHaveBeenCalledWith('openai');
+        expect(props.onRevert).not.toHaveBeenCalled();
+      });
     });
 
     it('saves this chat only to the browser, requires a typed key, and disables fields an override cannot carry', () => {
