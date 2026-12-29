@@ -239,3 +239,19 @@ describe('active language request propagation', () => {
     expect(reactory.graphqlMutation.mock.calls[0][1].message).toMatchObject({ language: 'de', languagePreference: { language: 'fr', scope: 'conversation' } });
   });
 });
+
+describe('confirmed model persistence contract', () => {
+  it.each([null, { __typename: 'ReactorErrorResponse', message: 'Denied' }, { __typename: 'ReactorErrorResponse' }, { __typename: 'ReactorChatState', id: 'other' }])('rejects %j', async value => {
+    const sdk = mockReactory();
+    sdk.graphqlMutation.mockResolvedValueOnce({ data: { ReactorSetChatModelProvider: value } });
+    const graph = useGraph({ reactory: sdk as any });
+    await expect(graph.setChatModelProvider('s', 'm', 'p')).rejects.toThrow(/Denied|not saved|did not confirm/);
+  });
+  it('returns the confirmed pair and token limit', async () => {
+    const sdk = mockReactory();
+    const value = { __typename: 'ReactorChatState', id: 's', modelId: 'm', providerId: 'p', maxTokens: 4096 };
+    sdk.graphqlMutation.mockResolvedValueOnce({ data: { ReactorSetChatModelProvider: value } });
+    await expect(useGraph({ reactory: sdk as any }).setChatModelProvider('s', 'm', 'p')).resolves.toEqual(value);
+    expect(sdk.graphqlMutation.mock.calls[0][1]).toEqual({ chatSessionId: 's', modelId: 'm', providerId: 'p' });
+  });
+});

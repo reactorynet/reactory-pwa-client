@@ -110,6 +110,7 @@ export default (props) => {
   const {
     providers,
     error: providersError,
+    loading: providersLoading,
     providerAuthStatuses,
     saveProviderAuth,
     removeProviderAuth,
@@ -360,6 +361,8 @@ export default (props) => {
     setChatState,
     modelOverride,
     setModelOverride,
+    ensureThinkingSession,
+    beginThinkingOperation,
     setMaxToolIterations,
     continueToolExecution,
     interruptExecution,
@@ -399,7 +402,7 @@ export default (props) => {
     return 0;
   }, [agentBusy, chatState?.history]);
 
-  // Derived chat activity status
+  // Agent/FAB activity only; UI busy also includes model/thinking writes.
   const chatStatusInfo = useChatStatus({
     busy: agentBusy,
     isStreaming,
@@ -2399,9 +2402,13 @@ export default (props) => {
               onToolExecute={onToolExecute}
               modelOverride={modelOverride}
               onModelChange={setModelOverride}
+              thinkingBusy={busy}
+              ensureThinkingSession={ensureThinkingSession}
+              beginThinkingOperation={beginThinkingOperation}
               personaModelId={selectedPersona?.modelId}
               personaProviderId={selectedPersona?.providerId}
               providers={providers}
+              providersLoading={providersLoading}
               providersError={providersError?.message}
               providerAuthStatuses={providerAuthStatuses}
               onProviderAuthSave={saveProviderAuth}
@@ -2637,6 +2644,7 @@ export default (props) => {
       {/* Persona agent toolwindow shortcut bar - Bottom Right */}
       <AgentToolWindowBar
         mainSize="medium"
+        // Agent activity indicator, not input/settings-operation availability.
         isBusy={agentBusy || isStreaming || chatStatusInfo.status !== 'idle'}
         statusColor={
           chatStatusInfo.status === 'thinking' ? '#00e5ff' :

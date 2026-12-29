@@ -94,10 +94,13 @@ const AUTH_STATUS_SIGN_IN_FIELDS = `
       sessionExpiresAt
 `;
 
+const THINKING_PROVIDER_FIELDS = PROVIDER_FIELDS.replace('thinking {', `thinking {
+  supported canDisable control levels budgetMin budgetMax budgetStep supportsAutoBudget defaultEnabled defaultBudget`);
+
 const GET_PROVIDERS = gql`
   query ReactorProviders {
     ReactorProviders {
-      ${PROVIDER_FIELDS}
+      ${THINKING_PROVIDER_FIELDS}
       ${PROVIDER_AUTH_METHOD_FIELDS}
     }
   }
@@ -254,6 +257,16 @@ export interface ModelSamplingSupport {
 }
 
 export interface ModelThinkingSupport {
+  supported?: boolean;
+  canDisable?: boolean;
+  control?: 'levels' | 'budget' | 'toggle' | 'none';
+  levels?: string[];
+  budgetMin?: number;
+  budgetMax?: number;
+  budgetStep?: number;
+  supportsAutoBudget?: boolean;
+  defaultEnabled?: boolean;
+  defaultBudget?: number;
   mode?: string;
   effort?: string;
   display?: string;
@@ -470,7 +483,7 @@ export const useProviders = () => {
   // Against a server without provider auth methods the full queries fail
   // validation; fall back to the fields it does serve so the chat keeps its
   // provider and model list (the new dialog then behaves as API key only).
-  const fullProviders = useQuery(GET_PROVIDERS);
+  const fullProviders = useQuery(GET_PROVIDERS, { fetchPolicy: 'cache-and-network' });
   const providersFallback = isUnknownFieldError(fullProviders.error);
   const legacyProviders = useQuery(GET_PROVIDERS_LEGACY, { skip: !providersFallback });
   const providersQuery = providersFallback ? legacyProviders : fullProviders;
