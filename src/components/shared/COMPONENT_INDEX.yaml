@@ -307,6 +307,12 @@ categories:
       description: "Styled currency display label"
       type: "component"
 
+    - name: "LinkifiedText"
+      path: "./LinkifiedText/"
+      description: "Plain text renderer that turns bare URLs (https://, www.) into clickable links opening in a new tab"
+      type: "component"
+      storybook: false
+
   # Utilities & Tools
   utilities:
     - name: "Loading"
