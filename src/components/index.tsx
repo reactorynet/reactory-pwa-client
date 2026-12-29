@@ -70,6 +70,7 @@ import DocumentUploadComponent from './shared/DocumentUploadComponents';
 import Cropper from './shared/image/Cropper';
 import ReactorChat from './shared/ReactorChat/ReactorChat';
 import { ReactorChatButton } from './shared/ReactorChat';
+import ProviderConfigDialog from './shared/ReactorChat/components/ProviderConfigDialog';
 import { NeuralGraphViewerComponentDefinition } from './shared/ReactorChat/components/NeuralGraphViewer';
 import PersonaAvatarRenderer from './shared/ReactorChat/components/PersonaAvatarRenderer';
 import { ShellWidget, WorkflowShellConsole, ChatShellTerminal, ChatShellConsole } from './shared/ReactorChat/components/Shell';
@@ -1084,6 +1085,16 @@ export const componentRegistery: ReactoryClientComponentRegistration[] = [
     component: ReactorChat,
     description: 'A chat interface component for the Reactor AI assistant with conversation management and messaging.',
     tags: ['chat', 'reactor', 'ai', 'conversation'],
+  },
+  // The provider credentials dialog, shared by the chat (mode "user") and the admin
+  // AI provider screen (mode "app", for the app-wide key).
+  {
+    nameSpace: 'reactor',
+    name: 'ProviderConfigDialog',
+    version: '1.0.0',
+    component: ProviderConfigDialog,
+    description: 'Dialog for AI provider credentials: a chat-only key, the user\'s own key (AI_ALLOW_PROVIDER_USER_KEY) or the app-wide key (ADMIN).',
+    tags: ['reactor', 'ai', 'provider', 'credentials'],
   },
   // reactor.NeuralBackground@1.0.0 — the interactive graph viewer for the chat
   // side panel. Runs the shared GraphExplorer engine in 3D so it has the same

@@ -11,7 +11,7 @@ import {
   ProviderTestResult,
   SaveProviderAuthInput,
 } from '../hooks/useProviders';
-import ProviderConfigDialog from './ProviderConfigDialog';
+import ProviderConfigDialog, { AI_ALLOW_PROVIDER_USER_KEY_ROLE } from './ProviderConfigDialog';
 import { useContentRender } from '@reactory/client-core/components/shared/hooks/useContentRender';
 import { arePanelPropsEqual, glassPanelSx } from '../utils';
 
@@ -545,8 +545,21 @@ const ToolsPanel: React.FC<ToolsPanelProps> = ({
       )}
       {providers.length > 0 && (
         <Box sx={{ mb: 3, p: 2, bgcolor: 'background.paper', borderRadius: 1, border: 1, borderColor: 'divider' }}>
-          <Typography variant="subtitle2" sx={{ mb: 1.5, fontWeight: 'bold' }}>
+          <Typography variant="subtitle2" sx={{ mb: 0.5, fontWeight: 'bold' }}>
             {il8n?.t('reactor.client.providers.auth.title', { defaultValue: 'Provider Authentication' })}
+          </Typography>
+          {/* Where keys come from, so a user who may not keep one knows what to do. */}
+          <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1.5 }}>
+            {reactory?.hasRole?.([AI_ALLOW_PROVIDER_USER_KEY_ROLE]) === true
+              ? il8n?.t('reactor.client.providers.auth.hint.panelOwnKey', {
+                defaultValue:
+                  'A key you save to your account takes priority. Without one, the key an administrator set for this app (App Default) is used, then the server\'s environment (Server).',
+              })
+              : il8n?.t('reactor.client.providers.auth.hint.panelAppKey', {
+                defaultValue:
+                  'Providers use the key an administrator set for this app (App Default), or the server\'s environment (Server). You can use your own key in a single chat. To keep one on your account, ask an administrator for the {{role}} role.',
+                role: AI_ALLOW_PROVIDER_USER_KEY_ROLE,
+              })}
           </Typography>
           {providers.map((provider) => {
             const authStatus = providerAuthStatuses.find(
