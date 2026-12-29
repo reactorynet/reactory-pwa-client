@@ -19,6 +19,7 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import TaskExecutionDialog from './TaskExecutionDialog';
 import { WorkflowTask } from '../types';
+import { LinkifiedText } from '../../../LinkifiedText';
 
 export interface UserTaskQueuePanelProps {
   tasks: WorkflowTask[];
@@ -105,9 +106,12 @@ export const UserTaskQueuePanel: React.FC<UserTaskQueuePanelProps> = ({
 
                   <ListItemText
                     primary={
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                        {task.title}
-                      </Typography>
+                      <LinkifiedText
+                        text={task.title}
+                        variant="body2"
+                        sx={{ fontWeight: 600 }}
+                        linkColor={mode === 'dark' ? 'info.light' : 'primary.main'}
+                      />
                     }
                     secondary={
                       <Box sx={{ display: 'flex', gap: 0.5, mt: 0.5, flexWrap: 'wrap', alignItems: 'center' }}>

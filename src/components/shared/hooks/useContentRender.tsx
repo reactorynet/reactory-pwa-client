@@ -17,6 +17,7 @@ import { MermaidDiagram } from '@reactory/client-core/components/shared/MermaidD
 import { useReactory } from '@reactory/client-core/api';
 import Reactory from '@reactorynet/reactory-core';
 import { ReactoryTag, splitReactoryTags, hasReactoryTags } from './reactoryTags';
+import { splitTextLinks } from '../../../utils/linkify';
 
 /**
  * Mermaid wrapper for zoom/pan/fullscreen diagrams.
@@ -289,117 +290,12 @@ export const replaceMathSymbols = (text: string): string => {
 };
 
 /**
- * URL auto-linking
- * ===============
- *
- * Content rendered by this hook comes from comments, tickets, articles and AI
- * messages. Authors paste bare URLs (`https://…`, `www.…`) far more often than
- * they write markdown links or `<a>` tags, so those URLs used to render as
- * inert text in both the markdown and the HTML pipelines.
- *
- * The helpers below detect URLs in *text* only and leave everything that is
- * already a link alone. They are shared by both pipelines:
- *
- *  - `splitTextLinks`   — pure tokeniser, used by the markdown plugin and the
- *                         HTML DOM walker.
- *  - `remarkAutoLink`  — remark/mdast transformer for `react-markdown`.
- *  - `linkifyHtml`     — DOM walker used on sanitized HTML before injection.
+ * URL auto-linking helpers live in `utils/linkify` so plain-text surfaces
+ * (e.g. the Workflow Task Queue) can reuse the same tokeniser without pulling
+ * in this renderer. Re-exported here to keep existing imports stable.
  */
-export interface TextLinkPart {
-  type: 'text' | 'link';
-  /** Literal text to display; for links this is the URL as authored. */
-  value: string;
-  /** Fully qualified destination (only set for `link` parts). */
-  href?: string;
-}
-
-/**
- * Bare URLs accepted by the auto-linker.
- *
- * `http(s)://` and `www.` are the two forms that are unambiguous in prose.
- * The character class stops at whitespace, markup delimiters and quotes so a
- * URL inside an attribute or a code span can never be picked up from here.
- */
-const URL_AUTOLINK_PATTERN = /(?:\bhttps?:\/\/|\bwww\.)[^\s<>"'`]+/gi;
-
-/**
- * Removes sentence punctuation and unbalanced closing brackets that the URL
- * character class happily swallows: `see https://example.com.` must link only
- * `https://example.com`, and `(https://example.com/a_(b))` must keep the inner
- * bracket pair while dropping the wrapper.
- */
-export const trimUrlToken = (raw: string): string => {
-  let url = raw || '';
-  for (;;) {
-    const before = url;
-    url = url.replace(/[.,;:!?*]+$/, '');
-
-    const last = url[url.length - 1];
-    const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
-    if (last && pairs[last]) {
-      const open = pairs[last];
-      const opened = url.split(open).length - 1;
-      const closed = url.split(last).length - 1;
-      if (closed > opened) url = url.slice(0, -1);
-    }
-
-    if (url === before) return url;
-  }
-};
-
-/**
- * Resolves a matched token to a usable href, or `null` when it is not a real
- * URL (e.g. a lone `https://`).
- */
-const resolveHref = (token: string): string | null => {
-  const href = /^www\./i.test(token) ? `https://${token}` : token;
-  try {
-    const parsed = new URL(href);
-    if (!parsed.hostname) return null;
-    return href;
-  } catch {
-    return null;
-  }
-};
-
-/**
- * Splits a plain-text run into literal text and link parts.
- *
- * Always returns at least one part for non-empty input, so callers can use
- * `parts.some(type === 'link')` to decide whether anything changed.
- */
-export const splitTextLinks = (text: string): TextLinkPart[] => {
-  if (!text) return [];
-
-  const parts: TextLinkPart[] = [];
-  const pattern = new RegExp(URL_AUTOLINK_PATTERN.source, 'gi');
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = pattern.exec(text)) !== null) {
-    const token = trimUrlToken(match[0]);
-    const href = resolveHref(token);
-
-    // Not a usable URL — leave the token in the surrounding text run.
-    if (!href || !token) continue;
-
-    if (match.index > lastIndex) {
-      parts.push({ type: 'text', value: text.slice(lastIndex, match.index) });
-    }
-
-    parts.push({ type: 'link', value: token, href });
-    lastIndex = match.index + token.length;
-    // Continue after the consumed token; any trimmed punctuation is treated as
-    // trailing text rather than being skipped or linked.
-    pattern.lastIndex = lastIndex;
-  }
-
-  if (lastIndex < text.length) {
-    parts.push({ type: 'text', value: text.slice(lastIndex) });
-  }
-
-  return parts.length > 0 ? parts : [{ type: 'text', value: text }];
-};
+export { splitTextLinks, trimUrlToken, hasTextLinks } from '../../../utils/linkify';
+export type { TextLinkPart } from '../../../utils/linkify';
 
 interface MarkdownNode {
   type?: string;
