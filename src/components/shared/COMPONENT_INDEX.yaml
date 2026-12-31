@@ -361,6 +361,13 @@ categories:
       description: "User profile display and management component"
       type: "component"
       
+    - name: "UserSecretWallet"
+      path: "./UserSecretWallet/"
+      description: "The signed-in user's secret wallet: lists their credentials (label, kind, host, last used, revoked) and adds, rotates and revokes them. Never displays a secret value. Registered as core.UserSecretWallet@1.0.0 (USER, ADMIN); shared by the git configuration screen and the chat side panel."
+      type: "component"
+      registration: "core.UserSecretWallet@1.0.0"
+      exports: ["UserSecretWallet", "SecretEditorDialog", "SecretRow"]
+      
     - name: "NotificationWidget"
       path: "./NotificationWidget/"
       description: "User notification display widget"
