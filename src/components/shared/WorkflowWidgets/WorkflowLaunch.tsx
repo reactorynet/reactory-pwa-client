@@ -10,9 +10,13 @@ import {
 } from '@mui/material';
 import PlayCircleIcon from '@mui/icons-material/PlayCircle';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import VisibilityIcon from '@mui/icons-material/Visibility';
 import { useReactory } from '@reactory/client-core/api';
 import { gql } from '@apollo/client';
+import {
+  fullWorkflowId,
+  graphqlErrorMessage,
+  thrownErrorMessage,
+} from '../WorkflowDesigner/WorkflowCommander/graphqlResult';
 
 export interface WorkflowLaunchProps {
   workflow: {
@@ -32,6 +36,7 @@ const START_WORKFLOW = gql`
       id
       status
       startTime
+      version
     }
   }
 `;
@@ -68,7 +73,8 @@ export const WorkflowLaunch: React.FC<WorkflowLaunchProps> = (props) => {
         return;
       }
 
-      const workflowId = `${workflow.nameSpace}.${workflow.name}@${workflow.version}`;
+      // The server starts a workflow by its full id and runs exactly that version.
+      const workflowId = fullWorkflowId(workflow);
 
       const response: any = await reactory.graphqlMutation(START_WORKFLOW, {
         workflowId,
@@ -79,27 +85,21 @@ export const WorkflowLaunch: React.FC<WorkflowLaunchProps> = (props) => {
         },
       });
 
-      if (response?.data?.startWorkflow) {
-        setResult(response.data.startWorkflow);
-        if (typeof reactory.createNotification === 'function') {
-          reactory.createNotification('Workflow started successfully', { type: 'success' });
-        }
-      } else {
-        throw new Error('Failed to start workflow');
+      const refused = graphqlErrorMessage(response);
+      if (refused || !response?.data?.startWorkflow) {
+        throw new Error(refused || 'The server did not start the workflow.');
+      }
+      setResult(response.data.startWorkflow);
+      if (typeof reactory.createNotification === 'function') {
+        reactory.createNotification('Workflow started successfully', { type: 'success' });
       }
     } catch (err: any) {
-      setError(err?.message || 'Failed to execute workflow');
+      setError(thrownErrorMessage(err, 'Failed to execute workflow'));
       if (typeof reactory.createNotification === 'function') {
         reactory.createNotification('Failed to start workflow', { type: 'error' });
       }
     } finally {
       setExecuting(false);
-    }
-  };
-
-  const viewInstance = () => {
-    if (result?.id && typeof reactory.navigation === 'function') {
-      reactory.navigation(`/workflows/instances/${result.id}`);
     }
   };
 
@@ -142,7 +142,10 @@ export const WorkflowLaunch: React.FC<WorkflowLaunchProps> = (props) => {
           Workflow ID
         </Typography>
         <Typography variant="body2" sx={{ fontFamily: 'monospace', fontWeight: 600 }}>
-          {workflow.nameSpace}.{workflow.name}@{workflow.version}
+          {fullWorkflowId(workflow)}
+        </Typography>
+        <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+          Runs version {workflow.version}
         </Typography>
       </Paper>
 
@@ -171,20 +174,12 @@ export const WorkflowLaunch: React.FC<WorkflowLaunchProps> = (props) => {
       )}
 
       {result && (
-        <Alert
-          severity="success"
-          sx={{ mb: 2 }}
-          action={
-            <Button color="inherit" size="small" onClick={viewInstance}>
-              View
-            </Button>
-          }
-        >
+        <Alert severity="success" sx={{ mb: 2 }}>
           <Typography variant="subtitle2">Workflow Started</Typography>
           <Typography variant="caption" sx={{
             display: "block"
           }}>
-            Instance ID: {result.id} • Status: {result.status}
+            Instance ID: {result.id} • Status: {result.status} • Version: {result.version || workflow.version}
           </Typography>
         </Alert>
       )}
@@ -200,15 +195,6 @@ export const WorkflowLaunch: React.FC<WorkflowLaunchProps> = (props) => {
           {executing ? 'Starting...' : 'Start Workflow'}
         </Button>
 
-        {result && (
-          <Button
-            variant="outlined"
-            startIcon={<VisibilityIcon />}
-            onClick={viewInstance}
-          >
-            View Instance
-          </Button>
-        )}
       </Box>
     </Box>
   );

@@ -16,6 +16,7 @@ import {
   Tab,
   TextField,
   InputAdornment,
+  Alert,
   Accordion,
   AccordionSummary,
   AccordionDetails,
@@ -39,6 +40,7 @@ import moment from 'moment';
 import { useReactory } from '@reactory/client-core/api';
 import { WorkflowInstanceSummary, WorkflowHistoryItem } from '../types';
 import { WorkflowInstanceInspector } from './WorkflowInstanceInspector';
+import { CommanderActionResult } from '../graphqlResult';
 
 export interface ActiveWorkflowsPanelProps {
   instances: WorkflowInstanceSummary[];
@@ -46,9 +48,18 @@ export interface ActiveWorkflowsPanelProps {
   initialTab?: number;
   loading: boolean;
   onRefresh: () => void;
-  onPause: (instanceId: string) => Promise<any>;
-  onResume: (instanceId: string) => Promise<any>;
-  onCancel: (instanceId: string) => Promise<any>;
+  onPause: (instanceId: string) => Promise<CommanderActionResult | void>;
+  onResume: (instanceId: string) => Promise<CommanderActionResult | void>;
+  onCancel: (instanceId: string) => Promise<CommanderActionResult | void>;
+  /** The server's message when it refused the list of runs. */
+  instancesError?: string | null;
+  /** The server's message when it refused the execution history. */
+  historyError?: string | null;
+  /**
+   * Whether the caller holds a role the server requires to pause, resume or
+   * cancel a run. Without one the controls are not shown.
+   */
+  canControlRuns?: boolean;
   mode?: string;
 }
 
@@ -70,10 +81,22 @@ export const ActiveWorkflowsPanel: React.FC<ActiveWorkflowsPanelProps> = ({
   onPause,
   onResume,
   onCancel,
+  instancesError = null,
+  historyError = null,
+  canControlRuns = false,
   mode = 'dark',
 }) => {
   const reactory = useReactory();
   const [tab, setTab] = useState(initialTab);
+  const [actionMessage, setActionMessage] = useState<{ severity: 'success' | 'error'; text: string } | null>(null);
+
+  const runAction = async (action: (id: string) => Promise<CommanderActionResult | void>, instanceId: string, done: string) => {
+    const result = await action(instanceId);
+    if (!result) return;
+    setActionMessage(result.success
+      ? { severity: 'success', text: result.message || done }
+      : { severity: 'error', text: result.message || 'The server refused the request.' });
+  };
   const [searchTerm, setSearchTerm] = useState('');
   const [inspectingInstanceId, setInspectingInstanceId] = useState<string | null>(null);
 
@@ -241,7 +264,14 @@ export const ActiveWorkflowsPanel: React.FC<ActiveWorkflowsPanelProps> = ({
       {/* Tab 0: Active Runs */}
       {tab === 0 && (
         <Box sx={{ flexGrow: 1, overflowY: 'auto', p: 1.5 }}>
-          {activeRuns.length === 0 ? (
+          {actionMessage && (
+            <Alert severity={actionMessage.severity} onClose={() => setActionMessage(null)} sx={{ mb: 1 }}>
+              {actionMessage.text}
+            </Alert>
+          )}
+          {instancesError ? (
+            <Alert severity="error" sx={{ mb: 1 }}>{instancesError}</Alert>
+          ) : activeRuns.length === 0 ? (
             <Box sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>
               <AccountTreeIcon sx={{ fontSize: 40, opacity: 0.4, mb: 1 }} />
               <Typography variant="body2">No active workflows currently running.</Typography>
@@ -321,12 +351,12 @@ export const ActiveWorkflowsPanel: React.FC<ActiveWorkflowsPanelProps> = ({
                             </IconButton>
                           </Tooltip>
 
-                          {isPaused ? (
+                          {canControlRuns && (isPaused ? (
                             <Tooltip title="Resume Execution">
                               <IconButton
                                 size="small"
                                 color="success"
-                                onClick={() => onResume(instance.id)}
+                                onClick={() => runAction(onResume, instance.id, 'Run resumed.')}
                               >
                                 <PlayCircleOutlineIcon fontSize="small" />
                               </IconButton>
@@ -336,22 +366,24 @@ export const ActiveWorkflowsPanel: React.FC<ActiveWorkflowsPanelProps> = ({
                               <IconButton
                                 size="small"
                                 color="warning"
-                                onClick={() => onPause(instance.id)}
+                                onClick={() => runAction(onPause, instance.id, 'Run paused.')}
                               >
                                 <PauseCircleOutlineIcon fontSize="small" />
                               </IconButton>
                             </Tooltip>
-                          )}
+                          ))}
 
-                          <Tooltip title="Cancel Execution">
-                            <IconButton
-                              size="small"
-                              color="error"
-                              onClick={() => onCancel(instance.id)}
-                            >
-                              <CancelOutlinedIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
+                          {canControlRuns && (
+                            <Tooltip title="Cancel Execution">
+                              <IconButton
+                                size="small"
+                                color="error"
+                                onClick={() => runAction(onCancel, instance.id, 'Run cancelled.')}
+                              >
+                                <CancelOutlinedIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          )}
                         </Box>
                       </ListItemSecondaryAction>
                     </ListItem>
@@ -383,7 +415,9 @@ export const ActiveWorkflowsPanel: React.FC<ActiveWorkflowsPanelProps> = ({
             }}
           />
 
-          {filteredGroups.length === 0 ? (
+          {historyError ? (
+            <Alert severity="error">{historyError}</Alert>
+          ) : filteredGroups.length === 0 ? (
             <Box sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>
               <HistoryIcon sx={{ fontSize: 40, opacity: 0.4, mb: 1 }} />
               <Typography variant="body2">No execution history found.</Typography>

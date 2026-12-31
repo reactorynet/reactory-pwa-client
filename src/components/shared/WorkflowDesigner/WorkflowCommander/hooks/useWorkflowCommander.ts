@@ -9,6 +9,14 @@ import {
   WorkflowHistoryItem,
   WorkflowScheduleItem,
 } from '../types';
+import {
+  CommanderActionResult,
+  WORKFLOW_RUN_CONTROL_ROLES,
+  WORKFLOW_SCHEDULE_LIST_ROLES,
+  callerHasRole,
+  graphqlErrorMessage,
+  thrownErrorMessage,
+} from '../graphqlResult';
 
 const DEFAULT_STORAGE_KEY = 'reactory_workflow_commander_pos';
 
@@ -169,7 +177,23 @@ export const useWorkflowCommander = ({
   const [activeInstances, setActiveInstances] = useState<WorkflowInstanceSummary[]>([]);
   const [historyInstances, setHistoryInstances] = useState<WorkflowHistoryItem[]>([]);
   const [schedules, setSchedules] = useState<WorkflowScheduleItem[]>([]);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [instancesLoading, setInstancesLoading] = useState<boolean>(false);
+  const [historyLoading, setHistoryLoading] = useState<boolean>(false);
+  const [schedulesLoading, setSchedulesLoading] = useState<boolean>(false);
+  // The server's message when it refused a list; null when the list loaded
+  // (an empty list is a normal answer, not an error).
+  const [instancesError, setInstancesError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [schedulesError, setSchedulesError] = useState<string | null>(null);
+
+  // What the caller may do, from the roles the server gave the signed-in user.
+  // The server decides in the end; these only keep controls it would refuse
+  // out of the way.
+  const canControlRuns = callerHasRole(reactory, WORKFLOW_RUN_CONTROL_ROLES);
+  const canListSchedules = callerHasRole(reactory, WORKFLOW_SCHEDULE_LIST_ROLES);
+  const schedulesUnavailableReason = canListSchedules
+    ? null
+    : 'Listing schedules needs the workflow administrator or workflow operator role.';
 
   // Active panel popup (e.g. 'tasks' | 'active_runs' | 'history' | 'schedules' | 'quick_launch' | null)
   const [activePanel, setActivePanel] = useState<string | null>(null);
@@ -195,98 +219,117 @@ export const useWorkflowCommander = ({
   const fetchActiveInstances = useCallback(async () => {
     if (!reactory?.graphqlQuery) return;
     try {
-      setLoading(true);
+      setInstancesLoading(true);
       const res: any = await reactory.graphqlQuery(GET_ACTIVE_INSTANCES, { limit: 20 });
-      if (res?.data?.workflowInstances?.instances) {
-        setActiveInstances(res.data.workflowInstances.instances);
-      }
-    } catch (e) {
-      // Non-critical
+      const refused = graphqlErrorMessage(res);
+      setInstancesError(refused);
+      setActiveInstances(res?.data?.workflowInstances?.instances ?? []);
+    } catch (e: any) {
+      setInstancesError(thrownErrorMessage(e, 'Could not load workflow runs.'));
     } finally {
-      setLoading(false);
+      setInstancesLoading(false);
     }
   }, [reactory]);
 
   const fetchHistoryInstances = useCallback(async () => {
     if (!reactory?.graphqlQuery) return;
     try {
-      setLoading(true);
+      setHistoryLoading(true);
       const res: any = await reactory.graphqlQuery(GET_WORKFLOW_HISTORY, { limit: 30 });
-      if (res?.data?.workflowExecutionHistory?.instances) {
-        setHistoryInstances(res.data.workflowExecutionHistory.instances);
-      }
-    } catch (e) {
-      // Non-critical
+      const refused = graphqlErrorMessage(res);
+      setHistoryError(refused);
+      setHistoryInstances(res?.data?.workflowExecutionHistory?.instances ?? []);
+    } catch (e: any) {
+      setHistoryError(thrownErrorMessage(e, 'Could not load workflow history.'));
     } finally {
-      setLoading(false);
+      setHistoryLoading(false);
     }
   }, [reactory]);
 
   const fetchSchedules = useCallback(async () => {
     if (!reactory?.graphqlQuery) return;
-    try {
-      setLoading(true);
-      const res: any = await reactory.graphqlQuery(GET_SCHEDULES, { limit: 50 });
-      if (res?.data?.workflowSchedules?.schedules) {
-        const mapped = res.data.workflowSchedules.schedules.map((s: any) => ({
-          id: s.id,
-          name: s.name || s.workflow?.id || 'Unnamed Schedule',
-          cronExpression: s.schedule?.cron || '',
-          enabled: s.enabled !== undefined ? s.enabled : (s.schedule?.enabled ?? true),
-          workflowId: s.workflow?.id || (s.workflow?.nameSpace ? `${s.workflow.nameSpace}.${s.workflow.name}@${s.workflow.version}` : ''),
-          nextExecutionTime: s.nextRun,
-          lastExecutionTime: s.lastRun,
-        }));
-        setSchedules(mapped);
-      }
-    } catch (e) {
-      // Non-critical
-    } finally {
-      setLoading(false);
+    if (!canListSchedules) {
+      // The server answers workflowSchedules only for these roles; asking would
+      // only bring back a refusal. The panel shows the reason instead.
+      setSchedules([]);
+      setSchedulesError(null);
+      return;
     }
-  }, [reactory]);
+    try {
+      setSchedulesLoading(true);
+      const res: any = await reactory.graphqlQuery(GET_SCHEDULES, { limit: 50 });
+      const refused = graphqlErrorMessage(res);
+      setSchedulesError(refused);
+      const list = res?.data?.workflowSchedules?.schedules ?? [];
+      setSchedules(list.map((s: any) => ({
+        id: s.id,
+        name: s.name || s.workflow?.id || 'Unnamed Schedule',
+        cronExpression: s.schedule?.cron || '',
+        enabled: s.enabled !== undefined && s.enabled !== null ? s.enabled : (s.schedule?.enabled ?? true),
+        workflowId: s.workflow?.id || (s.workflow?.nameSpace ? `${s.workflow.nameSpace}.${s.workflow.name}@${s.workflow.version}` : ''),
+        nextExecutionTime: s.nextRun,
+        lastExecutionTime: s.lastRun,
+      })));
+    } catch (e: any) {
+      setSchedulesError(thrownErrorMessage(e, 'Could not load workflow schedules.'));
+    } finally {
+      setSchedulesLoading(false);
+    }
+  }, [reactory, canListSchedules]);
 
-  const deleteSchedule = useCallback(
-    async (scheduleId: string) => {
-      if (!reactory?.graphqlMutation) return;
-      const res: any = await reactory.graphqlMutation(DELETE_SCHEDULE, { scheduleId });
-      setSchedules((prev) => prev.filter((s) => s.id !== scheduleId));
-      return res?.data?.deleteWorkflowSchedule;
+  /**
+   * Runs an operation that answers WorkflowOperationResult and reports what the
+   * server said: its refusal message, its own message, or success.
+   */
+  const runOperation = useCallback(
+    async (document: any, variables: Record<string, any>, field: string, fallback: string): Promise<CommanderActionResult> => {
+      if (!reactory?.graphqlMutation) return { success: false, message: fallback };
+      try {
+        const res: any = await reactory.graphqlMutation(document, variables);
+        const refused = graphqlErrorMessage(res);
+        if (refused) return { success: false, message: refused };
+        const op = res?.data?.[field];
+        if (op?.success) return { success: true, message: op.message ?? null };
+        return { success: false, message: op?.message || fallback };
+      } catch (e: any) {
+        return { success: false, message: thrownErrorMessage(e, fallback) };
+      }
     },
     [reactory]
   );
 
-  const pauseInstance = useCallback(
-    async (instanceId: string) => {
-      if (!reactory?.graphqlMutation) return;
-      const res: any = await reactory.graphqlMutation(PAUSE_INSTANCE, { instanceId });
+  const deleteSchedule = useCallback(
+    async (scheduleId: string): Promise<CommanderActionResult> => {
+      const result = await runOperation(DELETE_SCHEDULE, { scheduleId }, 'deleteWorkflowSchedule', 'Could not delete the schedule.');
+      if (result.success) setSchedules((prev) => prev.filter((s) => s.id !== scheduleId));
+      return result;
+    },
+    [runOperation]
+  );
+
+  const controlRun = useCallback(
+    async (document: any, field: string, instanceId: string, fallback: string): Promise<CommanderActionResult> => {
+      const result = await runOperation(document, { instanceId }, field, fallback);
       fetchActiveInstances();
       fetchHistoryInstances();
-      return res?.data?.pauseWorkflowInstance;
+      return result;
     },
-    [reactory, fetchActiveInstances, fetchHistoryInstances]
+    [runOperation, fetchActiveInstances, fetchHistoryInstances]
+  );
+
+  const pauseInstance = useCallback(
+    (instanceId: string) => controlRun(PAUSE_INSTANCE, 'pauseWorkflowInstance', instanceId, 'Could not pause the run.'),
+    [controlRun]
   );
 
   const resumeInstance = useCallback(
-    async (instanceId: string) => {
-      if (!reactory?.graphqlMutation) return;
-      const res: any = await reactory.graphqlMutation(RESUME_INSTANCE, { instanceId });
-      fetchActiveInstances();
-      fetchHistoryInstances();
-      return res?.data?.resumeWorkflowInstance;
-    },
-    [reactory, fetchActiveInstances, fetchHistoryInstances]
+    (instanceId: string) => controlRun(RESUME_INSTANCE, 'resumeWorkflowInstance', instanceId, 'Could not resume the run.'),
+    [controlRun]
   );
 
   const cancelInstance = useCallback(
-    async (instanceId: string) => {
-      if (!reactory?.graphqlMutation) return;
-      const res: any = await reactory.graphqlMutation(CANCEL_INSTANCE, { instanceId });
-      fetchActiveInstances();
-      fetchHistoryInstances();
-      return res?.data?.cancelWorkflowInstance;
-    },
-    [reactory, fetchActiveInstances, fetchHistoryInstances]
+    (instanceId: string) => controlRun(CANCEL_INSTANCE, 'cancelWorkflowInstance', instanceId, 'Could not cancel the run.'),
+    [controlRun]
   );
 
   useEffect(() => {
@@ -324,7 +367,16 @@ export const useWorkflowCommander = ({
     activeInstances,
     historyInstances,
     schedules,
-    loading,
+    loading: instancesLoading || historyLoading || schedulesLoading,
+    instancesLoading,
+    historyLoading,
+    schedulesLoading,
+    instancesError,
+    historyError,
+    schedulesError,
+    schedulesUnavailableReason,
+    canControlRuns,
+    canListSchedules,
     activePanel,
     setActivePanel,
     deleteSchedule,

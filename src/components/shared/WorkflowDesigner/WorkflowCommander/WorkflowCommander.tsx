@@ -57,7 +57,14 @@ export const WorkflowCommander: React.FC<WorkflowCommanderProps> = ({
     activeInstances,
     historyInstances,
     schedules,
-    loading: commanderLoading,
+    instancesLoading,
+    historyLoading,
+    schedulesLoading,
+    instancesError,
+    historyError,
+    schedulesError,
+    schedulesUnavailableReason,
+    canControlRuns,
     activePanel,
     setActivePanel,
     deleteSchedule,
@@ -71,6 +78,7 @@ export const WorkflowCommander: React.FC<WorkflowCommanderProps> = ({
   const {
     tasks,
     loading: tasksLoading,
+    error: tasksError,
     refresh: refreshTasks,
     completeTask,
     pendingCount,
@@ -357,6 +365,7 @@ export const WorkflowCommander: React.FC<WorkflowCommanderProps> = ({
           <UserTaskQueuePanel
             tasks={tasks}
             loading={tasksLoading}
+            error={tasksError}
             onRefresh={refreshTasks}
             onCompleteTask={handleCompleteTask}
             mode={mode}
@@ -393,7 +402,10 @@ export const WorkflowCommander: React.FC<WorkflowCommanderProps> = ({
             instances={activeInstances}
             historyInstances={historyInstances}
             initialTab={activePanel === 'history' ? 1 : 0}
-            loading={commanderLoading}
+            loading={instancesLoading || historyLoading}
+            instancesError={instancesError}
+            historyError={historyError}
+            canControlRuns={canControlRuns}
             onRefresh={refreshInstances}
             onPause={pauseInstance}
             onResume={resumeInstance}
@@ -430,7 +442,9 @@ export const WorkflowCommander: React.FC<WorkflowCommanderProps> = ({
         <DialogContent sx={{ p: 0 }}>
           <WorkflowScheduleManager
             schedules={schedules}
-            loading={commanderLoading}
+            loading={schedulesLoading}
+            error={schedulesError}
+            unavailableReason={schedulesUnavailableReason}
             onRefresh={() => {
               refreshSchedules();
               if (onScheduleChanged) onScheduleChanged();

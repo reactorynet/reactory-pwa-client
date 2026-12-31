@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useReactory } from '@reactory/client-core/api';
 import { gql } from '@apollo/client';
 import { WorkflowTask } from '../types';
+import { graphqlErrorMessage, thrownErrorMessage } from '../graphqlResult';
 
 const GET_USER_WORKFLOW_TASKS = gql`
   query GetUserWorkflowTasks($workflowId: String, $instanceId: String, $status: String) {
@@ -78,11 +79,13 @@ export const useWorkflowTasks = (options: UseWorkflowTasksOptions = {}) => {
         instanceId: options.instanceId,
       });
 
+      const refused = graphqlErrorMessage(response);
+      if (refused) setError(refused);
       if (response?.data?.userWorkflowTasks) {
         setTasks(response.data.userWorkflowTasks);
       }
     } catch (err: any) {
-      setError(err?.message || 'Failed to load workflow tasks');
+      setError(thrownErrorMessage(err, 'Failed to load workflow tasks'));
     } finally {
       setLoading(false);
     }
@@ -99,9 +102,15 @@ export const useWorkflowTasks = (options: UseWorkflowTasksOptions = {}) => {
         resultData,
       });
 
+      // A refused completion resolves with errors: report it, keep the task.
+      const refused = graphqlErrorMessage(res);
+      const outcome = res?.data?.completeWorkflowTask;
+      if (refused) throw new Error(refused);
+      if (outcome && outcome.success === false) throw new Error(outcome.message || 'The task was not completed.');
+
       // Update local task state immediately
       setTasks((prev) => prev.filter((t) => t.id !== taskId));
-      return res?.data?.completeWorkflowTask;
+      return outcome;
     },
     [reactory]
   );

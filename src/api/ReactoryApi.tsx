@@ -1350,6 +1350,8 @@ class ReactoryApi extends EventEmitter implements Reactory.Client.IReactoryApi {
     });
   }
 
+  // The error logs of graphqlMutation and graphqlQuery leave the variables out:
+  // they can hold schedule properties, run inputs or other values a user typed.
   graphqlMutation<T, V>(mutation,
     variables: V,
     options: any = { fetchPolicy: "no-cache", refresh: false },
@@ -1374,16 +1376,16 @@ class ReactoryApi extends EventEmitter implements Reactory.Client.IReactoryApi {
         const { graphQLErrors, networkError } = clientErr;
         if (graphQLErrors && graphQLErrors.length > 0) {
           graphQLErrors.forEach((error) => {
-            that.error(`GraphQL Error: ${error.message}`, { error, variables, options, mutation });
+            that.error(`GraphQL Error: ${error.message}`, { error, options, mutation });
           });
         }
         if (networkError) {
-          that.error(`Network Error: ${networkError.message}`, { networkError, variables, options, mutation });
+          that.error(`Network Error: ${networkError.message}`, { networkError, options, mutation });
 
           const { result, statusCode } = networkError;
 
           if (statusCode === 401 || statusCode === 403) {
-            that.log(`Unauthorized or Forbidden Error on mutation, triggering session expired logout`, { networkError, variables, options, mutation });
+            that.log(`Unauthorized or Forbidden Error on mutation, triggering session expired logout`, { networkError, options, mutation });
             that.logout(false, 'session_expired').catch((logoutErr) => {
               that.error('Error during session expired logout from mutation:', logoutErr);
             });
@@ -1435,7 +1437,7 @@ class ReactoryApi extends EventEmitter implements Reactory.Client.IReactoryApi {
                 //the client may not cater for these errors, so we can by default warn the user
                 //that the server reported an error - we should log and report the error
                 //to the server side error reporting and tracing.
-                that.error(`🚨 Server reported an internal error. This is should not occur, all errors need to be gracefully handled, with support info`, { error, variables, options, query, queryDefinition });              
+                that.error(`🚨 Server reported an internal error. This is should not occur, all errors need to be gracefully handled, with support info`, { error, options, query, queryDefinition });              
               }
             }
           }
@@ -1447,7 +1449,7 @@ class ReactoryApi extends EventEmitter implements Reactory.Client.IReactoryApi {
       if (networkError) {
         const { statusCode } = networkError;
         if (statusCode === 401 || statusCode === 403) {
-          that.log(`Unauthorized or Forbidden Error on query, triggering session expired logout`, { networkError, variables, options, query });
+          that.log(`Unauthorized or Forbidden Error on query, triggering session expired logout`, { networkError, options, query });
           that.logout(false, 'session_expired').catch((logoutErr) => {
             that.error('Error during session expired logout from query:', logoutErr);
           });
