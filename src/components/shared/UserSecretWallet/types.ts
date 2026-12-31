@@ -87,6 +87,12 @@ export interface SecretEditorDialogProps {
   /** Material module, when the caller already resolved one. */
   Material?: Reactory.Client.Web.IMaterialModule;
   defaultKind?: ReactorySecretKind;
+  /**
+   * Host prefilled for a host-scoped entry: the git configuration screen opens
+   * the editor for a remote's host, so the user does not retype it. Ignored in
+   * `rotate` mode, where the host is the entry's own.
+   */
+  defaultHost?: string;
   onClose: () => void;
   /** Called after a successful save so the list can refetch. */
   onSaved?: (key: string) => void;
