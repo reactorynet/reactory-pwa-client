@@ -14,7 +14,6 @@ import {
 } from './gitConfigHarness';
 
 const TOKEN = 'ghp_supersecrettokenvalue0123456789';
-const OTHER_TOKEN = 'ghp_secondtokenvalue0123456789';
 /** A remote URL the way a careless payload could carry it: with the token in it. */
 const RAW_REMOTE_URL = `https://${TOKEN}@github.com/acme/secret-repo.git`;
 

@@ -8,8 +8,13 @@ import {
 import { WP04_ERROR_CODES } from './wp04Schema';
 import type { Translate } from '../../UserSecretWallet/types';
 
-/** A translator that hands back the default string, like the app does without translations. */
-const translate: Translate = (key, defaultValue, params) => {
+/**
+ * A translator that hands back the default string, like the app does without
+ * translations loaded. The key is not used - nothing is translated, which is
+ * exactly the condition these tests exercise - so it is underscore-prefixed to
+ * say so.
+ */
+const translate: Translate = (_key, defaultValue, params) => {
   const replaced = String(defaultValue).replace(/{{\s*(\w+)\s*}}/g, (match, name: string) => {
     const value = (params as Record<string, unknown> | undefined)?.[name];
     return value === undefined || value === null ? match : String(value);
