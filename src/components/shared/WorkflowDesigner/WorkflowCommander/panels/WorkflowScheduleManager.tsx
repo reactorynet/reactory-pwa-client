@@ -109,10 +109,10 @@ export interface WorkflowScheduleManagerProps {
   /** The server's message when it refused the list. */
   error?: string | null;
   /**
-   * Set when the caller cannot list schedules at all; the panel shows this
-   * instead of a list. Creating a schedule stays available: the server decides.
+   * `all`: every schedule of the client (administrators and operators).
+   * `mine`: the caller's own schedules.
    */
-  unavailableReason?: string | null;
+  scope?: 'all' | 'mine';
   mode?: string;
 }
 
@@ -122,7 +122,7 @@ export const WorkflowScheduleManager: React.FC<WorkflowScheduleManagerProps> = (
   onRefresh,
   onDeleteSchedule,
   error: listError = null,
-  unavailableReason = null,
+  scope = 'all',
   mode = 'dark',
 }) => {
   const reactory = useReactory();
@@ -203,11 +203,9 @@ export const WorkflowScheduleManager: React.FC<WorkflowScheduleManagerProps> = (
       >
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-            Workflow Schedules
+            {scope === 'mine' ? 'My Schedules' : 'Workflow Schedules'}
           </Typography>
-          {!unavailableReason && (
-            <Chip size="small" label={schedules.length} color="default" sx={{ fontWeight: 700, height: 20 }} />
-          )}
+          <Chip size="small" label={schedules.length} color="default" sx={{ fontWeight: 700, height: 20 }} />
         </Box>
 
         <Box sx={{ display: 'flex', gap: 0.5 }}>
@@ -221,7 +219,7 @@ export const WorkflowScheduleManager: React.FC<WorkflowScheduleManagerProps> = (
           >
             New Schedule
           </Button>
-          <IconButton size="small" onClick={onRefresh} disabled={loading || !!unavailableReason} color="inherit">
+          <IconButton size="small" onClick={onRefresh} disabled={loading} color="inherit">
             {loading ? <CircularProgress size={16} /> : <RefreshIcon fontSize="small" />}
           </IconButton>
         </Box>
@@ -233,14 +231,12 @@ export const WorkflowScheduleManager: React.FC<WorkflowScheduleManagerProps> = (
             {actionMessage.text}
           </Alert>
         )}
-        {unavailableReason ? (
-          <Alert severity="info">{unavailableReason}</Alert>
-        ) : listError ? (
+        {listError ? (
           <Alert severity="error">{listError}</Alert>
         ) : schedules.length === 0 ? (
           <Box sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>
             <ScheduleIcon sx={{ fontSize: 40, opacity: 0.4, mb: 1 }} />
-            <Typography variant="body2">No scheduled workflows found.</Typography>
+            <Typography variant="body2">{scope === 'mine' ? 'You have no schedules.' : 'No scheduled workflows found.'}</Typography>
           </Box>
         ) : (
           <List dense disablePadding>

@@ -2374,7 +2374,9 @@
     "text=Execute Workflow",
     "text=Execution Parameters",
     "text=Quick Launch Workflow",
-    "text=Raw JSON"
+    "text=Raw JSON",
+    "text=Runs version",
+    "text=There are no workflows you can start."
   ],
   "components/shared/WorkflowDesigner/WorkflowCommander/panels/TaskExecutionDialog.tsx": [
     "attr:label=Comments / Input",
@@ -2425,12 +2427,16 @@
     "text=total"
   ],
   "components/shared/WorkflowDesigner/WorkflowCommander/panels/WorkflowScheduleManager.tsx": [
+    "attr:helperText=Optional. An IANA timezone such as UTC or Europe/London.",
     "attr:helperText=Standard 5-part cron syntax (e.g. '0 0 * * *' for midnight daily)",
+    "attr:helperText=nameSpace.name@version. A personal schedule given only nameSpace.name runs the newest version.",
     "attr:label=Cron Expression",
     "attr:label=Enable immediately",
     "attr:label=Schedule Name",
+    "attr:label=Timezone",
     "attr:label=Workflow ID / FQN",
     "attr:placeholder=Daily Invoice Processing",
+    "attr:placeholder=UTC",
     "attr:placeholder=core.WorkflowName@1.0.0",
     "attr:title=Delete Schedule",
     "text=Cancel",
@@ -2700,15 +2706,18 @@
   ],
   "components/shared/WorkflowWidgets/WorkflowLaunch.tsx": [
     "attr:placeholder={\\n \"key\": \"value\"\\n}",
+    "text=: runs version",
     "text=Execute this workflow with custom input parameters. The workflow will run asynchronously.",
     "text=Input Parameters (JSON)",
     "text=Instance ID:",
     "text=Launch Workflow",
+    "text=Runs version",
     "text=View",
     "text=View Instance",
     "text=Workflow ID",
     "text=Workflow Started",
-    "text=• Status:"
+    "text=• Status:",
+    "text=• Version:"
   ],
   "components/shared/WorkflowWidgets/WorkflowTaskApproval.tsx": [
     "attr:label=Awaiting Approval",

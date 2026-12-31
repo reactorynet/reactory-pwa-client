@@ -694,7 +694,6 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
 
   const zoomToSelectionBounds = useCallback((bounds) => {
     // Implementation for zooming to selection bounds
-    console.log('Zoom to selection:', bounds);
   }, []);
 
   // Handle step creation from library (via canvas drop)
@@ -1103,7 +1102,6 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
         try {
           // For now, let's use the load function from useWorkflowDesigner
           // In a real implementation, you'd fetch the file content from the backend
-          console.log('Loading workflow from file:', selectedFile);
 
           // Close the dialog
           setShowUserHomeFolderDialog(false);
@@ -1114,7 +1112,6 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
           // 2. Parse the JSON content
           // 3. Load it using the load() function
 
-          console.info(`Loading workflow from ${selectedFile.name}`, 'This feature will be implemented to load the actual file content');
 
         } catch (error) {
           console.error('Failed to load workflow', error);
@@ -1140,7 +1137,6 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
             // Load the workflow directly
             updateDefinition(workflowData);
             setShowUserHomeFolderDialog(false);
-            console.log(`Successfully loaded workflow: ${workflowData.name}`);
           } else {
             console.error('Invalid workflow file', 'The selected file does not appear to be a valid workflow definition');
           }

@@ -4,14 +4,18 @@
  *
  * The schema is the snapshot in `../__schema__/reactory-core.graphql`, written
  * by `yarn schema:sync <server checkout>` from the server's `.graphql` files.
- * The test fails when the snapshot is missing. To check the snapshot is still
- * current, set REACTORY_SCHEMA_SOURCE to a server checkout on the branch this
- * client is built against: the test then rebuilds the schema from it and fails
- * when the two differ.
+ * The test fails when the snapshot is missing.
+ *
+ * A stale snapshot is caught in one way only: set REACTORY_SCHEMA_SOURCE to a
+ * server checkout on the branch this client is built against, and the test
+ * rebuilds the schema from it and fails when the two differ. Without it that
+ * comparison is reported as skipped, by name, with a warning.
  */
 import fs from 'fs';
 import path from 'path';
 import { GraphQLSchema, lexicographicSortSchema, parse, printSchema, validate } from 'graphql';
+
+import apiGraphql from '../../../../api/graphql';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const serverSchema = require('../../../../../scripts/schema/serverSchema.js');
@@ -62,7 +66,15 @@ const documentsIn = (file: string): SentDocument[] => {
   return found;
 };
 
-const sentDocuments: SentDocument[] = SCREEN_ROOTS.flatMap(sourceFiles).flatMap(documentsIn);
+/**
+ * Workflow documents the client API sends for screens: the legacy start used
+ * by form commands whose id begins with "workflow". The rest of src/api is
+ * not a workflow screen and is not checked here.
+ */
+const apiDocuments: SentDocument[] = Object.entries((apiGraphql as any).mutations.System as Record<string, string>)
+  .map(([key, text]) => ({ where: `api/graphql/index.ts mutations.System.${key}`, text }));
+
+const sentDocuments: SentDocument[] = [...SCREEN_ROOTS.flatMap(sourceFiles).flatMap(documentsIn), ...apiDocuments];
 
 describe('workflow screens send only what the server schema has', () => {
   let schema: GraphQLSchema;
@@ -80,7 +92,7 @@ describe('workflow screens send only what the server schema has', () => {
     // A guard against a check that passes because it found nothing.
     expect(sentDocuments.length).toBeGreaterThanOrEqual(20);
     const operations = sentDocuments.map((doc) => doc.text);
-    for (const name of ['CreateWorkflowSchedule', 'StartWorkflow', 'GetWorkflowSchedules', 'GetActiveWorkflowInstances']) {
+    for (const name of ['CreateWorkflowSchedule', 'StartWorkflow', 'StartWorkflowLegacy', 'GetWorkflowSchedules', 'GetMyWorkflowSchedules', 'GetActiveWorkflowInstances']) {
       expect(operations.some((text) => text.includes(name))).toBe(true);
     }
   });
@@ -93,11 +105,21 @@ describe('workflow screens send only what the server schema has', () => {
   });
 
   const source = process.env.REACTORY_SCHEMA_SOURCE;
-  (source ? it : it.skip)('matches the schema of the server checkout in REACTORY_SCHEMA_SOURCE', () => {
-    const fromServer = serverSchema.buildServerCoreSdl(source);
-    const snapshot = printSchema(lexicographicSortSchema(serverSchema.loadSnapshotSchema()));
-    if (fromServer.trim() !== snapshot.trim()) {
-      throw new Error(`The schema snapshot differs from ${source}. Run: yarn schema:sync ${source}`);
-    }
-  });
+  if (source) {
+    it(`matches the schema of the server checkout in REACTORY_SCHEMA_SOURCE (${source})`, () => {
+      const fromServer = serverSchema.buildServerCoreSdl(source);
+      const snapshot = printSchema(lexicographicSortSchema(serverSchema.loadSnapshotSchema()));
+      if (fromServer.trim() !== snapshot.trim()) {
+        throw new Error(`The schema snapshot differs from ${source}. Run: yarn schema:sync ${source}`);
+      }
+    });
+  } else {
+    const notChecked = 'NOT CHECKED: the snapshot was not compared with a server checkout, so a stale snapshot would pass. '
+      + 'Set REACTORY_SCHEMA_SOURCE to a server checkout to compare.';
+    beforeAll(() => {
+      // eslint-disable-next-line no-console
+      console.warn(notChecked);
+    });
+    it.skip(notChecked, () => undefined);
+  }
 });

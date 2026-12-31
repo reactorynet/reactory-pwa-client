@@ -63,7 +63,7 @@ export const WorkflowCommander: React.FC<WorkflowCommanderProps> = ({
     instancesError,
     historyError,
     schedulesError,
-    schedulesUnavailableReason,
+    schedulesScope,
     canControlRuns,
     activePanel,
     setActivePanel,
@@ -444,7 +444,7 @@ export const WorkflowCommander: React.FC<WorkflowCommanderProps> = ({
             schedules={schedules}
             loading={schedulesLoading}
             error={schedulesError}
-            unavailableReason={schedulesUnavailableReason}
+            scope={schedulesScope}
             onRefresh={() => {
               refreshSchedules();
               if (onScheduleChanged) onScheduleChanged();

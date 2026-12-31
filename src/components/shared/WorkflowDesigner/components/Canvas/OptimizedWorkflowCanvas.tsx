@@ -233,9 +233,7 @@ export default function OptimizedWorkflowCanvas(props: WorkflowCanvasProps) {
     
     try {
       const dataString = event.dataTransfer.getData('application/json');
-      console.log('🎯 Drop - received data string:', dataString);
       const data = JSON.parse(dataString);
-      console.log('🎯 Drop - parsed data:', data);
       
       if (data.type === 'step' && data.stepDefinition && canvasRef.current) {
         const rect = canvasRef.current.getBoundingClientRect();
@@ -247,7 +245,6 @@ export default function OptimizedWorkflowCanvas(props: WorkflowCanvasProps) {
         const canvasPoint = screenToCanvas(screenPoint, viewport);
         
         // Call step creation callback
-        console.log('🎯 Drop - calling onStepCreate with:', data.stepDefinition, canvasPoint);
         onStepCreate(data.stepDefinition, canvasPoint);
       }
     } catch (error) {
@@ -308,11 +305,6 @@ export default function OptimizedWorkflowCanvas(props: WorkflowCanvasProps) {
   };
 
   // Performance logging (can be removed in production)
-  useEffectReact(() => {
-    if (optimization.optimizationLevel !== 'none') {
-      console.log(`🚀 Performance: ${optimization.optimizationLevel} optimization active. Showing ${optimization.visibleStepCount}/${optimization.totalSteps} steps`);
-    }
-  }, [optimization.optimizationLevel, optimization.visibleStepCount, optimization.totalSteps]);
 
   return (
     <Box

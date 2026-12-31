@@ -26,6 +26,7 @@ import { QuickLaunchDialog } from '../panels/QuickLaunchDialog';
 import { WorkflowInstanceInspector } from '../panels/WorkflowInstanceInspector';
 import { WorkflowScheduleManager, CREATE_SCHEDULE, toScheduleConfigInput } from '../panels/WorkflowScheduleManager';
 import { ActiveWorkflowsPanel } from '../panels/ActiveWorkflowsPanel';
+import { WorkflowLaunch } from '../../../WorkflowWidgets/WorkflowLaunch';
 /* eslint-enable import/first */
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -210,7 +211,7 @@ describe('New Schedule dialog', () => {
       }),
     });
     const onRefresh = jest.fn();
-    render(<WorkflowScheduleManager schedules={[]} loading={false} onRefresh={onRefresh} onDeleteSchedule={jest.fn()} unavailableReason="Listing schedules needs the workflow administrator or workflow operator role." />);
+    render(<WorkflowScheduleManager schedules={[]} loading={false} onRefresh={onRefresh} onDeleteSchedule={jest.fn()} scope="mine" />);
 
     await fillAndCreate({ name: 'Every night', workflowId: 'core.Nightly@2.1.0', cron: '30 1 * * *', timezone: 'UTC' });
 
@@ -247,30 +248,73 @@ describe('New Schedule dialog', () => {
     expect(config.workflow.id).toBe(workflowId);
   });
 
-  it('shows why the list is not shown instead of an empty list', () => {
+  it('shows the caller\'s own schedules under "My Schedules", with an empty state', () => {
     mockReactory = commanderReactory(NO_WORKFLOW_ROLE);
-    render(<WorkflowScheduleManager schedules={[]} loading={false} onRefresh={jest.fn()} onDeleteSchedule={jest.fn()} unavailableReason="Listing schedules needs the workflow administrator or workflow operator role." />);
-    expect(screen.getByText(/Listing schedules needs/)).toBeInTheDocument();
-    expect(screen.queryByText('No scheduled workflows found.')).not.toBeInTheDocument();
+    render(<WorkflowScheduleManager schedules={[]} loading={false} onRefresh={jest.fn()} onDeleteSchedule={jest.fn()} scope="mine" />);
+    expect(screen.getByText('My Schedules')).toBeInTheDocument();
+    expect(screen.getByText('You have no schedules.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /New Schedule/i })).toBeInTheDocument();
   });
 });
 
+describe('Launch widget with a custom input form', () => {
+  const workflow = { nameSpace: 'core', name: 'Nightly', version: '2.1.0' };
+  const CustomForm = ({ onSubmit }: any) => <button type="button" onClick={() => onSubmit({ region: 'north' })}>Submit custom form</button>;
+
+  it('starts the run with the form\'s data and shows the version', async () => {
+    mockReactory = commanderReactory(NO_WORKFLOW_ROLE, {
+      StartWorkflow: answered('startWorkflow', { id: 'run-5', status: 'RUNNING', startTime: null, version: '2.1.0' }),
+    });
+    mockReactory.getComponent.mockReturnValue(CustomForm);
+    render(<WorkflowLaunch workflow={workflow} />);
+    expect(screen.getByText(/runs version 2\.1\.0/)).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Submit custom form' }));
+    });
+    expect(mockReactory.variablesOf('StartWorkflow')).toMatchObject({ workflowId: 'core.Nightly@2.1.0', input: { input: { region: 'north' } } });
+    expect(await screen.findByText(/Version: 2\.1\.0/)).toBeInTheDocument();
+  });
+
+  it('shows the server message when the start is refused', async () => {
+    mockReactory = commanderReactory(NO_WORKFLOW_ROLE, {
+      StartWorkflow: refused('startWorkflow', 'Workflow not registered: id="core.Nightly@2.1.0" version="2.1.0"'),
+    });
+    mockReactory.getComponent.mockReturnValue(CustomForm);
+    render(<WorkflowLaunch workflow={workflow} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Submit custom form' }));
+    });
+    expect(await screen.findByText(/Workflow not registered/)).toBeInTheDocument();
+  });
+});
+
 describe('No screen writes run data to the console', () => {
-  it('has no console call in the Commander, its panels or the launch widget', () => {
-    const files = [
-      '../hooks/useWorkflowCommander.ts',
-      '../hooks/useWorkflowTasks.ts',
-      '../panels/ActiveWorkflowsPanel.tsx',
-      '../panels/QuickLaunchDialog.tsx',
-      '../panels/TaskExecutionDialog.tsx',
-      '../panels/UserTaskQueuePanel.tsx',
-      '../panels/WorkflowInstanceInspector.tsx',
-      '../panels/WorkflowScheduleManager.tsx',
-      '../../../WorkflowWidgets/WorkflowLaunch.tsx',
-    ].map((file) => path.join(__dirname, file));
-    for (const file of files) {
-      expect([file, /\bconsole\.(log|info|debug|warn|error)\(/.test(fs.readFileSync(file, 'utf8'))]).toEqual([file, false]);
-    }
+  // Every source file of the workflow screens, and the form data manager the
+  // server-defined workflow forms load their data through. Sample and example
+  // files that no screen runs are left out.
+  const SRC = path.resolve(__dirname, '../../../../..');
+  const roots = [
+    path.join(SRC, 'components/shared/WorkflowDesigner'),
+    path.join(SRC, 'components/shared/WorkflowWidgets'),
+  ];
+  const notAScreen = /(__tests__|__schema__|[\\/]examples[\\/]|debug-steps\.ts$|Steps[\\/]examples\.ts$|RenderingSystemExample\.ts$|\.(test|spec)\.tsx?$)/;
+  const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return walk(full);
+    return /\.(ts|tsx)$/.test(entry.name) ? [full] : [];
+  });
+  const files = [
+    ...roots.flatMap(walk).filter((file) => !notAScreen.test(file)),
+    path.join(SRC, 'components/reactory/ReactoryForm/DataManagers/useGraphQLDataManager.ts'),
+  ];
+
+  it('scans the screens', () => {
+    expect(files.length).toBeGreaterThan(50);
+  });
+
+  // console.warn and console.error remain for failures; they pass messages
+  // and error objects only.
+  it.each(files.map((file) => [path.relative(SRC, file), file]))('%s has no console.log, info or debug', (_name, file) => {
+    expect(fs.readFileSync(file, 'utf8')).not.toMatch(/\bconsole\.(log|info|debug)\(/);
   });
 });

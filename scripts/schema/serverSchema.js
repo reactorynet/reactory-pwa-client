@@ -11,7 +11,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { buildSchema, lexicographicSortSchema, printSchema } = require('graphql');
+const { Kind, buildASTSchema, buildSchema, lexicographicSortSchema, parse, printSchema } = require('graphql');
 
 const SNAPSHOT_PATH = path.join(
   __dirname,
@@ -40,18 +40,75 @@ const coreTypeFileNames = (serverRoot) => {
   return names;
 };
 
+/** A repeated type definition becomes an extension of the first one. */
+const EXTENSION_KIND = {
+  [Kind.OBJECT_TYPE_DEFINITION]: Kind.OBJECT_TYPE_EXTENSION,
+  [Kind.INTERFACE_TYPE_DEFINITION]: Kind.INTERFACE_TYPE_EXTENSION,
+  [Kind.INPUT_OBJECT_TYPE_DEFINITION]: Kind.INPUT_OBJECT_TYPE_EXTENSION,
+  [Kind.ENUM_TYPE_DEFINITION]: Kind.ENUM_TYPE_EXTENSION,
+  [Kind.UNION_TYPE_DEFINITION]: Kind.UNION_TYPE_EXTENSION,
+  [Kind.SCALAR_TYPE_DEFINITION]: Kind.SCALAR_TYPE_EXTENSION,
+};
+const MEMBERS = { fields: 'name', values: 'name', types: 'name' };
+
+/**
+ * Merges SDL documents the way the server's makeExecutableSchema does: a
+ * type declared in more than one file (several files declare `type Query`)
+ * is one type with the members of all of them, the first declaration's
+ * description kept, and a member declared twice kept once.
+ */
+const mergeTypeDefs = (sources) => {
+  const seenTypes = new Set();
+  const seenMembers = new Map(); // type name -> Set of member names
+  const seenDirectives = new Set();
+  const definitions = [];
+  for (const source of sources) {
+    for (const definition of parse(source).definitions) {
+      if (definition.kind === Kind.DIRECTIVE_DEFINITION) {
+        if (seenDirectives.has(definition.name.value)) continue;
+        seenDirectives.add(definition.name.value);
+        definitions.push(definition);
+        continue;
+      }
+      const name = definition.name && definition.name.value;
+      if (!name || !(definition.kind in EXTENSION_KIND || Object.values(EXTENSION_KIND).includes(definition.kind))) {
+        definitions.push(definition);
+        continue;
+      }
+      const members = seenMembers.get(name) || new Set();
+      seenMembers.set(name, members);
+      const merged = { ...definition };
+      for (const key of Object.keys(MEMBERS)) {
+        if (!Array.isArray(definition[key])) continue;
+        merged[key] = definition[key].filter((member) => {
+          const memberName = member.name ? member.name.value : undefined;
+          if (memberName === undefined || members.has(`${key}:${memberName}`)) return false;
+          members.add(`${key}:${memberName}`);
+          return true;
+        });
+      }
+      if (definition.kind in EXTENSION_KIND) {
+        if (seenTypes.has(name)) {
+          merged.kind = EXTENSION_KIND[definition.kind];
+          delete merged.description;
+        } else {
+          seenTypes.add(name);
+        }
+      }
+      definitions.push(merged);
+    }
+  }
+  return { kind: Kind.DOCUMENT, definitions };
+};
+
 /**
  * The core schema of the server checkout at `serverRoot`, printed in a stable
- * order. Merged with makeExecutableSchema, as the server merges it: several
- * files declare `type Query` or `type Mutation` rather than extending them.
+ * order, built with `graphql` alone.
  */
 const buildServerCoreSdl = (serverRoot) => {
-  // Loaded here, not at the top: only the sync and the comparison need it.
-  // eslint-disable-next-line global-require
-  const { makeExecutableSchema } = require('@graphql-tools/schema');
   const typesDir = path.join(serverRoot, CORE_TYPES_DIR);
   const sources = coreTypeFileNames(serverRoot).map((name) => fs.readFileSync(path.join(typesDir, `${name}.graphql`), 'utf8'));
-  const schema = makeExecutableSchema({ typeDefs: [ROOT_TYPES, ...sources] });
+  const schema = buildASTSchema(mergeTypeDefs([ROOT_TYPES, ...sources]));
   return printSchema(lexicographicSortSchema(schema));
 };
 
@@ -74,6 +131,7 @@ module.exports = {
   SNAPSHOT_PATH,
   buildServerCoreSdl,
   coreTypeFileNames,
+  mergeTypeDefs,
   loadSnapshotSchema,
   readSnapshotSdl,
 };

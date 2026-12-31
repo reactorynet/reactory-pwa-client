@@ -19,6 +19,7 @@ const emptyLists = {
   GetActiveWorkflowInstances: answered('workflowInstances', { instances: [], pagination: { total: 0, page: 1, limit: 20 } }),
   GetWorkflowExecutionHistory: answered('workflowExecutionHistory', { instances: [], pagination: { total: 0, page: 1, limit: 30, pages: 0 } }),
   GetWorkflowSchedules: answered('workflowSchedules', { schedules: [], pagination: { total: 0, page: 1, limit: 50 } }),
+  GetMyWorkflowSchedules: answered('myWorkflowSchedules', { schedules: [], pagination: { total: 0, page: 1, limit: 50 } }),
 };
 
 const settle = async (result: { current: ReturnType<typeof useWorkflowCommander> }) => {
@@ -37,9 +38,13 @@ describe('useWorkflowCommander under the access rules', () => {
     expect(result.current.historyInstances).toEqual([]);
     expect(result.current.instancesError).toBeNull();
     expect(result.current.historyError).toBeNull();
-    // The server answers workflowSchedules only for administrators and operators.
+    // The server answers workflowSchedules only for administrators and
+    // operators; anyone else gets their own schedules.
     expect(mockReactory.sent()).not.toContain('GetWorkflowSchedules');
-    expect(result.current.schedulesUnavailableReason).toMatch(/workflow administrator or workflow operator/);
+    expect(mockReactory.sent()).toContain('GetMyWorkflowSchedules');
+    expect(result.current.schedulesScope).toBe('mine');
+    expect(result.current.schedules).toEqual([]);
+    expect(result.current.schedulesError).toBeNull();
     expect(result.current.canControlRuns).toBe(false);
   });
 
@@ -51,7 +56,8 @@ describe('useWorkflowCommander under the access rules', () => {
     expect(mockReactory.sent()).toContain('GetWorkflowSchedules');
     expect(result.current.schedules).toEqual([]);
     expect(result.current.schedulesError).toBeNull();
-    expect(result.current.schedulesUnavailableReason).toBeNull();
+    expect(result.current.schedulesScope).toBe('all');
+    expect(mockReactory.sent()).not.toContain('GetMyWorkflowSchedules');
     expect(result.current.canControlRuns).toBe(true);
   });
 
@@ -98,6 +104,28 @@ describe('useWorkflowCommander under the access rules', () => {
       outcome = await result.current.cancelInstance('run-1');
     });
     expect(outcome).toEqual({ success: false, message: 'Workflow instance not found' });
+  });
+
+  it('lets a user without a workflow role see and delete their own schedule', async () => {
+    mockReactory = commanderReactory(NO_WORKFLOW_ROLE, {
+      ...emptyLists,
+      GetMyWorkflowSchedules: answered('myWorkflowSchedules', {
+        schedules: [{ id: 'db:7', name: 'Mine', schedule: { cron: '0 1 * * *', enabled: true }, enabled: true, workflow: { id: 'core.Nightly@1.0.0' } }],
+        pagination: { total: 1, page: 1, limit: 50 },
+      }),
+      DeleteWorkflowSchedule: answered('deleteWorkflowSchedule', { success: true, message: 'Schedule deleted' }),
+    });
+    const { result } = renderHook(() => useWorkflowCommander());
+    await settle(result);
+    expect(result.current.schedules.map((s) => s.id)).toEqual(['db:7']);
+
+    let outcome: any;
+    await act(async () => {
+      outcome = await result.current.deleteSchedule('db:7');
+    });
+    expect(outcome).toEqual({ success: true, message: 'Schedule deleted' });
+    expect(mockReactory.variablesOf('DeleteWorkflowSchedule')).toEqual({ scheduleId: 'db:7' });
+    expect(result.current.schedules).toEqual([]);
   });
 
   it('keeps a schedule listed when the server refuses to delete it', async () => {

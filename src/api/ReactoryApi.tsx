@@ -1827,22 +1827,17 @@ class ReactoryApi extends EventEmitter implements Reactory.Client.IReactoryApi {
   }
 
   startWorkFlow(workFlowId, data) {
-    //this.amp.raiseWorkFlowEvent(workFlowId, data);
     const that = this;
-    return new Promise((resolve, reject) => {
-      that.client.query({
-        query: that.mutations.System.startWorkflow,
-        variables: { name: workFlowId, data },
-        fetchPolicy: 'network-only'
+    return new Promise((resolve) => {
+      that.client.mutate({
+        mutation: gql(that.mutations.System.startWorkflow),
+        // WorkflowInput: the server reads the run's input from `input`.
+        variables: { name: workFlowId, data: { name: workFlowId, input: data || {} } },
       }).then((result) => {
-        if (result.data.startWorkflow === true) {
-          resolve(true);
-        } else {
-          resolve(false);
-        }
+        resolve(result?.data?.startWorkflowLegacy === true);
       }).catch((clientErr) => {
-        console.error('Error starting workflow', clientErr);
-        resolve(anonUser);
+        that.log('Error starting workflow', { message: clientErr?.message });
+        resolve(false);
       });
     });
   }

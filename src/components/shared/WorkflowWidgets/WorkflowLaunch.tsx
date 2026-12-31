@@ -59,12 +59,18 @@ export const WorkflowLaunch: React.FC<WorkflowLaunchProps> = (props) => {
     setResult(null);
 
     try {
-      let parsedInput = {};
-      try {
-        const jsonString = typeof data === 'string' ? data : (inputData && inputData.trim() ? inputData : '{}');
-        parsedInput = JSON.parse(jsonString);
-      } catch (e) {
-        throw new Error('Invalid JSON input format');
+      // A custom input form hands over its data as an object; the JSON field
+      // hands over text.
+      let parsedInput: any = {};
+      if (data && typeof data === 'object') {
+        parsedInput = data;
+      } else {
+        try {
+          const jsonString = typeof data === 'string' && data.trim() ? data : (inputData && inputData.trim() ? inputData : '{}');
+          parsedInput = JSON.parse(jsonString);
+        } catch (e) {
+          throw new Error('Invalid JSON input format');
+        }
       }
 
       if (onSubmit) {
@@ -103,9 +109,31 @@ export const WorkflowLaunch: React.FC<WorkflowLaunchProps> = (props) => {
     }
   };
 
+  const outcome = (
+    <>
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error}
+        </Alert>
+      )}
+      {result && (
+        <Alert severity="success" sx={{ mb: 2 }}>
+          <Typography variant="subtitle2">Workflow Started</Typography>
+          <Typography variant="caption" sx={{ display: 'block' }}>
+            Instance ID: {result.id} • Status: {result.status} • Version: {result.version || workflow.version}
+          </Typography>
+        </Alert>
+      )}
+    </>
+  );
+
   if (InputForm) {
     return (
       <Box sx={{ p: 2 }}>
+        <Typography variant="caption" sx={{ display: 'block', color: 'text.secondary', mb: 1 }}>
+          {fullWorkflowId(workflow)}: runs version {workflow.version}
+        </Typography>
+        {outcome}
         <InputForm
           reactory={reactory}
           workflow={workflow}
@@ -167,22 +195,7 @@ export const WorkflowLaunch: React.FC<WorkflowLaunchProps> = (props) => {
         />
       </Box>
 
-      {error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {error}
-        </Alert>
-      )}
-
-      {result && (
-        <Alert severity="success" sx={{ mb: 2 }}>
-          <Typography variant="subtitle2">Workflow Started</Typography>
-          <Typography variant="caption" sx={{
-            display: "block"
-          }}>
-            Instance ID: {result.id} • Status: {result.status} • Version: {result.version || workflow.version}
-          </Typography>
-        </Alert>
-      )}
+      {outcome}
 
       <Box sx={{ display: 'flex', gap: 1.5 }}>
         <Button

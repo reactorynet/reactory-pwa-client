@@ -100,6 +100,37 @@ const GET_SCHEDULES = gql`
   }
 `;
 
+// The caller's own schedules, for anyone who may not list every schedule.
+const GET_MY_SCHEDULES = gql`
+  query GetMyWorkflowSchedules($limit: Int) {
+    myWorkflowSchedules(pagination: { limit: $limit, page: 1 }) {
+      schedules {
+        id
+        name
+        schedule {
+          cron
+          timezone
+          enabled
+        }
+        enabled
+        workflow {
+          id
+          nameSpace
+          name
+          version
+        }
+        nextRun
+        lastRun
+      }
+      pagination {
+        total
+        page
+        limit
+      }
+    }
+  }
+`;
+
 const DELETE_SCHEDULE = gql`
   mutation DeleteWorkflowSchedule($scheduleId: String!) {
     deleteWorkflowSchedule(scheduleId: $scheduleId) {
@@ -190,10 +221,10 @@ export const useWorkflowCommander = ({
   // The server decides in the end; these only keep controls it would refuse
   // out of the way.
   const canControlRuns = callerHasRole(reactory, WORKFLOW_RUN_CONTROL_ROLES);
+  // Administrators and operators see every schedule of the client; anyone
+  // else sees their own (myWorkflowSchedules), which they may also delete.
   const canListSchedules = callerHasRole(reactory, WORKFLOW_SCHEDULE_LIST_ROLES);
-  const schedulesUnavailableReason = canListSchedules
-    ? null
-    : 'Listing schedules needs the workflow administrator or workflow operator role.';
+  const schedulesScope: 'all' | 'mine' = canListSchedules ? 'all' : 'mine';
 
   // Active panel popup (e.g. 'tasks' | 'active_runs' | 'history' | 'schedules' | 'quick_launch' | null)
   const [activePanel, setActivePanel] = useState<string | null>(null);
@@ -248,19 +279,12 @@ export const useWorkflowCommander = ({
 
   const fetchSchedules = useCallback(async () => {
     if (!reactory?.graphqlQuery) return;
-    if (!canListSchedules) {
-      // The server answers workflowSchedules only for these roles; asking would
-      // only bring back a refusal. The panel shows the reason instead.
-      setSchedules([]);
-      setSchedulesError(null);
-      return;
-    }
     try {
       setSchedulesLoading(true);
-      const res: any = await reactory.graphqlQuery(GET_SCHEDULES, { limit: 50 });
+      const res: any = await reactory.graphqlQuery(canListSchedules ? GET_SCHEDULES : GET_MY_SCHEDULES, { limit: 50 });
       const refused = graphqlErrorMessage(res);
       setSchedulesError(refused);
-      const list = res?.data?.workflowSchedules?.schedules ?? [];
+      const list = (canListSchedules ? res?.data?.workflowSchedules : res?.data?.myWorkflowSchedules)?.schedules ?? [];
       setSchedules(list.map((s: any) => ({
         id: s.id,
         name: s.name || s.workflow?.id || 'Unnamed Schedule',
@@ -374,7 +398,7 @@ export const useWorkflowCommander = ({
     instancesError,
     historyError,
     schedulesError,
-    schedulesUnavailableReason,
+    schedulesScope,
     canControlRuns,
     canListSchedules,
     activePanel,

@@ -257,9 +257,7 @@ export default function WorkflowCanvas(props: WorkflowCanvasProps) {
     
     try {
       const dataString = event.dataTransfer.getData('application/json');
-      console.log('🎯 Drop - received data string:', dataString);
       const data = JSON.parse(dataString);
-      console.log('🎯 Drop - parsed data:', data);
       
       if (data.type === 'step' && data.stepDefinition && canvasRef.current) {
         const rect = canvasRef.current.getBoundingClientRect();
@@ -301,7 +299,6 @@ export default function WorkflowCanvas(props: WorkflowCanvasProps) {
         };
 
         // Call step creation callback
-        console.log('🎯 Drop - calling onStepCreate with:', data.stepDefinition, canvasPoint);
         onStepCreate(data.stepDefinition, canvasPoint);
       }
     } catch (error) {
