@@ -726,6 +726,7 @@ export default (props) => {
     NavigateNext,
     ArrowBack,
     SwapHoriz,
+    CreateNewFolder,
   } = Material.MaterialIcons;
 
   // Memoize the filtered messages to prevent unnecessary re-renders
@@ -918,6 +919,12 @@ export default (props) => {
     }
   }, [updateChatStateFileExplorer]);
 
+  const handleNewWorkspaceOpen = useCallback(() => {
+    setFileExplorerOpen(true);
+    updateChatStateFileExplorer({ open: true });
+    setCreateWorkspaceOpen(true);
+  }, [updateChatStateFileExplorer]);
+
   const handleFileExplorerWorkspaceChange = useCallback((workspace: string | null, workspaceName: string | null) => {
     setFileExplorerWorkspace(workspace);
     setFileExplorerWorkspaceName(workspaceName);
@@ -935,6 +942,9 @@ export default (props) => {
     }
   }, [updateChatStateFileExplorer]);
 
+  // The create-workspace dialog lives in the explorer sidebar part; the toolbar
+  // entry point opens the explorer and asks the sidebar for the dialog.
+  const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState<boolean>(false);
   const [headerOpen, setHeaderOpen] = useState<boolean>(false);
   const [chatMenuAnchor, setChatMenuAnchor] = useState<null | HTMLElement>(null);
   const [chatHistoryOpen, setChatHistoryOpen] = useState(false);
@@ -2013,6 +2023,12 @@ export default (props) => {
       clickHandler: handleFileExplorerToggle,
     },
     {
+      key: 'newWorkspace',
+      icon: <CreateNewFolder />,
+      title: il8n?.t('reactor.client.fileExplorer.newWorkspace', { defaultValue: 'New workspace' }),
+      clickHandler: handleNewWorkspaceOpen,
+    },
+    {
       key: 'todos',
       icon: (
         <Badge badgeContent={todoCount} color="primary">
@@ -2066,7 +2082,7 @@ export default (props) => {
       title: il8n?.t('reactor.client.chat.debug', { defaultValue: 'Debug Inspector' }),
       clickHandler: handleDebugPanelToggle,
     }] : []),
-  ], [chatState, enabledTools, fileExplorerOpen, todoCount, sidePanelState.items.length, Person, Chat, Description, Star, History, SwapHoriz, AttachFile, Construction, FolderOpen, Checklist, BugReport, AccountTree, Terminal, Psychology, Face, il8n, handlePersonaPanelToggle, handleNewChat, handleCannedPrompts, handleFavoritePersona, handleChatHistoryPanelToggle, handleChatTransferOpen, handleFilesPanelToggle, handleToolsPanelToggle, handleFileExplorerToggle, handleTodosPanelToggle, handleSubAgentsPanelToggle, handleSidePanelToggle, handleShellConsoleToggle, handleNeuralGraphViewerToggle, handlePersonaAvatarToggle, handleDebugPanelToggle, reactory]);
+  ], [chatState, enabledTools, fileExplorerOpen, todoCount, sidePanelState.items.length, Person, Chat, Description, Star, History, SwapHoriz, AttachFile, Construction, FolderOpen, Checklist, BugReport, AccountTree, Terminal, Psychology, Face, il8n, handlePersonaPanelToggle, handleNewChat, handleCannedPrompts, handleFavoritePersona, handleChatHistoryPanelToggle, handleChatTransferOpen, handleFilesPanelToggle, handleToolsPanelToggle, handleFileExplorerToggle, handleNewWorkspaceOpen, handleTodosPanelToggle, handleSubAgentsPanelToggle, handleSidePanelToggle, handleShellConsoleToggle, handleNeuralGraphViewerToggle, handlePersonaAvatarToggle, handleDebugPanelToggle, reactory]);
 
   const pendingToolCallCount =
     (waitingClientToolCalls?.length || 0) +
@@ -2125,6 +2141,8 @@ export default (props) => {
             dock={fileExplorerDock}
             activeWorkspace={fileExplorerWorkspace}
             activeWorkspaceName={fileExplorerWorkspaceName}
+            createWorkspaceOpen={createWorkspaceOpen}
+            onCreateWorkspaceOpenChange={setCreateWorkspaceOpen}
             onDockChange={handleFileExplorerDockChange}
             onClose={handleFileExplorerClose}
             onWorkspaceChange={handleFileExplorerWorkspaceChange}
@@ -2576,6 +2594,8 @@ export default (props) => {
             dock={fileExplorerDock}
             activeWorkspace={fileExplorerWorkspace}
             activeWorkspaceName={fileExplorerWorkspaceName}
+            createWorkspaceOpen={createWorkspaceOpen}
+            onCreateWorkspaceOpenChange={setCreateWorkspaceOpen}
             onDockChange={handleFileExplorerDockChange}
             onClose={handleFileExplorerClose}
             onWorkspaceChange={handleFileExplorerWorkspaceChange}
@@ -2608,6 +2628,8 @@ export default (props) => {
           dock={fileExplorerDock}
           activeWorkspace={fileExplorerWorkspace}
           activeWorkspaceName={fileExplorerWorkspaceName}
+          createWorkspaceOpen={createWorkspaceOpen}
+          onCreateWorkspaceOpenChange={setCreateWorkspaceOpen}
           onDockChange={handleFileExplorerDockChange}
           onClose={handleFileExplorerClose}
           onWorkspaceChange={handleFileExplorerWorkspaceChange}

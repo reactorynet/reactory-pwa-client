@@ -1623,8 +1623,7 @@
     "text=tok)"
   ],
   "components/shared/ReactorChat/components/FileExplorerSidebar/FileExplorerSidebar.tsx": [
-    "attr:aria-label=close preview",
-    "text=Empty folder"
+    "attr:aria-label=close preview"
   ],
   "components/shared/ReactorChat/components/FilesPanel/FilesPanel.tsx": [
     "attr:aria-label=Back to file list",

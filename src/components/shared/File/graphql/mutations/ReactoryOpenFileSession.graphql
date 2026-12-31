@@ -1,5 +1,5 @@
-mutation ReactoryOpenFileSession($path: String!, $scope: ReactoryFileScope = server) {
-  ReactoryOpenFileSession(path: $path, scope: $scope) {
+mutation ReactoryOpenFileSession($path: String!, $scope: ReactoryFileScope = server, $workspace: String) {
+  ReactoryOpenFileSession(path: $path, scope: $scope, workspace: $workspace) {
     __typename
     ... on ReactoryFileSession {
       sessionId

@@ -41,6 +41,8 @@ export interface UseFileSessionOptions {
   path: string;
   /** Defaults to 'server'. Use 'user' to address the caller's home folder. */
   scope?: FileScope;
+  /** Path of the `.code-workspace` file, required when `scope` is 'workspace'. */
+  workspace?: string;
   onExternalChange?: (
     event: FileExternalChangeEvent,
   ) => ConflictResolution | Promise<ConflictResolution>;
@@ -86,6 +88,7 @@ export default function useFileSession(
   const {
     path,
     scope = 'server',
+    workspace,
     onExternalChange,
     onSave,
     onSaved,
@@ -169,7 +172,7 @@ export default function useFileSession(
       // revision but not the body (avoids blowing SSE frame size on big files).
       let latest;
       try {
-        latest = await readFile(reactory, path, scope);
+        latest = await readFile(reactory, path, scope, workspace);
       } catch (err) {
         reactory.error?.('useFileSession: readFile after SSE failed', err);
         return;
@@ -231,8 +234,8 @@ export default function useFileSession(
     (async () => {
       try {
         const [session, file] = await Promise.all([
-          openFileSession(reactory, path, scope),
-          readFile(reactory, path, scope),
+          openFileSession(reactory, path, scope, workspace),
+          readFile(reactory, path, scope, workspace),
         ]);
         if (cancelled) return;
 
@@ -288,7 +291,7 @@ export default function useFileSession(
     };
     // fileSse is stable across renders (callback refs).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, scope, reactory]);
+  }, [path, scope, workspace, reactory]);
 
   const setContent = React.useCallback((next: string) => {
     setContentState(next);
@@ -333,6 +336,7 @@ export default function useFileSession(
         content: effectiveContent,
         baseRevision: payload.baseRevision,
         scope,
+        workspace,
       });
       const saved: FileSavedResult = {
         path: result.path,
@@ -351,7 +355,7 @@ export default function useFileSession(
       onSaveErrorRef.current?.(err as Error, payload);
       throw err;
     }
-  }, [path, scope, reactory]);
+  }, [path, scope, workspace, reactory]);
 
   const reload = React.useCallback(async () => {
     try {
