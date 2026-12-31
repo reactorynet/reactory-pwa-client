@@ -9,6 +9,7 @@ import {
   WorkflowConnection,
 } from '../types';
 import { convertYamlToDesignerDefinition } from '../utils';
+import { graphqlErrorMessage } from '../WorkflowCommander/graphqlResult';
 
 /**
  * Response shape returned by the saveWorkflowDefinition mutation,
@@ -64,7 +65,7 @@ export interface DeleteWorkflowResult {
 
 export interface ValidateWorkflowResult {
   validateWorkflowDefinition: {
-    valid: boolean;
+    isValid: boolean;
     errors: Array<{ field: string; message: string; code: string | null }>;
     warnings: Array<{ field: string; message: string; code: string | null }>;
   };
@@ -74,7 +75,7 @@ export interface UseGraphQLReturn {
   loading: boolean;
   error: string | null;
   getWorkflows: (filter?: any, pagination?: any) => Promise<WorkflowDefinition[]>;
-  getWorkflow: (namespace: string, name: string) => Promise<WorkflowDefinition | null>;
+  getWorkflow: (nameSpace: string, name: string) => Promise<WorkflowDefinition | null>;
   saveWorkflowDefinition: (definition: WorkflowDefinition) => Promise<SaveWorkflowResult['saveWorkflowDefinition']>;
   deleteWorkflowDefinition: (nameSpace: string, name: string, version?: string) => Promise<boolean>;
   validateWorkflowDefinition: (definition: WorkflowDefinition) => Promise<ValidateWorkflowResult['validateWorkflowDefinition']>;
@@ -587,7 +588,7 @@ export function useGraphQL(): UseGraphQLReturn {
               id
               name
               version
-              namespace
+              nameSpace
               description
               tags
               author
@@ -599,13 +600,15 @@ export function useGraphQL(): UseGraphQLReturn {
         }
       `;
 
-      const response = await reactory.graphqlQuery<WorkflowsQueryResult, {
+      const response = await reactory.graphqlQuery<{ workflows: WorkflowsQueryResult }, {
         filter?: any;
         pagination?: any;
       }>(query, { filter, pagination });
 
-      if (response.data?.workflows) {
-        return response.data.workflows;
+      const refused = graphqlErrorMessage(response);
+      if (refused) throw new Error(refused);
+      if (response.data?.workflows?.workflows) {
+        return response.data.workflows.workflows;
       }
 
       throw new Error('Failed to fetch workflows');
@@ -613,17 +616,17 @@ export function useGraphQL(): UseGraphQLReturn {
   }, [reactory, handleRequest]);
 
   const getWorkflow = useCallback(async (
-    namespace: string, 
+    nameSpace: string,
     name: string
   ): Promise<WorkflowDefinition | null> => {
     return handleRequest(async () => {
       const query = `
-        query GetWorkflow($namespace: String!, $name: String!) {
-          workflow(namespace: $namespace, name: $name) {
+        query GetWorkflow($nameSpace: String!, $name: String!) {
+          workflow(nameSpace: $nameSpace, name: $name) {
             id
             name
             version
-            namespace
+            nameSpace
             description
             tags
             author
@@ -664,12 +667,16 @@ export function useGraphQL(): UseGraphQLReturn {
         }
       `;
 
-      const response = await reactory.graphqlQuery<{ workflow: WorkflowDefinition | null }, {
-        namespace: string;
+      const response = await reactory.graphqlQuery<{ workflow: WorkflowDefinition[] | null }, {
+        nameSpace: string;
         name: string;
-      }>(query, { namespace, name });
+      }>(query, { nameSpace, name });
 
-      return response.data?.workflow || null;
+      const refused = graphqlErrorMessage(response);
+      if (refused) throw new Error(refused);
+      // The query answers every registered version the caller may see.
+      const versions = response.data?.workflow;
+      return (Array.isArray(versions) ? versions[0] : versions) || null;
     });
   }, [reactory, handleRequest]);
 
@@ -730,6 +737,8 @@ export function useGraphQL(): UseGraphQLReturn {
         definition: any;
       }>(mutation, { definition: input });
 
+      const refused = graphqlErrorMessage(response);
+      if (refused) throw new Error(`Failed to save workflow: ${refused}`);
       if (response.data?.saveWorkflowDefinition) {
         const result = response.data.saveWorkflowDefinition;
         if (result.loadStatus !== 'SUCCESS' && result.loadStatus !== 'PARTIAL') {
@@ -764,6 +773,8 @@ export function useGraphQL(): UseGraphQLReturn {
         version?: string;
       }>(mutation, { nameSpace, name, version });
 
+      const refused = graphqlErrorMessage(response);
+      if (refused) throw new Error(refused);
       if (response.data?.deleteWorkflowDefinition?.success) {
         return true;
       }
@@ -781,7 +792,7 @@ export function useGraphQL(): UseGraphQLReturn {
       const mutation = `
         mutation ValidateWorkflowDefinition($definition: WorkflowDefinitionInput!) {
           validateWorkflowDefinition(definition: $definition) {
-            valid
+            isValid
             errors {
               field
               message
@@ -802,6 +813,8 @@ export function useGraphQL(): UseGraphQLReturn {
         definition: any;
       }>(mutation, { definition: input });
 
+      const refused = graphqlErrorMessage(response);
+      if (refused) throw new Error(refused);
       if (response.data?.validateWorkflowDefinition) {
         return response.data.validateWorkflowDefinition;
       }

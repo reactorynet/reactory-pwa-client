@@ -217,20 +217,6 @@ export default function WorkflowStep(props: WorkflowStepProps) {
           y: rect.top + yPosition + portSize / 2
         };
         
-        console.log('🔍 Port click debug:', {
-          portType,
-          portIndex,
-          browserCoords: { x: event.clientX, y: event.clientY },
-          canvasCoords: portPosition,
-          stepRect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
-          canvasRect: { left: canvasRect.left, top: canvasRect.top },
-          coordinateConversion: {
-            browserToCanvas: {
-              x: event.clientX - canvasRect.left,
-              y: event.clientY - canvasRect.top
-            }
-          }
-        });
       }
     }
     
@@ -244,22 +230,9 @@ export default function WorkflowStep(props: WorkflowStepProps) {
     // 1. This step started dragging (isDraggingPort = true), OR  
     // 2. There's a global connection in progress (isCreatingConnection = true)
     if (!isDraggingPort && !isCreatingConnection) {
-      console.log('🔍 Port mouse up ignored:', {
-        stepId: step.id,
-        portId,
-        isDraggingPort,
-        isCreatingConnection,
-        reason: 'No local drag and no global connection in progress'
-      });
       return;
     }
 
-    console.log('🔗 Processing port mouse up:', {
-      stepId: step.id,
-      portId,
-      isDraggingPort,
-      isCreatingConnection
-    });
 
     event.stopPropagation();
     event.preventDefault(); // Also prevent default behavior

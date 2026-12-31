@@ -13,6 +13,7 @@ import {
   CircularProgress,
   Paper,
   Tooltip,
+  Alert,
 } from '@mui/material';
 import AssignmentIcon from '@mui/icons-material/Assignment';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
@@ -26,6 +27,8 @@ export interface UserTaskQueuePanelProps {
   loading: boolean;
   onRefresh: () => void;
   onCompleteTask: (taskId: string, resultData: any) => Promise<any>;
+  /** The server's message when it refused the task list. */
+  error?: string | null;
   mode?: string;
 }
 
@@ -34,6 +37,7 @@ export const UserTaskQueuePanel: React.FC<UserTaskQueuePanelProps> = ({
   loading,
   onRefresh,
   onCompleteTask,
+  error = null,
   mode = 'dark',
 }) => {
   const [selectedTask, setSelectedTask] = useState<WorkflowTask | null>(null);
@@ -76,7 +80,9 @@ export const UserTaskQueuePanel: React.FC<UserTaskQueuePanelProps> = ({
       </Box>
 
       <Box sx={{ flexGrow: 1, overflowY: 'auto', p: 1 }}>
-        {pendingTasks.length === 0 ? (
+        {error ? (
+          <Alert severity="error">{error}</Alert>
+        ) : pendingTasks.length === 0 ? (
           <Box sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>
             <AssignmentIcon sx={{ fontSize: 40, opacity: 0.4, mb: 1 }} />
             <Typography variant="body2">No tasks awaiting your input.</Typography>

@@ -90,7 +90,6 @@ function StepLibraryPanelInner(props: StepLibraryPanelProps) {
       type: 'step',
       stepDefinition: step
     };
-    console.log('🔄 Drag start - setting data:', dragData);
     event.dataTransfer.setData('application/json', JSON.stringify(dragData));
     event.dataTransfer.effectAllowed = 'copy';
 

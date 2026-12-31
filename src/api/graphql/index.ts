@@ -1020,10 +1020,10 @@ const graphql = {
       archive: null
     },
     System: {
-      startWorkflow: `mutation StartWorkflow($name: String, $data: Any){
-        startWorkflow(name: $name, data: $data) {
-          id
-        }
+      // The server's legacy start, by workflow name. It answers true when the
+      // run started and false when it did not (a refusal answers false too).
+      startWorkflow: `mutation StartWorkflowLegacy($name: String!, $data: WorkflowInput) {
+        startWorkflowLegacy(name: $name, data: $data)
       }`
     },
   }
