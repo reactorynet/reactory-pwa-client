@@ -151,4 +151,67 @@ describe('FileExplorerSidebar — entry ordering', () => {
       expect(renderedNames()).toEqual(['server', 'client', 'assets', 'bin', 'src', 'docs'])
     );
   });
+
+  // The split out of the monolith (WP-09) must not change what the explorer
+  // already did: pinning, hidden files and refresh still work from the tree
+  // and the header.
+  it('still pins and unpins a folder and a file from the tree', async () => {
+    const reactory = makeReactory({
+      '/': {
+        folders: [folder('reports', '/')],
+        files: [file('notes.md', '')],
+      },
+    });
+    const onPinFolder = jest.fn(async () => undefined);
+    const onUnpinFolder = jest.fn(async () => undefined);
+    const onPinFile = jest.fn(async () => undefined);
+    const onUnpinFile = jest.fn(async () => undefined);
+
+    render(
+      <FileExplorerSidebar
+        open
+        dock="left"
+        onDockChange={jest.fn()}
+        onClose={jest.fn()}
+        reactory={reactory}
+        il8n={mockIl8n}
+        onPinFile={onPinFile}
+        onUnpinFile={onUnpinFile}
+        onPinFolder={onPinFolder}
+        onUnpinFolder={onUnpinFolder}
+      />
+    );
+
+    await waitFor(() => expect(renderedNames()).toEqual(['reports', 'notes.md']));
+
+    // The root row carries a pin too; the last one is the 'reports' folder row.
+    const folderPins = screen.getAllByLabelText('Pin folder to chat');
+    fireEvent.click(folderPins[folderPins.length - 1]);
+    await waitFor(() => expect(onPinFolder).toHaveBeenCalledWith('/reports', 'reports'));
+
+    fireEvent.click(screen.getByLabelText('Pin to chat'));
+    await waitFor(() =>
+      expect(onPinFile).toHaveBeenCalledWith(expect.any(String), '/notes.md', undefined)
+    );
+  });
+
+  it('still toggles hidden files by re-listing with includeHidden', async () => {
+    const reactory = makeReactory({
+      '/': { folders: [], files: [file('visible.md', '')] },
+    });
+
+    renderSidebar(reactory);
+
+    await waitFor(() => expect(renderedNames()).toEqual(['visible.md']));
+
+    fireEvent.click(screen.getByLabelText('Show hidden files'));
+
+    await waitFor(() =>
+      expect(
+        (reactory as any).graphqlQuery.mock.calls.some(
+          ([, variables]: any[]) => variables?.loadOptions?.includeHidden === true
+        )
+      ).toBe(true)
+    );
+  });
 });

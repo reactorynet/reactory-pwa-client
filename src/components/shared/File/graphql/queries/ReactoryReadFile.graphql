@@ -1,5 +1,5 @@
-query ReactoryReadFile($path: String!, $scope: ReactoryFileScope = server) {
-  ReactoryReadFile(path: $path, scope: $scope) {
+query ReactoryReadFile($path: String!, $scope: ReactoryFileScope = server, $workspace: String) {
+  ReactoryReadFile(path: $path, scope: $scope, workspace: $workspace) {
     __typename
     ... on ReactoryFileContent {
       path

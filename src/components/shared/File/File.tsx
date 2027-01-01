@@ -52,6 +52,7 @@ const File = React.forwardRef<FileHandle, FileProps>((props, ref) => {
   const {
     path,
     scope = 'server',
+    workspace,
     format: formatOverride,
     mimetype: propMimetype,
     mimeType: propMimeTypeAlt,
@@ -73,6 +74,7 @@ const File = React.forwardRef<FileHandle, FileProps>((props, ref) => {
   const session = useFileSession({
     path,
     scope,
+    workspace,
     onSave,
     onSaved,
     onSaveError,
