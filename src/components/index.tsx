@@ -123,6 +123,7 @@ import { UserHomeFolder } from './shared/UserHomeFolder';
 import { ServerFileExplorerComponentDefinition } from './shared/ServerFileExplorer';
 import { UserSecretWalletComponentDefinition } from './shared/UserSecretWallet';
 import { GitConfigurationComponentDefinition } from './shared/GitConfiguration';
+import { WorkflowProgrammeExplorerComponentDefinition } from './shared/WorkflowProgramme';
 import {
   BarChartComponentDefinition,
   LineChartComponentDefinition,
@@ -1249,6 +1250,12 @@ export const componentRegistery: ReactoryClientComponentRegistration[] = [
   // wallet credential bound to each host (WP-08). Registered so the chat, an app
   // route or another shared component can mount it by FQN.
   GitConfigurationComponentDefinition,
+  // core.WorkflowProgrammeExplorer@1.0.0 - the visual explorer for a workflow
+  // programme: packages as a dependency sequence, expanding a package to its
+  // child workflow instance, and the read-only designer pane for an instance.
+  // Registered so an app route, the WorkflowCommander or another shared
+  // component can mount it by FQN with `{ programmeId }`.
+  WorkflowProgrammeExplorerComponentDefinition,
   {
     nameSpace: 'reactory',
     name: 'FormEditorEnhanced',
