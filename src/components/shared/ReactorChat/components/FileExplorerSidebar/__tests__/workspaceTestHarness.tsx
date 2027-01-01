@@ -95,6 +95,11 @@ export interface GitFixture {
 export interface WorkspaceFixture {
   /** Absolute paths of the folders this workspace file lists, in file order. */
   folders: string[];
+  /**
+   * Labels the workspace file gives its entries, keyed by folder path. A folder
+   * without one shows its own basename, as it does on the server.
+   */
+  names?: Record<string, string>;
   /** Git state per folder path; folders without an entry are not repositories. */
   git?: Record<string, GitFixture>;
 }
@@ -252,7 +257,7 @@ export class FakeWorkspaceServer {
       const git = fixture.git?.[folderPath];
       return {
         __typename: 'ReactoryWorkspaceFolder',
-        name: basename(folderPath),
+        name: fixture.names?.[folderPath] ?? basename(folderPath),
         path: folderPath,
         relativePath: basename(folderPath),
         exists: this.isFolder(folderPath),
@@ -353,7 +358,7 @@ export class FakeWorkspaceServer {
             path,
             workspace,
             folders: (fixture?.folders ?? []).map((folderPath) => ({
-              name: basename(folderPath),
+              name: fixture?.names?.[folderPath] ?? basename(folderPath),
               path: folderPath,
             })),
             files: [],
@@ -420,8 +425,71 @@ export class FakeWorkspaceServer {
 
       case 'ReactoryAddWorkspaceFolder': {
         const fixture = this.workspaces[variables.workspace];
-        if (fixture) fixture.folders = [...fixture.folders, variables.folder.path];
+        if (!fixture) {
+          return {
+            ReactoryAddWorkspaceFolder: {
+              __typename: 'ReactoryWorkspaceError',
+              code: 'WORKSPACE_NOT_FOUND',
+              message: `No workspace at ${variables.workspace}`,
+            },
+          };
+        }
+        const folderPath = variables.folder.path;
+        // The server refuses a folder the workspace already lists rather than
+        // writing a duplicate — the picker relies on that to report it.
+        if (fixture.folders.includes(folderPath)) {
+          return {
+            ReactoryAddWorkspaceFolder: {
+              __typename: 'ReactoryWorkspaceError',
+              code: 'FOLDER_EXISTS',
+              message: 'That folder is already part of this workspace.',
+            },
+          };
+        }
+        if (!this.isFolder(folderPath)) {
+          return {
+            ReactoryAddWorkspaceFolder: {
+              __typename: 'ReactoryWorkspaceError',
+              code: 'FOLDER_MISSING',
+              message: 'That folder is not a folder on disk.',
+            },
+          };
+        }
+        fixture.folders = [...fixture.folders, folderPath];
+        if (variables.folder.name) {
+          fixture.names = { ...(fixture.names ?? {}), [folderPath]: variables.folder.name };
+        }
         return { ReactoryAddWorkspaceFolder: ok(variables.workspace) };
+      }
+
+      case 'ReactoryRenameWorkspaceFolder': {
+        const fixture = this.workspaces[variables.workspace];
+        if (!fixture) {
+          return {
+            ReactoryRenameWorkspaceFolder: {
+              __typename: 'ReactoryWorkspaceError',
+              code: 'WORKSPACE_NOT_FOUND',
+              message: `No workspace at ${variables.workspace}`,
+            },
+          };
+        }
+        if (!fixture.folders.includes(variables.folderPath)) {
+          return {
+            ReactoryRenameWorkspaceFolder: {
+              __typename: 'ReactoryWorkspaceError',
+              code: 'FOLDER_MISSING',
+              message: 'That folder is not part of this workspace.',
+            },
+          };
+        }
+        const names = { ...(fixture.names ?? {}) };
+        // An empty name clears the alias; the label falls back to the folder's
+        // own name. The folder keeps its place in `folders` — a label is not a
+        // re-order.
+        if (variables.name) names[variables.folderPath] = variables.name;
+        else delete names[variables.folderPath];
+        fixture.names = names;
+        return { ReactoryRenameWorkspaceFolder: ok(variables.workspace) };
       }
 
       case 'ReactoryRemoveWorkspaceFolder': {

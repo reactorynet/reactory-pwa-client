@@ -35,6 +35,24 @@ export const FEATURE_DISABLED_MESSAGE =
   'Workspace and git tools are not enabled for this application — ask an administrator to turn on core.WorkspaceGit@1.0.0.';
 
 /**
+ * `FOLDER_EXISTS` — the folder is already one of the workspace's folders.
+ *
+ * The folder picker adds a batch of folders one at a time, so this is the
+ * refusal a user is most likely to meet: one of the folders they ticked is in
+ * the list already. The picker puts the folder's name in front of the sentence,
+ * so a batch of five says which of them failed.
+ */
+export const FOLDER_EXISTS_MESSAGE = 'That folder is already part of this workspace.';
+
+/** `FOLDER_MISSING` — the entry is gone, or the folder is not on disk. */
+export const FOLDER_MISSING_MESSAGE =
+  'That folder is not there — it is not a folder on disk, or it is no longer part of this workspace.';
+
+/** `INVALID_PATH` — a blank path, a `..` segment, or a name with a separator. */
+export const INVALID_PATH_MESSAGE =
+  'That path cannot be used in a workspace — a blank path, a `..` segment and a name holding a path separator are refused.';
+
+/**
  * The codes this surface answers with copy of its own.
  *
  * Anything absent from this map keeps the server's own message, which is what
@@ -43,6 +61,9 @@ export const FEATURE_DISABLED_MESSAGE =
  */
 export const WORKSPACE_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   FEATURE_DISABLED: FEATURE_DISABLED_MESSAGE,
+  FOLDER_EXISTS: FOLDER_EXISTS_MESSAGE,
+  FOLDER_MISSING: FOLDER_MISSING_MESSAGE,
+  INVALID_PATH: INVALID_PATH_MESSAGE,
 };
 
 /** The codes this map knows — for the git feedback map, tests and the docs. */

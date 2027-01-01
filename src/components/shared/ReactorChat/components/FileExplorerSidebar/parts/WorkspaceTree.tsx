@@ -3,6 +3,7 @@ import { ChatState } from '../../../types';
 import type { TreeFile, TreeFolder } from '../hooks/useWorkspaceTree';
 import type { ItemActionRequest } from './ItemActions';
 import RemoveFolderAction from './RemoveFolderAction';
+import RenameFolderAction from './RenameFolderAction';
 import FolderGitBadge from './FolderGitBadge';
 import FolderContextMenu, { type FolderGitAction } from './FolderContextMenu';
 import { RowGitProgress } from './GitOperationFeedback';
@@ -44,6 +45,11 @@ export interface WorkspaceTreeProps {
   onAddFolder?: (initialPath?: string) => void;
   /** Drop a folder from the workspace list — metadata only (D5). */
   onRemoveFolder?: (folder: { name: string; path: string }) => void;
+  /**
+   * Rename a workspace folder's label in the workspace file — metadata only:
+   * the directory on disk keeps its name (D5).
+   */
+  onRenameFolder?: (folder: { name: string; path: string }) => void;
   /**
    * Git state per folder path (WP-10): the workspace payload, a nested
    * repository resolved on expand (Q1), or what a mutation just answered.
@@ -104,6 +110,7 @@ const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
   onItemAction,
   onAddFolder,
   onRemoveFolder,
+  onRenameFolder,
   gitFor,
   gitBusyLabel,
   gitFailed,
@@ -404,6 +411,26 @@ const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
       }
     }
 
+    const isWorkspaceFolderEntry =
+      target.kind === 'folder' &&
+      Boolean(target.workspaceFolder) &&
+      target.workspaceFolder === target.folder.path;
+
+    if (onRenameFolder && isWorkspaceFolderEntry && target.kind === 'folder') {
+      items.push(
+        <RenameFolderAction
+          key="renameFolderLabel"
+          reactory={reactory}
+          il8n={il8n}
+          folder={{ name: target.folder.name, path: target.folder.path }}
+          onSelect={(folder) => {
+            closeMenu();
+            onRenameFolder(folder);
+          }}
+        />,
+      );
+    }
+
     if (
       onRemoveFolder &&
       target.kind === 'folder' &&
@@ -434,7 +461,9 @@ const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
    * the tree no handlers at all, and a row's "actions" button would then open
    * an empty menu — so the button is not offered either.
    */
-  const hasRowActions = Boolean(onItemAction || onAddFolder || onRemoveFolder || onGitAction);
+  const hasRowActions = Boolean(
+    onItemAction || onAddFolder || onRemoveFolder || onRenameFolder || onGitAction,
+  );
 
   /**
    * The git state of the row whose menu is open — a file row has none.
