@@ -45,6 +45,10 @@ const HOST_KINDS: ReadonlyArray<ReactorySecretKind> = ['PAT', 'GIT_HOST_TOKEN'];
  *
  * Used by the wallet and, from WP-08 on, by the git configuration screen. It
  * takes `reactory` and an optional `Material` module and has no chat coupling.
+ *
+ * `defaultHost` prefills the host of a host-scoped entry, which is how the git
+ * configuration screen (WP-08) opens the editor for one remote's host. In
+ * `rotate` mode the host is the entry's own, so the prop is ignored there.
  */
 const SecretEditorDialog: React.FC<SecretEditorDialogProps> = ({
   open,
@@ -54,6 +58,7 @@ const SecretEditorDialog: React.FC<SecretEditorDialogProps> = ({
   il8n,
   Material: materialProp,
   defaultKind = 'GIT_HOST_TOKEN',
+  defaultHost,
   onClose,
   onSaved,
 }) => {
@@ -111,11 +116,11 @@ const SecretEditorDialog: React.FC<SecretEditorDialogProps> = ({
     setKey(editingKey);
     setKeyEdited(editing);
     setKind(editingKind ?? defaultKind);
-    setHost(editingHost);
+    setHost(editing ? editingHost : defaultHost ?? '');
     setSecretValue('');
     setSubmitting(false);
     setErrorMessage(null);
-  }, [open, mode, editingKey, editingLabel, editingKind, editingHost, editing, defaultKind]);
+  }, [open, mode, editingKey, editingLabel, editingKind, editingHost, editing, defaultKind, defaultHost]);
 
   const showHost = HOST_KINDS.includes(kind);
 
