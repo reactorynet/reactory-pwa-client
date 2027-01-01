@@ -519,7 +519,6 @@ export const useGraphQLDataManager: ReactoryFormDataManagerHook = (props) => {
         if (queryResponse !== null && queryResponse !== undefined) {
           nextData = transformData(queryResponse, query.name, resultMap) as TData;
         }
-        console.log('Transformed data ', nextData);
         return nextData;
       } catch (e) {
         reactory.error(`Error in GraphQL Query: ${query.text}`, e);

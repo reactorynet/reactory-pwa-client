@@ -25,6 +25,7 @@ import { useReactory } from '@reactory/client-core/api';
 import { gql } from '@apollo/client';
 import { ReactoryForm } from '@reactory/client-core/components/reactory/ReactoryForm/ReactoryForm';
 import { inferInputSchema } from '@reactory/client-core/components/reactory/form-engine/utils/inputFormInference';
+import { fullWorkflowId, graphqlErrorMessage, thrownErrorMessage } from '../graphqlResult';
 
 const GET_WORKFLOWS = gql`
   query GetAccessibleWorkflows {
@@ -37,6 +38,8 @@ const GET_WORKFLOWS = gql`
         description
         tags
         workflowType
+        origin
+        myPermissions
       }
     }
   }
@@ -79,6 +82,7 @@ const START_WORKFLOW = gql`
     startWorkflow(workflowId: $workflowId, input: $input) {
       id
       status
+      version
     }
   }
 `;
@@ -98,7 +102,13 @@ interface WorkflowOption {
   description?: string;
   tags?: string[];
   workflowType?: string;
+  origin?: string;
+  myPermissions?: string[];
 }
+
+/** Whether the server says the caller may start this workflow. */
+export const mayExecute = (workflow: WorkflowOption): boolean =>
+  Array.isArray(workflow.myPermissions) && workflow.myPermissions.includes('EXECUTE');
 
 export const QuickLaunchDialog: React.FC<QuickLaunchDialogProps> = ({
   open,
@@ -124,6 +134,7 @@ export const QuickLaunchDialog: React.FC<QuickLaunchDialogProps> = ({
 
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [catalogLoaded, setCatalogLoaded] = useState(false);
 
   // Fetch registered accessible workflows from GraphQL
   const fetchWorkflows = useCallback(async () => {
@@ -132,11 +143,14 @@ export const QuickLaunchDialog: React.FC<QuickLaunchDialogProps> = ({
       setLoadingWorkflows(true);
       setError(null);
       const res: any = await reactory.graphqlQuery(GET_WORKFLOWS, {});
-      if (res?.data?.workflows?.workflows) {
-        setAvailableWorkflows(res.data.workflows.workflows);
-      }
+      const refused = graphqlErrorMessage(res);
+      if (refused) setError(refused);
+      // The list holds what the caller may see; only what they may execute is offered.
+      const listed: WorkflowOption[] = res?.data?.workflows?.workflows ?? [];
+      setAvailableWorkflows(listed.filter(mayExecute));
+      setCatalogLoaded(true);
     } catch (e: any) {
-      setError(e?.message || 'Failed to load workflow catalog');
+      setError(thrownErrorMessage(e, 'Failed to load workflow catalog'));
     } finally {
       setLoadingWorkflows(false);
     }
@@ -153,6 +167,7 @@ export const QuickLaunchDialog: React.FC<QuickLaunchDialogProps> = ({
       setFormData({});
       setRawJson('{}');
       setError(null);
+      setCatalogLoaded(false);
     }
   }, [open, fetchWorkflows]);
 
@@ -305,8 +320,10 @@ export const QuickLaunchDialog: React.FC<QuickLaunchDialogProps> = ({
       setLaunching(true);
       setError(null);
 
+      // The server starts a workflow by its full id and runs exactly that version.
+      const workflowId = fullWorkflowId(selectedWorkflow);
       const res: any = await reactory.graphqlMutation(START_WORKFLOW, {
-        workflowId: selectedWorkflow.id,
+        workflowId,
         input: {
           input: executionPayload,
           tags: ['launched-from-ui'],
@@ -314,20 +331,21 @@ export const QuickLaunchDialog: React.FC<QuickLaunchDialogProps> = ({
         },
       });
 
-      if (res?.data?.startWorkflow) {
-        if (typeof reactory.createNotification === 'function') {
-          reactory.createNotification('Workflow started successfully', { type: 'success' });
-        }
-        onClose();
-        if (onLaunched) onLaunched();
-      } else {
-        throw new Error('Failed to start workflow');
+      const refused = graphqlErrorMessage(res);
+      const started = res?.data?.startWorkflow;
+      if (refused || !started) {
+        // Keep the dialog open with the server's answer.
+        setError(refused || 'The server did not start the workflow.');
+        return;
       }
-    } catch (err: any) {
-      setError(err?.message || 'Failed to execute workflow');
       if (typeof reactory.createNotification === 'function') {
-        reactory.createNotification('Failed to start workflow', { type: 'error' });
+        const ranVersion = started.version || selectedWorkflow.version;
+        reactory.createNotification(`Started ${selectedWorkflow.nameSpace}.${selectedWorkflow.name}, version ${ranVersion}`, { type: 'success' });
       }
+      onClose();
+      if (onLaunched) onLaunched();
+    } catch (err: any) {
+      setError(thrownErrorMessage(err, 'Failed to execute workflow'));
     } finally {
       setLaunching(false);
     }
@@ -378,6 +396,10 @@ export const QuickLaunchDialog: React.FC<QuickLaunchDialogProps> = ({
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pt: 2 }}>
         {error && <Alert severity="error">{error}</Alert>}
 
+        {catalogLoaded && !loadingWorkflows && !error && availableWorkflows.length === 0 && (
+          <Alert severity="info">There are no workflows you can start.</Alert>
+        )}
+
         {/* Workflow Selection Autocomplete */}
         <Autocomplete
           options={availableWorkflows}
@@ -385,6 +407,7 @@ export const QuickLaunchDialog: React.FC<QuickLaunchDialogProps> = ({
           value={selectedWorkflow}
           onChange={(_, newVal) => setSelectedWorkflow(newVal)}
           loading={loadingWorkflows}
+          noOptionsText="No workflows you can start."
           renderInput={(params) => (
             <TextField
               {...params}
@@ -469,6 +492,9 @@ export const QuickLaunchDialog: React.FC<QuickLaunchDialogProps> = ({
                 />
               )}
             </Box>
+            <Typography variant="caption" sx={{ display: 'block', color: 'text.secondary' }}>
+              Runs version {selectedWorkflow.version} ({fullWorkflowId(selectedWorkflow)})
+            </Typography>
             {selectedWorkflow.description && (
               <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>
                 {selectedWorkflow.description}

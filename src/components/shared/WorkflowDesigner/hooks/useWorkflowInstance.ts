@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useReactory } from '@reactory/client-core/api';
+import { graphqlErrorMessage } from '../WorkflowCommander/graphqlResult';
 import type {
   InstanceStepStatus,
   WorkflowInstanceData,
@@ -203,7 +204,8 @@ export function useWorkflowInstance(
         if (data) {
           setInstance(data);
         } else {
-          setError('Workflow instance not found');
+          // A run the caller may not read answers like one that does not exist.
+          setError(graphqlErrorMessage(result) || 'Workflow instance not found');
         }
       } catch (err: any) {
         if (!cancelled) {
@@ -232,6 +234,8 @@ export function useWorkflowInstance(
           LOG_URL_QUERY,
           { instanceId },
         );
+        const refused = graphqlErrorMessage(result);
+        if (refused) throw new Error(refused);
         const url = result?.data?.workflowInstanceLogFileUrl ?? null;
         if (!url) {
           if (!cancelled) setLogContent(null);

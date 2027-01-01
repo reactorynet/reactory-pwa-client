@@ -50,6 +50,12 @@ import moment from 'moment';
 import { useReactory } from '@reactory/client-core/api';
 import { gql } from '@apollo/client';
 import WorkflowDesigner from '../../WorkflowDesigner';
+import {
+  WORKFLOW_RUN_CONTROL_ROLES,
+  callerHasRole,
+  graphqlErrorMessage,
+  thrownErrorMessage,
+} from '../graphqlResult';
 
 export interface WorkflowInstanceInspectorProps {
   instanceId: string;
@@ -156,6 +162,9 @@ export const WorkflowInstanceInspector: React.FC<WorkflowInstanceInspectorProps>
   initialViewMode = 'visual',
 }) => {
   const reactory = useReactory();
+  // Stopping a run and continuing a waiting step need one of these roles on
+  // the server; without one the controls are not shown.
+  const canControlRun = callerHasRole(reactory, WORKFLOW_RUN_CONTROL_ROLES);
   const theme = useTheme();
 
   const [viewMode, setViewMode] = useState<'visual' | 'tabs'>(initialViewMode);
@@ -191,14 +200,16 @@ export const WorkflowInstanceInspector: React.FC<WorkflowInstanceInspectorProps>
         const res: any = await reactory.graphqlQuery(QUERY_INSTANCE, { instanceId });
         if (cancelled) return;
 
+        // A run the caller may not read answers like one that does not exist.
+        const refused = graphqlErrorMessage(res);
         if (res?.data?.workflowExecutionHistoryById) {
           setInstance(res.data.workflowExecutionHistoryById);
         } else {
-          setErrorMsg('Workflow instance not found');
+          setErrorMsg(refused || 'Workflow instance not found');
         }
       } catch (err: any) {
         if (!cancelled) {
-          setErrorMsg(err?.message || 'Failed to load workflow instance');
+          setErrorMsg(thrownErrorMessage(err, 'Failed to load workflow instance'));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -221,6 +232,8 @@ export const WorkflowInstanceInspector: React.FC<WorkflowInstanceInspectorProps>
       setLogError(null);
       try {
         const res: any = await reactory.graphqlQuery(QUERY_LOG_URL, { instanceId });
+        const refused = graphqlErrorMessage(res);
+        if (refused) throw new Error(refused);
         const url: string | null = res?.data?.workflowInstanceLogFileUrl ?? null;
 
         if (!url) {
@@ -299,15 +312,18 @@ export const WorkflowInstanceInspector: React.FC<WorkflowInstanceInspectorProps>
     setStopping(true);
     try {
       const res: any = await reactory.graphqlMutation(MUTATION_CANCEL, { instanceId });
-      if (res?.data?.cancelWorkflowInstance?.success) {
+      const op = res?.data?.cancelWorkflowInstance;
+      if (op?.success) {
         if (typeof reactory.createNotification === 'function') {
           reactory.createNotification('Workflow instance cancelled', { type: 'success' });
         }
         setRefreshKey((prev) => prev + 1);
+      } else if (typeof reactory.createNotification === 'function') {
+        reactory.createNotification(graphqlErrorMessage(res) || op?.message || 'Failed to cancel instance', { type: 'error' });
       }
     } catch (err: any) {
       if (typeof reactory.createNotification === 'function') {
-        reactory.createNotification(err?.message || 'Failed to cancel instance', { type: 'error' });
+        reactory.createNotification(thrownErrorMessage(err, 'Failed to cancel instance'), { type: 'error' });
       }
     } finally {
       setStopping(false);
@@ -339,16 +355,19 @@ export const WorkflowInstanceInspector: React.FC<WorkflowInstanceInspectorProps>
         eventData: parsedData,
       });
 
-      if (res?.data?.signalWorkflowInstance?.success) {
+      const op = res?.data?.signalWorkflowInstance;
+      if (op?.success) {
         if (typeof reactory.createNotification === 'function') {
           reactory.createNotification('Event published. Resuming step...', { type: 'success' });
         }
         setSignalTarget(null);
         setTimeout(() => setRefreshKey((prev) => prev + 1), 1500);
+      } else if (typeof reactory.createNotification === 'function') {
+        reactory.createNotification(graphqlErrorMessage(res) || op?.message || 'Failed to publish event', { type: 'error' });
       }
     } catch (err: any) {
       if (typeof reactory.createNotification === 'function') {
-        reactory.createNotification(err?.message || 'Failed to publish event', { type: 'error' });
+        reactory.createNotification(thrownErrorMessage(err, 'Failed to publish event'), { type: 'error' });
       }
     } finally {
       setSignalling(false);
@@ -444,7 +463,7 @@ export const WorkflowInstanceInspector: React.FC<WorkflowInstanceInspectorProps>
             </ToggleButton>
           </ToggleButtonGroup>
 
-          {isStoppable && (
+          {isStoppable && canControlRun && (
             <Button
               onClick={() => setStopConfirmOpen(true)}
               color="warning"
@@ -612,7 +631,7 @@ export const WorkflowInstanceInspector: React.FC<WorkflowInstanceInspectorProps>
                                 severity="info"
                                 variant="outlined"
                                 sx={{ mt: 1 }}
-                                action={
+                                action={canControlRun ? (
                                   <Button
                                     size="small"
                                     variant="contained"
@@ -625,7 +644,7 @@ export const WorkflowInstanceInspector: React.FC<WorkflowInstanceInspectorProps>
                                   >
                                     Continue
                                   </Button>
-                                }
+                                ) : undefined}
                               >
                                 Waiting for event: <strong>{pointer.eventName}</strong>
                               </Alert>

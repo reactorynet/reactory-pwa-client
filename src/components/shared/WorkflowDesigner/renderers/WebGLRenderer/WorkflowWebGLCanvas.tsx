@@ -623,7 +623,6 @@ function WorkflowWebGLCanvas(props: Readonly<WorkflowWebGLCanvasProps>) {
       };
 
       // This would need to be connected to parent state
-      console.log('Selection:', newSelection);
     }
   }, [definition.steps]);
 

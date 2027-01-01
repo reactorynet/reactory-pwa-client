@@ -14,6 +14,7 @@ import { useWorkflowDesigner } from './hooks/useWorkflowDesigner';
 import { useStepLibrary } from './hooks/useStepLibrary';
 import { useCanvasOperations } from './hooks/useCanvasOperations';
 import { useGraphQL } from './hooks/useGraphQL';
+import { WORKFLOW_RUN_CONTROL_ROLES, callerHasRole, graphqlErrorMessage } from './WorkflowCommander/graphqlResult';
 import { useWorkflowInstance } from './hooks/useWorkflowInstance';
 import type { WorkflowCanvasViewportApi } from './types';
 import StepStatusOverlay from './components/Instance/StepStatusOverlay';
@@ -505,6 +506,9 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
 
   // Publish the awaited event for a waiting step, continuing its execution, then
   // refresh the instance so the overlay reflects the new state.
+  // Continuing a waiting step needs one of these roles on the server; without
+  // one the overlay does not offer it.
+  const canSignalRuns = callerHasRole(reactory, WORKFLOW_RUN_CONTROL_ROLES);
   const handleSignalEvent = useCallback(async (stepId: string, eventData: any) => {
     if (!instanceId) return;
     try {
@@ -527,7 +531,7 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
           setTimeout(() => { void silentRefreshInstance(); }, delay);
         });
       } else {
-        reactory.createNotification?.(op?.message || 'Failed to publish event', { type: 'error' });
+        reactory.createNotification?.(graphqlErrorMessage(result) || op?.message || 'Failed to publish event', { type: 'error' });
       }
     } catch (err: any) {
       reactory.log(`Error signalling workflow step: ${err?.message}`, { err }, 'error');
@@ -690,12 +694,10 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
 
   const zoomToSelectionBounds = useCallback((bounds) => {
     // Implementation for zooming to selection bounds
-    console.log('Zoom to selection:', bounds);
   }, []);
 
   // Handle step creation from library (via canvas drop)
   const handleStepCreation = useCallback((stepDefinition: any, position: Point) => {
-    console.log('🏗️ Step creation called with:', stepDefinition, position);
 
     const canvasPos = enableSnapToGrid
       ? snapToGrid(position, CANVAS_DEFAULTS.GRID_SIZE)
@@ -731,7 +733,6 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
       }))
     };
 
-    console.log('🏗️ Adding step to definition:', newStep);
     addStep(newStep);
 
     // Select the new step
@@ -1101,7 +1102,6 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
         try {
           // For now, let's use the load function from useWorkflowDesigner
           // In a real implementation, you'd fetch the file content from the backend
-          console.log('Loading workflow from file:', selectedFile);
 
           // Close the dialog
           setShowUserHomeFolderDialog(false);
@@ -1112,7 +1112,6 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
           // 2. Parse the JSON content
           // 3. Load it using the load() function
 
-          console.info(`Loading workflow from ${selectedFile.name}`, 'This feature will be implemented to load the actual file content');
 
         } catch (error) {
           console.error('Failed to load workflow', error);
@@ -1138,7 +1137,6 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
             // Load the workflow directly
             updateDefinition(workflowData);
             setShowUserHomeFolderDialog(false);
-            console.log(`Successfully loaded workflow: ${workflowData.name}`);
           } else {
             console.error('Invalid workflow file', 'The selected file does not appear to be a valid workflow definition');
           }
@@ -1284,7 +1282,6 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
 
   const handleStepLibraryStepClick = useCallback((step: unknown) => {
     // Handle step click - could show step details
-    console.log('Step clicked:', step);
   }, []);
 
   const computeRootPath = useCallback(() => {
@@ -1731,7 +1728,7 @@ export default function WorkflowDesigner(props: WorkflowDesignerProps) {
               viewport={viewport}
               viewportApi={viewportApi}
               containerRef={canvasAreaRef}
-              onSignalEvent={handleSignalEvent}
+              onSignalEvent={canSignalRuns ? handleSignalEvent : undefined}
             />
           )}
         </Box>
