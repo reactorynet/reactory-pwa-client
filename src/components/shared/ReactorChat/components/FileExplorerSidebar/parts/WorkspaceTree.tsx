@@ -427,9 +427,26 @@ const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
     return items;
   };
 
-  /** The git state of the row whose menu is open — a file row has none. */
+  /**
+   * True when a row has anything to offer in its menu.
+   *
+   * With the tenant's `core.WorkspaceGit@1.0.0` off (WP-11) the explorer hands
+   * the tree no handlers at all, and a row's "actions" button would then open
+   * an empty menu — so the button is not offered either.
+   */
+  const hasRowActions = Boolean(onItemAction || onAddFolder || onRemoveFolder || onGitAction);
+
+  /**
+   * The git state of the row whose menu is open — a file row has none.
+   *
+   * `onGitAction` is absent while the tenant's `core.WorkspaceGit@1.0.0` is off
+   * (WP-11), and the menu then carries no git item at all: a menu entry the
+   * server is certain to refuse is worse than no entry. The badge itself stays
+   * data-driven — with the flag off the server reports no git state, so there
+   * is nothing to badge either.
+   */
   const menuGit = (): WorkspaceGitInfo | null => {
-    if (!menu || menu.target.kind !== 'folder') return null;
+    if (!menu || menu.target.kind !== 'folder' || !onGitAction) return null;
     return gitFor ? gitFor(menu.target.folder.path) : null;
   };
 
@@ -520,7 +537,7 @@ const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
           {gitRunning && (
             <RowGitProgress label={gitRunning} Material={Material} il8n={il8n} />
           )}
-          {activeWorkspace && (
+          {activeWorkspace && hasRowActions && (
             <span>
               <IconButton
                 size="small"
@@ -640,7 +657,7 @@ const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
             },
           }}
         />
-        {activeWorkspace && workspaceFolder && (
+        {activeWorkspace && workspaceFolder && hasRowActions && (
           <span>
             <IconButton
               size="small"

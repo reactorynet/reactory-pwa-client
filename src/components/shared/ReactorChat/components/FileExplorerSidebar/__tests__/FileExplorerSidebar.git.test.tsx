@@ -12,6 +12,7 @@ import {
   GIT_ERROR_CODES,
   gitErrorMessage,
 } from '../parts/GitOperationFeedback';
+import { FEATURE_DISABLED_MESSAGE } from '../parts/workspaceErrors';
 import {
   FakeWorkspaceServer,
   makeReactory,
@@ -44,6 +45,26 @@ jest.mock('@reactory/client-core/components/shared/File', () => ({
   __esModule: true,
   default: () => null,
 }));
+
+// WP-11 — `core.WorkspaceGit@1.0.0`, the tenant flag the git surface sits
+// behind. Mocked the way EngineDispatchedForm.test.tsx does it: no
+// ApolloProvider is needed and each test says whether the flag is on.
+let mockWorkspaceGitFlag = true;
+
+jest.mock(
+  '@reactory/client-core/components/reactory/form-engine/hooks/useReactoryFeatureFlag',
+  () => ({
+    useReactoryFeatureFlag: () => ({
+      value: mockWorkspaceGitFlag,
+      loading: false,
+      error: null,
+    }),
+  }),
+);
+
+beforeEach(() => {
+  mockWorkspaceGitFlag = true;
+});
 
 const WS = '/ws/demo.code-workspace';
 
@@ -695,5 +716,91 @@ describe('FileExplorerSidebar — AUTH_FAILED and the token path (AC 7)', () => 
 
     fireEvent.click(screen.getByTestId('branch-configure-token'));
     await waitFor(() => expect(screen.getByTestId('git-config-dialog')).toBeTruthy());
+  });
+});
+
+describe('FileExplorerSidebar — the core.WorkspaceGit@1.0.0 gate on the git surface (WP-11)', () => {
+  it('maps FEATURE_DISABLED in the shared error-code table instead of treating it as unknown (AC 3, AC 4)', () => {
+    expect(GIT_ERROR_CODES).toContain('FEATURE_DISABLED');
+
+    const mapped = gitErrorMessage('FEATURE_DISABLED', il8n);
+    expect(mapped.code).toBe('FEATURE_DISABLED');
+    expect(mapped.message).toBe(FEATURE_DISABLED_MESSAGE);
+    expect(mapped.message).toContain('core.WorkspaceGit@1.0.0');
+    // Not a credential problem: the token path is not the fix.
+    expect(mapped.needsToken).toBe(false);
+  });
+
+  it('shows the mapped sentence in the snackbar when the server refuses a git call with FEATURE_DISABLED (AC 3)', async () => {
+    // The stale-tab case: the UI was opened with the flag on and the flag was
+    // switched off behind it. The server refuses; the code must read as a
+    // sentence, not as a code.
+    const server = new FakeWorkspaceServer()
+      .addFolder('/projects/alpha')
+      .addWorkspace(WS, {
+        folders: ['/projects/alpha'],
+        git: { '/projects/alpha': { branch: 'main', ahead: 1 } },
+      });
+    server.mutationFailures['ReactoryWorkspaceGitPull'] = {
+      code: 'FEATURE_DISABLED',
+      message: 'The workspace and git feature is not enabled for this tenant',
+    };
+    const reactory = makeReactory(server);
+
+    renderSidebar(reactory);
+    await waitFor(() => expect(badgeStates()).toEqual(['ahead-behind']));
+
+    await chooseGitAction('alpha', 'pull');
+
+    const feedback = await screen.findByTestId('git-operation-feedback');
+    expect(feedback.getAttribute('data-code')).toBe('FEATURE_DISABLED');
+    expect(feedback.textContent).toContain(FEATURE_DISABLED_MESSAGE);
+    expect(feedback.textContent).not.toContain('not enabled for this tenant');
+  });
+
+  it('offers no git item at all while the flag is off, even for a folder the payload calls a repository (AC 1)', async () => {
+    mockWorkspaceGitFlag = false;
+    const server = new FakeWorkspaceServer()
+      .addFolder('/projects/alpha')
+      .addWorkspace(WS, {
+        folders: ['/projects/alpha'],
+        git: { '/projects/alpha': { branch: 'main', dirty: true } },
+      });
+    const reactory = makeReactory(server);
+
+    renderSidebar(reactory);
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha']));
+
+    fireEvent.contextMenu(screen.getByText('alpha'));
+
+    // No pull / push / branch / token entry — and so no way to reach the
+    // git configuration dialog or a mutation the server would refuse.
+    expect(screen.queryByTestId('menu-git-pull')).toBeNull();
+    expect(screen.queryByTestId('menu-git-push')).toBeNull();
+    expect(screen.queryByTestId('menu-git-new-branch')).toBeNull();
+    expect(screen.queryByTestId('menu-git-delete-branch')).toBeNull();
+    expect(screen.queryByTestId('menu-git-configure-token')).toBeNull();
+    // The row's own actions button is gone with it: there is nothing to open.
+    expect(screen.queryByLabelText('Folder actions alpha')).toBeNull();
+
+    expect(mutationsOf(reactory, 'ReactoryWorkspaceGitPull')).toHaveLength(0);
+    expect(mutationsOf(reactory, 'ReactoryWorkspaceGitPush')).toHaveLength(0);
+  });
+
+  it('keeps the git surface while the flag is on (AC 2)', async () => {
+    const server = new FakeWorkspaceServer()
+      .addFolder('/projects/alpha')
+      .addWorkspace(WS, {
+        folders: ['/projects/alpha'],
+        git: { '/projects/alpha': { branch: 'main', ahead: 1 } },
+      });
+    const reactory = makeReactory(server);
+
+    renderSidebar(reactory);
+    await waitFor(() => expect(badgeStates()).toEqual(['ahead-behind']));
+
+    fireEvent.contextMenu(screen.getByText('alpha'));
+    expect(await screen.findByTestId('menu-git-pull')).toBeTruthy();
+    expect(screen.getByTestId('menu-git-configure-token')).toBeTruthy();
   });
 });

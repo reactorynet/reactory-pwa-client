@@ -31,6 +31,18 @@ export {
 } from './parts/GitOperationFeedback';
 export type { GitNotice, GitErrorMessage } from './parts/GitOperationFeedback';
 
+// WP-11 — the tenant feature flag that guards the workspace and git writes.
+export { useWorkspaceGitEnabled } from './hooks/useWorkspaceGitEnabled';
+export type { WorkspaceGitGate } from './hooks/useWorkspaceGitEnabled';
+export {
+  workspaceErrorMessage,
+  WORKSPACE_ERROR_MESSAGES,
+  WORKSPACE_ERROR_CODES,
+  WORKSPACE_GIT_FEATURE_FQN,
+  FEATURE_DISABLED_CODE,
+  FEATURE_DISABLED_MESSAGE,
+} from './parts/workspaceErrors';
+
 export { useWorkspace, summarizeWorkspaceGit } from './hooks/useWorkspace';
 export { useWorkspaceTree } from './hooks/useWorkspaceTree';
 export { useWorkspaceGitActions } from './hooks/useWorkspaceGitActions';

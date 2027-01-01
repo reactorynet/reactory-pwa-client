@@ -1,4 +1,5 @@
 import React from 'react';
+import { FEATURE_DISABLED_MESSAGE } from './workspaceErrors';
 
 /**
  * What a git operation says while it runs, when it finishes, and when git
@@ -50,6 +51,10 @@ export const GIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'That branch has commits that are not merged. Delete it with force to discard those commits.',
   NO_UPSTREAM: 'This branch has no upstream branch yet. Publish it to set one.',
   RATE_LIMITED: 'Too many git operations in the last minute. Try again shortly.',
+  // WP-11 — the tenant has core.WorkspaceGit@1.0.0 off, so the server refuses
+  // the call. Not a git failure and not something to retry: the sentence names
+  // the flag an administrator has to turn on.
+  FEATURE_DISABLED: FEATURE_DISABLED_MESSAGE,
 };
 
 /** The fallback for a code this surface has no sentence for. */
