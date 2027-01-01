@@ -3,6 +3,10 @@ import { ChatState } from '../../../types';
 import type { TreeFile, TreeFolder } from '../hooks/useWorkspaceTree';
 import type { ItemActionRequest } from './ItemActions';
 import RemoveFolderAction from './RemoveFolderAction';
+import FolderGitBadge from './FolderGitBadge';
+import FolderContextMenu, { type FolderGitAction } from './FolderContextMenu';
+import { RowGitProgress } from './GitOperationFeedback';
+import type { WorkspaceGitInfo } from '../hooks/useWorkspace';
 
 /**
  * The tree itself: folder and file rows, pinning, and the per-row actions.
@@ -40,6 +44,17 @@ export interface WorkspaceTreeProps {
   onAddFolder?: (initialPath?: string) => void;
   /** Drop a folder from the workspace list — metadata only (D5). */
   onRemoveFolder?: (folder: { name: string; path: string }) => void;
+  /**
+   * Git state per folder path (WP-10): the workspace payload, a nested
+   * repository resolved on expand (Q1), or what a mutation just answered.
+   */
+  gitFor?: (path: string) => WorkspaceGitInfo | null;
+  /** What is running on that row, in words — null when the row is idle. */
+  gitBusyLabel?: (path: string) => string | null;
+  /** True when the row's last git operation failed — the badge draws a red dot. */
+  gitFailed?: (path: string) => boolean;
+  /** A git action chosen from a repository folder's menu. */
+  onGitAction?: (action: FolderGitAction, folder: TreeFolder) => void;
 }
 
 type MenuTarget =
@@ -89,6 +104,10 @@ const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
   onItemAction,
   onAddFolder,
   onRemoveFolder,
+  gitFor,
+  gitBusyLabel,
+  gitFailed,
+  onGitAction,
 }) => {
   const { Material } = reactory.getComponents<{
     Material: Reactory.Client.Web.IMaterialModule;
@@ -104,7 +123,6 @@ const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
     ListItemButton,
     ListItemIcon,
     ListItemText,
-    Menu,
     MenuItem,
     CircularProgress,
   } = Material.MaterialCore;
@@ -409,6 +427,28 @@ const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
     return items;
   };
 
+  /** The git state of the row whose menu is open — a file row has none. */
+  const menuGit = (): WorkspaceGitInfo | null => {
+    if (!menu || menu.target.kind !== 'folder') return null;
+    return gitFor ? gitFor(menu.target.folder.path) : null;
+  };
+
+  const menuTargetPath = (): string =>
+    menu ? (menu.target.kind === 'folder' ? menu.target.folder.path : menu.target.file.path) : '';
+
+  /** True while a git operation runs on the row whose menu is open. */
+  const menuBusy = (): boolean => Boolean(menu && gitBusyLabel && gitBusyLabel(menuTargetPath()));
+
+  const menuFolderName = (): string => {
+    if (!menu) return '';
+    return menu.target.kind === 'folder' ? menu.target.folder.name : menu.target.file.name;
+  };
+
+  const handleGitAction = (action: FolderGitAction) => {
+    if (!menu || menu.target.kind !== 'folder' || !onGitAction) return;
+    onGitAction(action, menu.target.folder);
+  };
+
   const renderFolder = (
     folder: TreeFolder,
     depth: number = 0,
@@ -418,6 +458,9 @@ const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
     const isExpanded = expanded.has(folder.path);
     const isLoading = loadingPaths.has(folder.path);
     const folderPinned = isFolderPinned(folder.path);
+    const folderGit = gitFor ? gitFor(folder.path) : null;
+    const gitRunning = gitBusyLabel ? gitBusyLabel(folder.path) : null;
+    const gitIsFailed = gitFailed ? gitFailed(folder.path) : false;
     const folderPinBusy = pinningKey === `d:${folder.path}`;
     const folderPinLabel = folderPinned
       ? il8n?.t('reactor.client.fileExplorer.unpinFolder', { defaultValue: 'Unpin folder' })
@@ -468,6 +511,15 @@ const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
               },
             }}
           />
+          <FolderGitBadge
+            git={folderGit}
+            il8n={il8n}
+            Material={Material}
+            failed={gitIsFailed}
+          />
+          {gitRunning && (
+            <RowGitProgress label={gitRunning} Material={Material} il8n={il8n} />
+          )}
           {activeWorkspace && (
             <span>
               <IconButton
@@ -659,14 +711,19 @@ const WorkspaceTree: React.FC<WorkspaceTreeProps> = ({
         {renderFolder(tree, 0, null, '/')}
       </List>
       {menu && (
-        <Menu
-          anchorEl={menu.anchorEl}
+        <FolderContextMenu
           open
+          anchorEl={menu.anchorEl}
+          il8n={il8n}
+          Material={Material}
+          git={menuGit()}
+          busy={menuBusy()}
+          folderName={menuFolderName()}
+          testId="workspace-row-menu"
           onClose={closeMenu}
-          data-testid="workspace-row-menu"
-        >
-          {renderMenuItems(menu.target)}
-        </Menu>
+          onAction={handleGitAction}
+          extraItems={renderMenuItems(menu.target)}
+        />
       )}
     </Box>
   );

@@ -56,6 +56,9 @@ export const Material = {
         {children}
       </div>
     ),
+    // WP-10: the snackbar a git operation ends in renders its child when open.
+    Snackbar: ({ children, open }: any) =>
+      open ? <div data-testid="snackbar">{children}</div> : null,
   },
   MaterialIcons: new Proxy({}, { get: () => NoopIcon }) as any,
 };
@@ -77,11 +80,38 @@ export const parentOf = (itemPath: string): string => {
 export const basename = (itemPath: string): string =>
   itemPath.slice(itemPath.lastIndexOf('/') + 1);
 
+export interface GitFixture {
+  branch?: string;
+  dirty?: boolean;
+  ahead?: number;
+  behind?: number;
+  detached?: boolean;
+  head?: string;
+  changedCount?: number;
+  /** Web addresses of this repository's remotes (`ReactoryGitRemote.webUrl`). */
+  remotes?: { name: string; webUrl?: string | null }[];
+}
+
 export interface WorkspaceFixture {
   /** Absolute paths of the folders this workspace file lists, in file order. */
   folders: string[];
   /** Git state per folder path; folders without an entry are not repositories. */
-  git?: Record<string, { branch?: string; dirty?: boolean; ahead?: number; behind?: number }>;
+  git?: Record<string, GitFixture>;
+}
+
+/** One branch of a repository, as `ReactoryGitBranch` reports it. */
+export interface BranchFixture {
+  name: string;
+  isRemote?: boolean;
+  remote?: string | null;
+  head?: string;
+}
+
+export interface BranchesFixture {
+  /** The branch HEAD is on, or null when HEAD is detached. */
+  current?: string | null;
+  local: BranchFixture[];
+  remote: BranchFixture[];
 }
 
 export interface DiskEntry {
@@ -110,6 +140,78 @@ export class FakeWorkspaceServer {
   mutationFailures: Record<string, { code: string; message: string }> = {};
   mutations: { operation: string; variables: any }[] = [];
   queries: { operation: string; variables: any }[] = [];
+  /** Nested repositories (Q1): git state keyed by path, as WP-04 answers it. */
+  repoGit: Record<string, GitFixture> = {};
+  /** Branch lists keyed by folder path, as `ReactoryWorkspaceGitBranches` answers them. */
+  branches: Record<string, BranchesFixture> = {};
+
+  /** Register a repository at a path — a nested one, or one a workspace lists. */
+  addRepo(path: string, git: GitFixture = {}) {
+    this.repoGit[path] = { ...git };
+    return this;
+  }
+
+  /** The git state behind a path, wherever it was registered. */
+  gitAt(path: string): GitFixture | undefined {
+    if (this.repoGit[path]) return this.repoGit[path];
+    for (const fixture of Object.values(this.workspaces)) {
+      if (fixture.git?.[path]) return fixture.git[path];
+    }
+    return undefined;
+  }
+
+  /** Write git state back where the path already lives. */
+  patchGit(path: string, next: GitFixture) {
+    if (this.repoGit[path]) {
+      this.repoGit[path] = next;
+      return;
+    }
+    for (const fixture of Object.values(this.workspaces)) {
+      if (fixture.git?.[path]) {
+        fixture.git[path] = next;
+        return;
+      }
+    }
+    this.repoGit[path] = next;
+  }
+
+  /** `ReactoryWorkspaceGitInfo` for a path, or null when it is not a repository. */
+  gitInfoOf(path: string) {
+    const git = this.gitAt(path);
+    if (!git) return null;
+    return {
+      __typename: 'ReactoryWorkspaceGitInfo',
+      repositoryRoot: path,
+      isGitRepo: true,
+      branch: git.branch ?? 'main',
+      detached: git.detached ?? false,
+      ahead: git.ahead ?? 0,
+      behind: git.behind ?? 0,
+      head: git.head ?? 'abc1234',
+      dirty: git.dirty ?? false,
+      changedCount: git.changedCount ?? (git.dirty ? 1 : 0),
+      remotes: (git.remotes ?? []).map((remote) => ({
+        __typename: 'ReactoryGitRemote',
+        name: remote.name,
+        webUrl: remote.webUrl ?? null,
+      })),
+    };
+  }
+
+  private gitSuccess(folder: string, message: string) {
+    return {
+      __typename: 'ReactoryGitOperationSuccess',
+      ok: true,
+      message,
+      git: this.gitInfoOf(folder),
+    };
+  }
+
+  private gitFailure(operation: string, code: string, message: string) {
+    return {
+      [operation]: { __typename: 'ReactoryWorkspaceError', code, message },
+    };
+  }
 
   addFolder(path: string) {
     this.disk.push({ path, isFolder: true });
@@ -154,20 +256,7 @@ export class FakeWorkspaceServer {
         path: folderPath,
         relativePath: basename(folderPath),
         exists: this.isFolder(folderPath),
-        git: git
-          ? {
-              repositoryRoot: folderPath,
-              isGitRepo: true,
-              branch: git.branch ?? 'main',
-              detached: false,
-              ahead: git.ahead ?? 0,
-              behind: git.behind ?? 0,
-              head: 'abc1234',
-              dirty: git.dirty ?? false,
-              changedCount: git.dirty ? 1 : 0,
-              remotes: [],
-            }
-          : null,
+        git: git ? this.gitInfoOf(folderPath) : null,
       };
     });
 
@@ -206,6 +295,49 @@ export class FakeWorkspaceServer {
           root: this.defaultRoot,
           source: 'reactor-workspace-root',
           writable: true,
+        },
+      };
+    }
+
+    if (operation === 'ReactoryWorkspaceGitInfo') {
+      const info = this.gitInfoOf(variables.path);
+      return {
+        ReactoryWorkspaceGitInfo: info ?? {
+          __typename: 'ReactoryWorkspaceError',
+          code: 'NOT_A_GIT_REPO',
+          message: `${variables.path} is not a git repository.`,
+        },
+      };
+    }
+
+    if (operation === 'ReactoryWorkspaceGitBranches') {
+      const fixture = this.branches[variables.folder];
+      if (!fixture) {
+        return {
+          ReactoryWorkspaceGitBranches: {
+            __typename: 'ReactoryWorkspaceError',
+            code: 'NOT_A_GIT_REPO',
+            message: `${variables.folder} is not a git repository.`,
+          },
+        };
+      }
+      const branch = (entry: BranchFixture, isRemote: boolean) => ({
+        __typename: 'ReactoryGitBranch',
+        name: entry.name,
+        isCurrent: !isRemote && entry.name === (fixture.current ?? null),
+        isRemote,
+        remote: entry.remote ?? null,
+        head: entry.head ?? 'abc1234',
+        ahead: 0,
+        behind: 0,
+        lastCommitAt: '2026-12-30T10:00:00.000Z',
+      });
+      return {
+        ReactoryWorkspaceGitBranches: {
+          __typename: 'ReactoryGitBranchList',
+          current: fixture.current ?? null,
+          local: fixture.local.map((entry) => branch(entry, false)),
+          remote: fixture.remote.map((entry) => branch(entry, true)),
         },
       };
     }
@@ -350,6 +482,79 @@ export class FakeWorkspaceServer {
           (entry) => entry.path !== target && !entry.path.startsWith(`${target}/`),
         );
         return { ReactoryWorkspaceDeleteItem: ok(variables.workspace) };
+      }
+
+      // --- WP-07 git mutations: the repository changes as the operation says ---
+      case 'ReactoryWorkspaceGitPull': {
+        const folder = variables.folder;
+        const git = this.gitAt(folder);
+        if (!git) return this.gitFailure(operation, 'NOT_A_GIT_REPO', 'Not a git repository.');
+        this.patchGit(folder, { ...git, behind: 0 });
+        return { [operation]: this.gitSuccess(folder, 'Pulled from the remote.') };
+      }
+
+      case 'ReactoryWorkspaceGitPush': {
+        const folder = variables.folder;
+        const git = this.gitAt(folder);
+        if (!git) return this.gitFailure(operation, 'NOT_A_GIT_REPO', 'Not a git repository.');
+        this.patchGit(folder, { ...git, ahead: 0, dirty: git.dirty ?? false });
+        return { [operation]: this.gitSuccess(folder, 'Pushed to the remote.') };
+      }
+
+      case 'ReactoryWorkspaceGitCreateBranch': {
+        const folder = variables.folder;
+        const git = this.gitAt(folder);
+        if (!git) return this.gitFailure(operation, 'NOT_A_GIT_REPO', 'Not a git repository.');
+        const list: BranchesFixture =
+          this.branches[folder] ?? { current: git.branch ?? 'main', local: [], remote: [] };
+        if (list.local.some((entry) => entry.name === variables.name)) {
+          return this.gitFailure(operation, 'BRANCH_EXISTS', 'That branch already exists.');
+        }
+        list.local = [...list.local, { name: variables.name }];
+        if (variables.checkout) {
+          list.current = variables.name;
+          this.patchGit(folder, { ...git, branch: variables.name });
+        }
+        this.branches[folder] = list;
+        return { [operation]: this.gitSuccess(folder, `Created ${variables.name}.`) };
+      }
+
+      case 'ReactoryWorkspaceGitCheckout': {
+        const folder = variables.folder;
+        const git = this.gitAt(folder);
+        const list = this.branches[folder];
+        if (!git || !list) return this.gitFailure(operation, 'NOT_A_GIT_REPO', 'Not a git repository.');
+        if (!list.local.some((entry) => entry.name === variables.name)) {
+          return this.gitFailure(operation, 'BRANCH_NOT_FOUND', 'No such branch.');
+        }
+        list.current = variables.name;
+        this.patchGit(folder, { ...git, branch: variables.name });
+        return { [operation]: this.gitSuccess(folder, `Switched to ${variables.name}.`) };
+      }
+
+      case 'ReactoryWorkspaceGitDeleteBranch': {
+        const folder = variables.folder;
+        const list = this.branches[folder];
+        if (!list) return this.gitFailure(operation, 'NOT_A_GIT_REPO', 'Not a git repository.');
+        if (variables.deleteRemote === true) {
+          const remote = String(variables.remote ?? '');
+          const found = list.remote.some(
+            (entry) => entry.name === variables.name && (entry.remote ?? '') === remote,
+          );
+          if (!found) {
+            return this.gitFailure(operation, 'BRANCH_NOT_FOUND', 'No such remote branch.');
+          }
+          list.remote = list.remote.filter(
+            (entry) => !(entry.name === variables.name && (entry.remote ?? '') === remote),
+          );
+        }
+        if (list.local.some((entry) => entry.name === variables.name)) {
+          if (!variables.deleteRemote && list.current === variables.name) {
+            return this.gitFailure(operation, 'BRANCH_CHECKED_OUT', 'That branch is checked out.');
+          }
+          list.local = list.local.filter((entry) => entry.name !== variables.name);
+        }
+        return { [operation]: this.gitSuccess(folder, `Deleted ${variables.name}.`) };
       }
 
       default:

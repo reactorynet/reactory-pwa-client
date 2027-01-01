@@ -10,7 +10,30 @@ export { default as ItemActions } from './parts/ItemActions';
 export { default as RemoveFolderAction } from './parts/RemoveFolderAction';
 export type { ItemActionRequest, ItemActionDoneResult } from './parts/ItemActions';
 
+// Git UI (WP-10): the badge, the row menu, the branch dialog and the feedback.
+export { default as FolderGitBadge } from './parts/FolderGitBadge';
+export {
+  gitBadgeState,
+  gitBadgeTooltip,
+  gitBadgeBranchLabel,
+  isDetachedHead,
+  isRepository,
+  GIT_BADGE_COLORS,
+} from './parts/FolderGitBadge';
+export { default as FolderContextMenu } from './parts/FolderContextMenu';
+export type { FolderGitAction, FolderContextMenuProps } from './parts/FolderContextMenu';
+export { default as BranchDialog } from './parts/BranchDialog';
+export { default as GitOperationFeedback, RowGitProgress } from './parts/GitOperationFeedback';
+export {
+  gitErrorMessage,
+  GIT_ERROR_MESSAGES,
+  GIT_ERROR_CODES,
+} from './parts/GitOperationFeedback';
+export type { GitNotice, GitErrorMessage } from './parts/GitOperationFeedback';
+
 export { useWorkspace, summarizeWorkspaceGit } from './hooks/useWorkspace';
 export { useWorkspaceTree } from './hooks/useWorkspaceTree';
+export { useWorkspaceGitActions } from './hooks/useWorkspaceGitActions';
+export { useFolderGitInfo } from './hooks/useFolderGitInfo';
 export type { Workspace, WorkspaceFolder, WorkspaceError, WorkspaceGitInfo } from './hooks/useWorkspace';
 export type { TreeFile, TreeFolder } from './hooks/useWorkspaceTree';
