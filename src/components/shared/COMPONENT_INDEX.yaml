@@ -375,6 +375,13 @@ categories:
       registration: "core.GitConfiguration@1.0.0"
       exports: ["GitConfiguration", "GitRemoteRow", "GitConfigDialog"]
 
+    - name: "WorkflowProgrammeExplorer"
+      path: "./WorkflowProgramme/"
+      description: "Visual explorer for a workflow programme: lists the programmes the server returns (own, or every programme for an administrative role - no client-side filter), renders the packages as a dependency sequence in programme order with colour + icon + word state chips, expands a package to its child workflow instance (childInstanceId), and opens that instance in the read-only designer pane (core.WorkflowInstanceInspector@1.0.0). Polls the open programme while the document is visible and stops when it settles. Read-only: programme control mutations are not wired. Registered as core.WorkflowProgrammeExplorer@1.0.0 (USER, ADMIN, SUPERADMIN, DEVELOPER)."
+      type: "component"
+      registration: "core.WorkflowProgrammeExplorer@1.0.0"
+      exports: ["WorkflowProgrammeExplorer", "ProgrammeList", "ProgrammeHeader", "PackageSequence", "PackageNode", "InstanceNode", "StateChip"]
+
     - name: "NotificationWidget"
       path: "./NotificationWidget/"
       description: "User notification display widget"

@@ -23,6 +23,8 @@ import HistoryIcon from '@mui/icons-material/History';
 import AssessmentIcon from '@mui/icons-material/Assessment';
 import PauseCircleIcon from '@mui/icons-material/PauseCircle';
 import SpeedIcon from '@mui/icons-material/Speed';
+import HubIcon from '@mui/icons-material/Hub';
+import { useReactory } from '@reactory/client-core/api';
 
 import { WorkflowCommanderProps, CommanderAction, CommanderPosition } from './types';
 import { WorkflowCommanderFAB } from './WorkflowCommanderFAB';
@@ -33,6 +35,7 @@ import { UserTaskQueuePanel } from './panels/UserTaskQueuePanel';
 import { ActiveWorkflowsPanel } from './panels/ActiveWorkflowsPanel';
 import { WorkflowScheduleManager } from './panels/WorkflowScheduleManager';
 import { QuickLaunchDialog } from './panels/QuickLaunchDialog';
+import WorkflowProgrammeExplorer from '../../WorkflowProgramme/WorkflowProgrammeExplorer';
 
 export const WorkflowCommander: React.FC<WorkflowCommanderProps> = ({
   variant = 'fab',
@@ -46,6 +49,7 @@ export const WorkflowCommander: React.FC<WorkflowCommanderProps> = ({
   className,
   style,
 }) => {
+  const reactory = useReactory();
   const [isOpen, setIsOpen] = useState(false);
   const isHoverDisabledRef = useRef(false);
   const toolbarContainerRef = useRef<HTMLDivElement | null>(null);
@@ -236,6 +240,18 @@ export const WorkflowCommander: React.FC<WorkflowCommanderProps> = ({
         tooltip: 'Open workflow execution history',
         onClick: () => {
           setActivePanel('history');
+          setIsOpen(false);
+          isHoverDisabledRef.current = true;
+          setTimeout(() => { isHoverDisabledRef.current = false; }, 600);
+        },
+      },
+      {
+        id: 'programmes',
+        label: 'Programmes',
+        icon: <HubIcon fontSize="small" />,
+        tooltip: 'Explore workflow programmes: package sequence and child instances',
+        onClick: () => {
+          setActivePanel('programmes');
           setIsOpen(false);
           isHoverDisabledRef.current = true;
           setTimeout(() => { isHoverDisabledRef.current = false; }, 600);
@@ -461,6 +477,37 @@ export const WorkflowCommander: React.FC<WorkflowCommanderProps> = ({
         }}
         mode={mode}
       />
+
+      {/* Dialog: Workflow Programmes - the package sequence of a programme, and
+          the read-only designer pane for a child instance. Read-only. */}
+      <Dialog
+        open={activePanel === 'programmes'}
+        onClose={() => setActivePanel(null)}
+        maxWidth="xl"
+        fullWidth
+        slotProps={{
+          paper: {
+            sx: {
+              borderRadius: 2,
+              width: '95vw',
+              maxWidth: '95vw',
+              height: '88vh',
+              bgcolor: mode === 'dark' ? '#121826' : '#ffffff',
+              color: mode === 'dark' ? '#ffffff' : 'inherit',
+            },
+          },
+        }}
+      >
+        <DialogContent sx={{ p: 0, height: 'calc(100% - 52px)', overflow: 'hidden' }}>
+          <WorkflowProgrammeExplorer reactory={reactory} mode={mode} height="100%" />
+        </DialogContent>
+        <Divider />
+        <DialogActions>
+          <Button onClick={() => setActivePanel(null)} color="primary">
+            Close
+          </Button>
+        </DialogActions>
+      </Dialog>
     </>
   );
 };

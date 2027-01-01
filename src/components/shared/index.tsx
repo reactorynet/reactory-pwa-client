@@ -13,6 +13,12 @@ import {
   GitRemoteRow,
   GitConfigDialog,
 } from './GitConfiguration'
+import {
+  WorkflowProgrammeExplorer as WorkflowProgrammeExplorerComponent,
+  ProgrammeList,
+  ProgrammeHeader,
+  PackageSequence,
+} from './WorkflowProgramme'
 
 export const styles = SharedStyles
 export const Logo = LogoComponent
@@ -21,8 +27,17 @@ export const MermaidDiagram = MermaidDiagramComponent
 export const TagCloud = TagCloudComponent
 export const UserSecretWallet = UserSecretWalletComponent
 export const GitConfiguration = GitConfigurationComponent
+export const WorkflowProgrammeExplorer = WorkflowProgrammeExplorerComponent
 
-export { SecretEditorDialog, SecretRow, GitRemoteRow, GitConfigDialog }
+export {
+  SecretEditorDialog,
+  SecretRow,
+  GitRemoteRow,
+  GitConfigDialog,
+  ProgrammeList,
+  ProgrammeHeader,
+  PackageSequence,
+}
 
 export default {
   styles,
@@ -32,4 +47,5 @@ export default {
   TagCloud,
   UserSecretWallet,
   GitConfiguration,
+  WorkflowProgrammeExplorer,
 }
