@@ -14,6 +14,17 @@ jest.mock('@reactory/client-core/components/shared/File', () => ({
   default: () => null,
 }));
 
+// WP-11 — the explorer reads `core.WorkspaceGit@1.0.0` through Apollo, which
+// these tests do not mount a provider for. This suite is about row order, so
+// the flag is simply on (the gate itself is asserted in the workspace and git
+// suites).
+jest.mock(
+  '@reactory/client-core/components/reactory/form-engine/hooks/useReactoryFeatureFlag',
+  () => ({
+    useReactoryFeatureFlag: () => ({ value: true, loading: false, error: null }),
+  }),
+);
+
 type Listing = {
   folders: { name: string; path: string }[];
   files: { id: string; filename: string; mimetype: string; size: number; path: string; created: string; link: string; alias: string }[];

@@ -23,7 +23,12 @@ export interface WorkspaceHeaderProps {
   showHidden: boolean;
   onToggleHidden: () => void;
   onRefresh: () => void;
-  onNewWorkspace: () => void;
+  /**
+   * Open the create-workspace dialog. Absent while the tenant's
+   * `core.WorkspaceGit@1.0.0` is off (WP-11) — the header then offers no
+   * "New workspace" button at all, because the server would refuse it.
+   */
+  onNewWorkspace?: () => void;
   onCloseWorkspace: () => void;
   dock: DockSide;
   onDockChange: (dock: DockSide) => void;
@@ -167,17 +172,19 @@ const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
         )
       )}
 
-      <Tooltip title={t('newWorkspace', 'New workspace')}>
-        <span>
-          <IconButton
-            size="small"
-            onClick={onNewWorkspace}
-            aria-label={t('newWorkspace', 'New workspace')}
-          >
-            <CreateNewFolder sx={{ fontSize: 16 }} />
-          </IconButton>
-        </span>
-      </Tooltip>
+      {onNewWorkspace && (
+        <Tooltip title={t('newWorkspace', 'New workspace')}>
+          <span>
+            <IconButton
+              size="small"
+              onClick={onNewWorkspace}
+              aria-label={t('newWorkspace', 'New workspace')}
+            >
+              <CreateNewFolder sx={{ fontSize: 16 }} />
+            </IconButton>
+          </span>
+        </Tooltip>
+      )}
 
       {activeWorkspace && (
         <Tooltip title={t('closeWorkspace', 'Close workspace')}>

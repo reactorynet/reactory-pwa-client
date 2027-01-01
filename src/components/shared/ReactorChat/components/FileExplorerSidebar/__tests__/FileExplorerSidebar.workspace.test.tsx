@@ -3,6 +3,11 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import FileExplorerSidebar from '../FileExplorerSidebar';
 import { summarizeWorkspaceGit } from '../hooks/useWorkspace';
 import { FakeWorkspaceServer, makeReactory, mutationsOf, il8n } from './workspaceTestHarness';
+import {
+  workspaceErrorMessage,
+  WORKSPACE_ERROR_CODES,
+  FEATURE_DISABLED_MESSAGE,
+} from '../parts/workspaceErrors';
 
 jest.mock('../../../hooks/useDesktopEnvironment', () => ({
   __esModule: true,
@@ -22,6 +27,34 @@ jest.mock('@reactory/client-core/components/shared/File', () => ({
     />
   ),
 }));
+
+// WP-11 — `core.WorkspaceGit@1.0.0`, the tenant flag the workspace writes sit
+// behind. Mocked the way EngineDispatchedForm.test.tsx does it: no
+// ApolloProvider is needed and each test says whether the flag is on. The call
+// itself is recorded so the `false` default can be asserted.
+let mockWorkspaceGitFlag = true;
+let mockWorkspaceGitFlagLoading = false;
+const mockFeatureFlagCalls: { fqn: string; defaultValue: unknown }[] = [];
+
+jest.mock(
+  '@reactory/client-core/components/reactory/form-engine/hooks/useReactoryFeatureFlag',
+  () => ({
+    useReactoryFeatureFlag: (fqn: string, defaultValue: unknown) => {
+      mockFeatureFlagCalls.push({ fqn, defaultValue });
+      return {
+        value: mockWorkspaceGitFlag,
+        loading: mockWorkspaceGitFlagLoading,
+        error: null,
+      };
+    },
+  }),
+);
+
+beforeEach(() => {
+  mockWorkspaceGitFlag = true;
+  mockWorkspaceGitFlagLoading = false;
+  mockFeatureFlagCalls.length = 0;
+});
 
 const WS = '/ws/demo.code-workspace';
 
@@ -510,5 +543,186 @@ describe('summarizeWorkspaceGit', () => {
       ahead: 0,
       behind: 0,
     });
+  });
+});
+
+/**
+ * WP-11 — the client half of the feature flag the documentation advertises.
+ *
+ * `core.WorkspaceGit@1.0.0` off means the server refuses every workspace write
+ * and every git call with `FEATURE_DISABLED`, so the explorer must not offer
+ * those controls. Opening and browsing a `.code-workspace` stays exactly as it
+ * was: reads are deliberately outside the flag.
+ */
+describe('FileExplorerSidebar — the core.WorkspaceGit@1.0.0 gate (WP-11)', () => {
+  const workspaceWithFolders = () =>
+    new FakeWorkspaceServer()
+      .addFolder('/projects/alpha')
+      .addFolder('/projects/alpha/docs')
+      .addFile('/projects/alpha/readme.md')
+      .addWorkspace(WS, { folders: ['/projects/alpha'] });
+
+  it('asks for the flag with a default of false (AC 4)', async () => {
+    const reactory = makeReactory(workspaceWithFolders());
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha']));
+
+    expect(mockFeatureFlagCalls).toContainEqual({
+      fqn: 'core.WorkspaceGit@1.0.0',
+      defaultValue: false,
+    });
+  });
+
+  it('hides every write control while the flag is off, and still opens and browses the workspace (AC 1)', async () => {
+    mockWorkspaceGitFlag = false;
+    const reactory = makeReactory(workspaceWithFolders());
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+
+    // Reading is unaffected by the flag: the workspace lists its folders …
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha']));
+    // … and a folder still expands into what it holds.
+    fireEvent.click(screen.getByText('alpha'));
+    await waitFor(() => expect(renderedNames()).toEqual(expect.arrayContaining(['docs', 'readme.md'])));
+
+    // No "New workspace" in the header.
+    expect(screen.queryByLabelText('New workspace')).toBeNull();
+    // No row "actions" button — it would open an empty menu …
+    expect(screen.queryByLabelText('Folder actions alpha')).toBeNull();
+    expect(screen.queryByLabelText('File actions readme.md')).toBeNull();
+    // … and the row's context menu offers none of the writes either.
+    fireEvent.contextMenu(screen.getByText('alpha'));
+    expect(screen.queryByText('Add folder to workspace…')).toBeNull();
+    expect(screen.queryByText('Remove from workspace')).toBeNull();
+    expect(screen.queryByText('New file…')).toBeNull();
+    expect(screen.queryByText('New folder…')).toBeNull();
+    expect(screen.queryByText('Rename…')).toBeNull();
+    expect(screen.queryByText('Delete…')).toBeNull();
+    // None of the write dialogs can be reached.
+    expect(screen.queryByLabelText('Workspace name')).toBeNull();
+    expect(screen.queryByLabelText('Folder path')).toBeNull();
+  });
+
+  it('leaves the workspace UI exactly as it was while the flag is on (AC 2)', async () => {
+    const reactory = makeReactory(workspaceWithFolders());
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha']));
+
+    expect(screen.getByLabelText('New workspace')).toBeTruthy();
+    expect(screen.getByLabelText('Folder actions alpha')).toBeTruthy();
+
+    fireEvent.contextMenu(screen.getByText('Home'));
+    expect(screen.getByText('Add folder to workspace…')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('alpha'));
+    await waitFor(() =>
+      expect(renderedNames()).toEqual(expect.arrayContaining(['docs', 'readme.md'])),
+    );
+
+    fireEvent.contextMenu(screen.getByText('alpha'));
+    expect(screen.getByText('Remove from workspace')).toBeTruthy();
+    expect(screen.getByText('New file…')).toBeTruthy();
+    expect(screen.getByTestId('menu-new-folder')).toBeTruthy();
+
+    fireEvent.contextMenu(screen.getByText('docs'));
+    expect(screen.getByTestId('menu-rename')).toBeTruthy();
+    expect(screen.getByTestId('menu-delete')).toBeTruthy();
+  });
+
+  it('treats a flag that has not answered yet as off, without closing the open workspace (AC 4)', async () => {
+    // The hook answers its `false` default while the query is in flight — the
+    // explorer shows the folders and offers no writes for that window.
+    mockWorkspaceGitFlag = false;
+    mockWorkspaceGitFlagLoading = true;
+    const reactory = makeReactory(workspaceWithFolders());
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha']));
+
+    expect(screen.queryByLabelText('New workspace')).toBeNull();
+    expect(screen.queryByLabelText('Folder actions alpha')).toBeNull();
+    // The workspace is still open: the header still names it.
+    expect(screen.getByTestId('file-explorer-header').textContent).toContain('demo');
+  });
+
+  it('shows the mapped FEATURE_DISABLED sentence when a workspace write is refused (AC 3)', async () => {
+    const server = workspaceWithFolders();
+    server.mutationFailures.ReactoryAddWorkspaceFolder = {
+      code: 'FEATURE_DISABLED',
+      message: 'The workspace and git feature is not enabled for this tenant',
+    };
+    const reactory = makeReactory(server);
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha']));
+
+    fireEvent.contextMenu(screen.getByText('Home'));
+    fireEvent.click(screen.getByText('Add folder to workspace…'));
+    fireEvent.change(await screen.findByLabelText('Folder path'), {
+      target: { value: '/projects/alpha/docs' },
+    });
+    fireEvent.click(screen.getByLabelText('Add folder to workspace'));
+
+    // The code is mapped to the sentence that names the flag; the server's own
+    // wording — which names no flag — is not what the user reads.
+    expect(await screen.findByText(FEATURE_DISABLED_MESSAGE)).toBeTruthy();
+    expect(screen.queryByText(/not enabled for this tenant/)).toBeNull();
+  });
+
+  it('says why the chat toolbar asked for a dialog the flag will not open (AC 1, AC 3)', async () => {
+    mockWorkspaceGitFlag = false;
+    const reactory = makeReactory(workspaceWithFolders());
+
+    // The toolbar's "New workspace" entry is outside the explorer, so it can
+    // still be pressed. The dialog does not open; the mapped sentence says why.
+    renderSidebar(reactory, { createWorkspaceOpen: true });
+
+    const alert = await screen.findByTestId('action-error');
+    expect(alert.textContent).toContain(FEATURE_DISABLED_MESSAGE);
+    expect(screen.queryByLabelText('Workspace name')).toBeNull();
+  });
+
+  it('maps FEATURE_DISABLED on the remove-folder path as well (AC 3)', async () => {
+    const server = workspaceWithFolders();
+    server.mutationFailures.ReactoryRemoveWorkspaceFolder = {
+      code: 'FEATURE_DISABLED',
+      message: 'The workspace and git feature is not enabled for this tenant',
+    };
+    const reactory = makeReactory(server);
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha']));
+
+    fireEvent.contextMenu(screen.getByText('alpha'));
+    fireEvent.click(screen.getByText('Remove from workspace'));
+
+    const alert = await screen.findByTestId('action-error');
+    expect(alert.textContent).toContain(FEATURE_DISABLED_MESSAGE);
+    // The folder is still there: the write was refused, nothing was torn down.
+    expect(renderedNames()).toEqual(['alpha']);
+  });
+});
+
+describe('workspaceErrorMessage', () => {
+  it('maps FEATURE_DISABLED to a sentence naming the flag, and keeps every other refusal as the server wrote it', () => {
+    expect(WORKSPACE_ERROR_CODES).toContain('FEATURE_DISABLED');
+    expect(FEATURE_DISABLED_MESSAGE).toContain('core.WorkspaceGit@1.0.0');
+
+    expect(
+      workspaceErrorMessage(
+        'FEATURE_DISABLED',
+        'The workspace and git feature is not enabled for this tenant',
+      ),
+    ).toBe(FEATURE_DISABLED_MESSAGE);
+    // Lower case / padded codes are the same code.
+    expect(workspaceErrorMessage('  feature_disabled ', 'raw')).toBe(FEATURE_DISABLED_MESSAGE);
+
+    // A code with no copy of its own keeps the server's own sentence (F1).
+    expect(
+      workspaceErrorMessage('FOLDER_EXISTS', 'That folder is already part of this workspace.'),
+    ).toBe('That folder is already part of this workspace.');
+    expect(workspaceErrorMessage(null, 'fallback')).toBe('fallback');
   });
 });

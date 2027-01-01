@@ -15,6 +15,12 @@ import GitOperationFeedback from './parts/GitOperationFeedback';
 import type { FolderGitAction } from './parts/FolderContextMenu';
 import { useFolderGitInfo } from './hooks/useFolderGitInfo';
 import { useWorkspaceGitActions } from './hooks/useWorkspaceGitActions';
+import { useWorkspaceGitEnabled } from './hooks/useWorkspaceGitEnabled';
+import {
+  FEATURE_DISABLED_CODE,
+  FEATURE_DISABLED_MESSAGE,
+  workspaceErrorMessage,
+} from './parts/workspaceErrors';
 import { removeWorkspaceFolder } from './graphql/workspaceMutations';
 import { Workspace, WorkspaceGitInfo } from './hooks/useWorkspace';
 import type { TreeFolder } from './hooks/useWorkspaceTree';
@@ -70,6 +76,11 @@ function workspaceErrorCopy(
       return `${label} points outside the folders you can reach. ${error.message}`;
     case 'ACCESS_DENIED':
       return `You do not have access to ${label}. ${error.message}`;
+    case FEATURE_DISABLED_CODE:
+      // WP-11 — a read the flag refuses. It should not happen: reading a
+      // `.code-workspace` file is deliberately outside the flag. Stated plainly
+      // rather than as a code, in case the server ever changes its mind.
+      return FEATURE_DISABLED_MESSAGE;
     default:
       return `${label} could not be loaded. ${error.message}`;
   }
@@ -152,6 +163,20 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
   const { Box, Paper, Typography, IconButton, Drawer, Alert } = Material.MaterialCore;
   const { Close } = Material.MaterialIcons;
 
+  /**
+   * WP-11 — the tenant's `core.WorkspaceGit@1.0.0`. The server refuses every
+   * workspace write and every git call while it is off, so the explorer does
+   * not offer them: no "New workspace", no add/remove folder, no item CRUD, no
+   * git menu and no token configuration. Opening a `.code-workspace` and
+   * browsing its folders stays available — reads are deliberately outside the
+   * flag.
+   *
+   * A flag that has not resolved yet counts as off (the hook answers its
+   * `false` default), and nothing here closes an already-open workspace: the
+   * gate decides what is *offered*, never what is shown.
+   */
+  const { writesEnabled } = useWorkspaceGitEnabled();
+
   /** The col-resize grip shared by the sidebar and the preview drawer. */
   const DragHandle: React.FC<{ onMouseDown: (event: React.MouseEvent) => void }> = ({
     onMouseDown,
@@ -209,8 +234,16 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
 
   // The chat toolbar can ask for the create dialog directly.
   React.useEffect(() => {
-    if (createWorkspaceOpen) setCreateOpen(true);
-  }, [createWorkspaceOpen]);
+    if (!createWorkspaceOpen) return;
+    if (writesEnabled) {
+      setCreateOpen(true);
+      setActionError(null);
+      return;
+    }
+    // WP-11 — the toolbar entry outlives the flag: say why the dialog does not
+    // open, rather than doing nothing at all.
+    setActionError(FEATURE_DISABLED_MESSAGE);
+  }, [createWorkspaceOpen, writesEnabled]);
 
   const closeCreateWorkspace = React.useCallback(() => {
     setCreateOpen(false);
@@ -485,7 +518,9 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
       if (!activeWorkspace) return;
       const outcome = await removeWorkspaceFolder(reactory, activeWorkspace, folder.path);
       if (!outcome.ok) {
-        setActionError(outcome.error.message);
+        setActionError(
+          workspaceErrorMessage(outcome.error.code, outcome.error.message, il8n),
+        );
         reactory.error('FileExplorerSidebar: remove folder from workspace failed', outcome.error);
         return;
       }
@@ -548,6 +583,14 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
     return count(treeState.tree);
   }, [treeState.tree]);
 
+  /**
+   * The workspace write controls need an open workspace *and* the flag (WP-11).
+   * An absent handler is how the tree hides a control: `WorkspaceTree` renders
+   * the item menu, the add/remove-folder entries and the git items only when
+   * the explorer hands it the handler for them.
+   */
+  const canWrite = Boolean(activeWorkspace) && writesEnabled;
+
   const sidebarContent = (
     <Box
       sx={{
@@ -573,7 +616,7 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
         showHidden={showHidden}
         onToggleHidden={() => setShowHidden((h) => !h)}
         onRefresh={handleRefresh}
-        onNewWorkspace={() => setCreateOpen(true)}
+        onNewWorkspace={writesEnabled ? () => setCreateOpen(true) : undefined}
         onCloseWorkspace={handleCloseWorkspace}
         dock={dock}
         onDockChange={onDockChange}
@@ -616,13 +659,13 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
         onUnpinFile={onUnpinFile}
         onPinFolder={onPinFolder}
         onUnpinFolder={onUnpinFolder}
-        onItemAction={activeWorkspace ? setItemAction : undefined}
-        onAddFolder={activeWorkspace ? handleOpenAddFolder : undefined}
-        onRemoveFolder={activeWorkspace ? handleRemoveFolder : undefined}
+        onItemAction={canWrite ? setItemAction : undefined}
+        onAddFolder={canWrite ? handleOpenAddFolder : undefined}
+        onRemoveFolder={canWrite ? handleRemoveFolder : undefined}
         gitFor={activeWorkspace ? gitFor : undefined}
         gitBusyLabel={activeWorkspace ? gitBusyLabel : undefined}
         gitFailed={activeWorkspace ? (path: string) => gitFailedPath === path : undefined}
-        onGitAction={activeWorkspace ? handleGitAction : undefined}
+        onGitAction={canWrite ? handleGitAction : undefined}
       />
 
       {/* Hint */}
@@ -646,7 +689,7 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
 
   const dialogs = (
     <>
-      {createOpen && (
+      {createOpen && writesEnabled && (
         <CreateWorkspaceDialog
           reactory={reactory}
           il8n={il8n}
@@ -654,7 +697,7 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
           onCreated={handleWorkspaceCreated}
         />
       )}
-      {addFolderOpen && activeWorkspace && (
+      {addFolderOpen && canWrite && (
         <AddFolderDialog
           reactory={reactory}
           il8n={il8n}
@@ -664,7 +707,7 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
           onAdded={handleFolderAdded}
         />
       )}
-      {itemAction && activeWorkspace && (
+      {itemAction && canWrite && (
         <ItemActions
           reactory={reactory}
           il8n={il8n}
@@ -674,7 +717,7 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
           onDone={handleItemActionDone}
         />
       )}
-      {branchDialog && activeWorkspace && (
+      {branchDialog && canWrite && (
         <BranchDialog
           reactory={reactory}
           il8n={il8n}
@@ -695,7 +738,7 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
           }}
         />
       )}
-      {gitConfigOpen && activeWorkspace && (
+      {gitConfigOpen && canWrite && (
         <GitConfigDialog
           open
           workspacePath={activeWorkspace}
@@ -719,7 +762,7 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
         il8n={il8n}
         Material={Material}
         onClose={dismissGitNotice}
-        onConfigureToken={() => setGitConfigOpen(true)}
+        onConfigureToken={writesEnabled ? () => setGitConfigOpen(true) : undefined}
       />
     </>
   );

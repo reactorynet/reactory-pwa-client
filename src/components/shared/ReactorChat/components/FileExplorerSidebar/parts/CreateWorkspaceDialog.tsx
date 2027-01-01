@@ -5,6 +5,7 @@ import {
 } from '../graphql/workspaceQueries';
 import { createWorkspace } from '../graphql/workspaceMutations';
 import { isWorkspaceError, Workspace, WorkspaceError } from '../hooks/useWorkspace';
+import { workspaceErrorMessage } from './workspaceErrors';
 
 /**
  * Create a new `.code-workspace` file from the explorer (WP-09, D4).
@@ -114,7 +115,7 @@ const CreateWorkspaceDialog: React.FC<CreateWorkspaceDialogProps> = ({
     setBusy(false);
 
     if (!outcome.ok) {
-      setError(outcome.error.message);
+      setError(workspaceErrorMessage(outcome.error.code, outcome.error.message, il8n));
       return;
     }
 

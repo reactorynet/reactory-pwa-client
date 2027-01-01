@@ -6,6 +6,7 @@ import {
   deleteWorkspaceItem,
   renameWorkspaceItem,
 } from '../graphql/workspaceMutations';
+import { workspaceErrorMessage } from './workspaceErrors';
 
 /**
  * Item CRUD inside a workspace folder (WP-03, decision D5).
@@ -187,7 +188,7 @@ const ItemActions: React.FC<ItemActionsProps> = ({
         setError(null);
         return;
       }
-      setError(outcome.error.message);
+      setError(workspaceErrorMessage(outcome.error.code, outcome.error.message, il8n));
       return;
     }
 

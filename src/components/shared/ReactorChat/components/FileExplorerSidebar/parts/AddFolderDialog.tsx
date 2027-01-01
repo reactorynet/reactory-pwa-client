@@ -1,6 +1,7 @@
 import React from 'react';
 import { addWorkspaceFolder } from '../graphql/workspaceMutations';
 import { Workspace } from '../hooks/useWorkspace';
+import { workspaceErrorMessage } from './workspaceErrors';
 
 /**
  * Add a folder to the open workspace (`ReactoryAddWorkspaceFolder`).
@@ -72,7 +73,7 @@ const AddFolderDialog: React.FC<AddFolderDialogProps> = ({
     setBusy(false);
 
     if (!outcome.ok) {
-      setError(outcome.error.message);
+      setError(workspaceErrorMessage(outcome.error.code, outcome.error.message, il8n));
       return;
     }
 
