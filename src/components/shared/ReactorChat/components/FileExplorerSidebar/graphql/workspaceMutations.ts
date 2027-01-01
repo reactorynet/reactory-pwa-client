@@ -8,7 +8,8 @@ import { isWorkspaceError } from '../hooks/useWorkspace';
  *
  * Workspace definition (WP-01):
  *   `ReactoryCreateWorkspace`, `ReactoryAddWorkspaceFolder`,
- *   `ReactoryRemoveWorkspaceFolder`, `ReactoryDeleteWorkspace`.
+ *   `ReactoryRemoveWorkspaceFolder`, `ReactoryRenameWorkspaceFolder`,
+ *   `ReactoryDeleteWorkspace`.
  * Item CRUD inside a workspace folder (WP-03, decision D5):
  *   `ReactoryWorkspaceCreateFolder` / `CreateFile` / `RenameItem` / `DeleteItem`.
  *
@@ -37,6 +38,24 @@ export const REACTORY_ADD_WORKSPACE_FOLDER = gql`
 export const REACTORY_REMOVE_WORKSPACE_FOLDER = gql`
   mutation ReactoryRemoveWorkspaceFolder($workspace: String!, $folderPath: String!) {
     ReactoryRemoveWorkspaceFolder(workspace: $workspace, folderPath: $folderPath) {
+      ${WORKSPACE_RESULT_SELECTION}
+    }
+  }
+`;
+
+/**
+ * Rename one workspace folder's **label** — the `name` its entry carries in the
+ * `.code-workspace` file. The directory on disk is not touched (D5: workspace
+ * writes are metadata).
+ *
+ * `name` is nullable on purpose: an empty name clears the alias, and the label
+ * falls back to the folder's own basename. The mutation answers the same
+ * `ReactoryWorkspaceResult` union as every other workspace write, so the caller
+ * gets the refreshed workspace back and does not have to read it again.
+ */
+export const REACTORY_RENAME_WORKSPACE_FOLDER = gql`
+  mutation ReactoryRenameWorkspaceFolder($workspace: String!, $folderPath: String!, $name: String) {
+    ReactoryRenameWorkspaceFolder(workspace: $workspace, folderPath: $folderPath, name: $name) {
       ${WORKSPACE_RESULT_SELECTION}
     }
   }
@@ -169,6 +188,24 @@ export const removeWorkspaceFolder = (
   workspace: string,
   folderPath: string,
 ) => runWorkspaceMutation(reactory, REACTORY_REMOVE_WORKSPACE_FOLDER, { workspace, folderPath });
+/**
+ * Rename a workspace folder's label (`ReactoryRenameWorkspaceFolder`).
+ *
+ * `name` is trimmed, and a blank name is sent as `null`: that is how an alias is
+ * cleared, so the label falls back to the folder's own name. Nothing on disk is
+ * renamed, and the folder keeps its place in the workspace's `folders` array.
+ */
+export const renameWorkspaceFolder = (
+  reactory: Reactory.Client.ReactorySDK,
+  workspace: string,
+  folderPath: string,
+  name?: string | null,
+) =>
+  runWorkspaceMutation(reactory, REACTORY_RENAME_WORKSPACE_FOLDER, {
+    workspace,
+    folderPath,
+    name: String(name ?? '').trim() || null,
+  });
 
 export const createWorkspaceFolder = (
   reactory: Reactory.Client.ReactorySDK,

@@ -5,6 +5,7 @@ import {
   createWorkspaceFolder,
   deleteWorkspaceItem,
   removeWorkspaceFolder,
+  renameWorkspaceFolder,
   renameWorkspaceItem,
 } from '../graphql/workspaceMutations';
 import { createMockReactorySDK } from '@reactory/client-core/components/reactory/form-engine/testing/mockReactorySDK';
@@ -169,6 +170,53 @@ describe('workspaceMutations — the mutation runner contract', () => {
       // A folder delete is never recursive unless it was asked for.
       { ...base, path: '/projects/alpha/docs', recursive: false },
     ]);
+  });
+
+  it('renames a workspace folder label: trimmed, and blank sent as null to clear the alias', async () => {
+    const reactory = sdkWithMutation(async () => ({
+      data: { ReactoryRenameWorkspaceFolder: workspaceModel },
+    }));
+
+    const named = await renameWorkspaceFolder(
+      reactory,
+      '/ws/demo.code-workspace',
+      '/projects/alpha',
+      '  Alpha Service  ',
+    );
+    expect(named).toEqual({ ok: true, workspace: workspaceModel, error: null });
+
+    await renameWorkspaceFolder(reactory, '/ws/demo.code-workspace', '/projects/alpha', '   ');
+    await renameWorkspaceFolder(reactory, '/ws/demo.code-workspace', '/projects/alpha', null);
+
+    expect(reactory.graphqlMutation.mock.calls.map(([, variables]: any[]) => variables)).toEqual([
+      { workspace: '/ws/demo.code-workspace', folderPath: '/projects/alpha', name: 'Alpha Service' },
+      // An empty label clears the alias; the tree falls back to the folder's name.
+      { workspace: '/ws/demo.code-workspace', folderPath: '/projects/alpha', name: null },
+      { workspace: '/ws/demo.code-workspace', folderPath: '/projects/alpha', name: null },
+    ]);
+  });
+
+  it('reports the server refusal of a label rename as a WorkspaceError', async () => {
+    const reactory = sdkWithMutation(async () => ({
+      data: {
+        ReactoryRenameWorkspaceFolder: {
+          __typename: 'ReactoryWorkspaceError',
+          code: 'FOLDER_MISSING',
+          message: 'That folder is not part of this workspace.',
+        },
+      },
+    }));
+
+    const outcome = await renameWorkspaceFolder(
+      reactory,
+      '/ws/demo.code-workspace',
+      '/projects/gone',
+      'Gone',
+    );
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.workspace).toBeNull();
+    expect(outcome.error?.code).toBe('FOLDER_MISSING');
   });
 
   it('passes recursive: true when the delete asked for it', async () => {

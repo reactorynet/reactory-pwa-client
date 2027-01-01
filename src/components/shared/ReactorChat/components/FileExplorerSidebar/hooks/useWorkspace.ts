@@ -96,8 +96,15 @@ export interface UseWorkspaceResult {
   summary: WorkspaceGitSummary;
   loading: boolean;
   error: WorkspaceError | null;
-  /** Re-read the workspace. `refresh: true` asks for a fresh git reading. */
+  /** Re-read the workspace (optionally asking for a fresh git reading). */
   reload: (options?: { refresh?: boolean }) => void;
+  /**
+   * Adopt a workspace a mutation just answered (`ReactoryWorkspaceResult`) as the
+   * model on screen, without asking for it again: the write already returned its
+   * folders in file order, so a second `ReactoryWorkspace` read would only add a
+   * round trip and a window in which the tree and the header disagree.
+   */
+  applyWorkspace: (workspace: Workspace) => void;
 }
 
 /**
@@ -174,6 +181,15 @@ export function useWorkspace(
     setNonce((current) => current + 1);
   }, []);
 
+  /**
+   * Take a workspace a mutation answered as the model on screen. No read follows:
+   * the mutation already answered the folders in file order.
+   */
+  const applyWorkspace = React.useCallback((next: Workspace) => {
+    setWorkspace(next);
+    setError(null);
+    setLoading(false);
+  }, []);
   const folders = React.useMemo(() => workspace?.folders ?? [], [workspace]);
   const summary = React.useMemo(() => summarizeWorkspaceGit(folders), [folders]);
 
@@ -185,6 +201,7 @@ export function useWorkspace(
     loading,
     error,
     reload,
+    applyWorkspace,
   };
 }
 
