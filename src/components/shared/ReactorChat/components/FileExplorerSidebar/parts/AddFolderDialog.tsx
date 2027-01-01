@@ -1,6 +1,7 @@
 import React from 'react';
 import { addWorkspaceFolder } from '../graphql/workspaceMutations';
 import { Workspace } from '../hooks/useWorkspace';
+import FolderPickerDialog from './FolderPickerDialog';
 import { workspaceErrorMessage } from './workspaceErrors';
 
 /**
@@ -9,6 +10,11 @@ import { workspaceErrorMessage } from './workspaceErrors';
  * The server writes only the `folders` array of the `.code-workspace` file, so
  * comments, `settings` and key order survive (D3). The folder must exist on
  * disk; its label defaults to the folder's own name.
+ *
+ * The typed path stays the quick path for someone who already knows it. "Browse…"
+ * opens `FolderPickerDialog` — a browse-only slice of the explorer that lists
+ * folders, lets several be ticked at once and adds each one through the same
+ * mutation — so the path never has to be typed at all.
  */
 
 export interface AddFolderDialogProps {
@@ -21,6 +27,14 @@ export interface AddFolderDialogProps {
   onClose: () => void;
   /** Called with the workspace the server answered, folders in file order. */
   onAdded: (workspace: Workspace) => void;
+  /**
+   * Called with the workspace after the picker added a batch of folders.
+   *
+   * A batch can add more than one folder, and the picker stays open to report
+   * the ones that were refused, so the caller may want to refresh the tree
+   * without closing this dialog. Defaults to `onAdded`.
+   */
+  onBatchAdded?: (workspace: Workspace) => void;
 }
 
 const AddFolderDialog: React.FC<AddFolderDialogProps> = ({
@@ -30,12 +44,14 @@ const AddFolderDialog: React.FC<AddFolderDialogProps> = ({
   initialPath,
   onClose,
   onAdded,
+  onBatchAdded,
 }) => {
   const { Material } = reactory.getComponents<{
     Material: Reactory.Client.Web.IMaterialModule;
   }>(['material-ui.Material']);
 
   const {
+    Box,
     Dialog,
     DialogTitle,
     DialogContent,
@@ -54,6 +70,7 @@ const AddFolderDialog: React.FC<AddFolderDialogProps> = ({
   const [name, setName] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [browseOpen, setBrowseOpen] = React.useState(false);
 
   const handleSave = async () => {
     const folderPath = path.trim();
@@ -91,15 +108,27 @@ const AddFolderDialog: React.FC<AddFolderDialogProps> = ({
           )}
         </DialogContentText>
 
-        <TextField
-          autoFocus
-          fullWidth
-          margin="dense"
-          label={t('addFolderPath', 'Folder path')}
-          value={path}
-          onChange={(event: React.ChangeEvent<HTMLInputElement>) => setPath(event.target.value)}
-          disabled={busy}
-        />
+        <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+          <TextField
+            autoFocus
+            fullWidth
+            margin="dense"
+            label={t('addFolderPath', 'Folder path')}
+            value={path}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => setPath(event.target.value)}
+            disabled={busy}
+          />
+          <Button
+            variant="outlined"
+            sx={{ mt: 1, whiteSpace: 'nowrap' }}
+            onClick={() => setBrowseOpen(true)}
+            disabled={busy}
+            aria-label={t('addFolderBrowse', 'Browse…')}
+            data-testid="add-folder-browse"
+          >
+            {t('addFolderBrowse', 'Browse…')}
+          </Button>
+        </Box>
         <TextField
           fullWidth
           margin="dense"
@@ -132,6 +161,23 @@ const AddFolderDialog: React.FC<AddFolderDialogProps> = ({
           )}
         </Button>
       </DialogActions>
+
+      {browseOpen && (
+        <FolderPickerDialog
+          reactory={reactory}
+          il8n={il8n}
+          workspace={workspace}
+          initialPath={path.trim().length > 0 ? path.trim() : initialPath}
+          onAdded={(added) => (onBatchAdded ?? onAdded)(added)}
+          onClose={(outcome) => {
+            setBrowseOpen(false);
+            // A finished batch means the picker did the job this dialog was
+            // opened for, so the dialog closes with it. A cancel leaves the
+            // typed path where the user left it.
+            if (outcome && outcome.added > 0) onClose();
+          }}
+        />
+      )}
     </Dialog>
   );
 };

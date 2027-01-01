@@ -9,6 +9,7 @@ import WorkspaceHeader, { DockSide } from './parts/WorkspaceHeader';
 import WorkspaceTree from './parts/WorkspaceTree';
 import CreateWorkspaceDialog from './parts/CreateWorkspaceDialog';
 import AddFolderDialog from './parts/AddFolderDialog';
+import RenameFolderDialog from './parts/RenameFolderDialog';
 import ItemActions, { ItemActionRequest } from './parts/ItemActions';
 import BranchDialog from './parts/BranchDialog';
 import GitOperationFeedback from './parts/GitOperationFeedback';
@@ -208,6 +209,9 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
   const [createOpen, setCreateOpen] = React.useState(false);
   const [addFolderOpen, setAddFolderOpen] = React.useState(false);
   const [addFolderSeed, setAddFolderSeed] = React.useState<string | undefined>(undefined);
+  const [renameFolder, setRenameFolder] = React.useState<{ name: string; path: string } | null>(
+    null,
+  );
   const [itemAction, setItemAction] = React.useState<ItemActionRequest | null>(null);
   const [actionError, setActionError] = React.useState<string | null>(null);
   // WP-10: the branch dialog of one repository, the git token configuration
@@ -547,6 +551,36 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
   );
 
   /**
+   * The folder picker added a batch. It stays open to report a folder the server
+   * refused, so this refreshes the tree without closing the dialogs it sits in.
+   */
+  const handleBatchAdded = React.useCallback(
+    (workspace: Workspace) => {
+      handleWorkspaceMutated(workspace, undefined);
+      treeState.reload();
+    },
+    [handleWorkspaceMutated, treeState],
+  );
+
+  /**
+   * A workspace folder's label was renamed (metadata only, D5).
+   *
+   * The mutation answered the refreshed workspace, and that answer *is* the new
+   * model — no `ReactoryWorkspace` read follows. The root listing carries the
+   * labels the workspace file gives its folders, so it is listed again (without
+   * collapsing the tree) for the new one to show on the row.
+   */
+  const handleFolderRenamed = React.useCallback(
+    (workspace: Workspace) => {
+      setRenameFolder(null);
+      setActionError(null);
+      workspaceState.applyWorkspace(workspace);
+      void treeState.refreshPath('/');
+    },
+    [treeState, workspaceState],
+  );
+
+  /**
    * A git action from a repository folder's row menu (WP-10). Pull and push run
    * here — the row shows their progress and refuses a second action on it — and
    * the branch actions open the branch dialog on that repository.
@@ -662,6 +696,7 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
         onItemAction={canWrite ? setItemAction : undefined}
         onAddFolder={canWrite ? handleOpenAddFolder : undefined}
         onRemoveFolder={canWrite ? handleRemoveFolder : undefined}
+        onRenameFolder={canWrite ? setRenameFolder : undefined}
         gitFor={activeWorkspace ? gitFor : undefined}
         gitBusyLabel={activeWorkspace ? gitBusyLabel : undefined}
         gitFailed={activeWorkspace ? (path: string) => gitFailedPath === path : undefined}
@@ -705,6 +740,17 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
           initialPath={addFolderSeed}
           onClose={() => setAddFolderOpen(false)}
           onAdded={handleFolderAdded}
+          onBatchAdded={handleBatchAdded}
+        />
+      )}
+      {renameFolder && canWrite && activeWorkspace && (
+        <RenameFolderDialog
+          reactory={reactory}
+          il8n={il8n}
+          workspace={activeWorkspace}
+          folder={renameFolder}
+          onClose={() => setRenameFolder(null)}
+          onRenamed={handleFolderRenamed}
         />
       )}
       {itemAction && canWrite && (

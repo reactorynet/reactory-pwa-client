@@ -6,6 +6,11 @@ export { default as WorkspaceHeader } from './parts/WorkspaceHeader';
 export { default as WorkspaceTree } from './parts/WorkspaceTree';
 export { default as CreateWorkspaceDialog } from './parts/CreateWorkspaceDialog';
 export { default as AddFolderDialog } from './parts/AddFolderDialog';
+export { default as FolderPickerDialog } from './parts/FolderPickerDialog';
+export type { FolderPickerDialogProps } from './parts/FolderPickerDialog';
+export { default as RenameFolderDialog } from './parts/RenameFolderDialog';
+export type { RenameFolderDialogProps } from './parts/RenameFolderDialog';
+export { default as RenameFolderAction } from './parts/RenameFolderAction';
 export { default as ItemActions } from './parts/ItemActions';
 export { default as RemoveFolderAction } from './parts/RemoveFolderAction';
 export type { ItemActionRequest, ItemActionDoneResult } from './parts/ItemActions';
@@ -41,6 +46,9 @@ export {
   WORKSPACE_GIT_FEATURE_FQN,
   FEATURE_DISABLED_CODE,
   FEATURE_DISABLED_MESSAGE,
+  FOLDER_EXISTS_MESSAGE,
+  FOLDER_MISSING_MESSAGE,
+  INVALID_PATH_MESSAGE,
 } from './parts/workspaceErrors';
 
 export { useWorkspace, summarizeWorkspaceGit } from './hooks/useWorkspace';

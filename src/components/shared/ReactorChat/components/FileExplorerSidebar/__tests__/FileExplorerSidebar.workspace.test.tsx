@@ -1,12 +1,21 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import FileExplorerSidebar from '../FileExplorerSidebar';
 import { summarizeWorkspaceGit } from '../hooks/useWorkspace';
-import { FakeWorkspaceServer, makeReactory, mutationsOf, il8n } from './workspaceTestHarness';
+import {
+  FakeWorkspaceServer,
+  makeReactory,
+  mutationsOf,
+  operationName,
+  il8n,
+} from './workspaceTestHarness';
 import {
   workspaceErrorMessage,
   WORKSPACE_ERROR_CODES,
   FEATURE_DISABLED_MESSAGE,
+  FOLDER_EXISTS_MESSAGE,
+  FOLDER_MISSING_MESSAGE,
+  INVALID_PATH_MESSAGE,
 } from '../parts/workspaceErrors';
 
 jest.mock('../../../hooks/useDesktopEnvironment', () => ({
@@ -547,6 +556,344 @@ describe('summarizeWorkspaceGit', () => {
 });
 
 /**
+ * REACTORY-302016408/20270101/3024862358 — the client half of the folder
+ * picker and the workspace-folder label rename.
+ *
+ * Typing a path means knowing it. `FolderPickerDialog` answers that with a
+ * browse-only slice of the explorer — folders only, multi-select, everything
+ * else absent — reached from the "Browse…" button in `AddFolderDialog`. And a
+ * workspace folder's label (`folders[].name` in the `.code-workspace` file) can
+ * be renamed from the row menu without touching the directory on disk.
+ */
+describe('folder picker — browse only, folders only, multi-select', () => {
+  const openAddFolderDialog = () => {
+    fireEvent.contextMenu(screen.getByText('Home'));
+    fireEvent.click(screen.getByText('Add folder to workspace…'));
+  };
+
+  const openPicker = async () => {
+    openAddFolderDialog();
+    fireEvent.click(await screen.findByLabelText('Browse…'));
+    const tree = await screen.findByTestId('folder-picker-tree');
+    return within(tree);
+  };
+
+  const userFilesCalls = (reactory: { graphqlQuery: jest.Mock }) =>
+    reactory.graphqlQuery.mock.calls
+      .filter(([document]: any[]) => operationName(document) === 'ReactoryUserFiles')
+      .map(([, variables]: any[]) => variables);
+
+  it('opens from "Browse…" and lists folders only, expanding lazily through ReactoryUserFiles (AC 1, 2)', async () => {
+    const server = new FakeWorkspaceServer()
+      .addFolder('/projects')
+      .addFolder('/projects/alpha')
+      .addFolder('/projects/beta')
+      .addFile('/projects/notes.md')
+      .addWorkspace(WS, { folders: ['/projects/alpha'] });
+    const reactory = makeReactory(server);
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha']));
+
+    const picker = await openPicker();
+
+    // The home root is listed as folders; a file is not shown at all, because
+    // nothing could be selected from it here.
+    await waitFor(() => expect(picker.getByTestId('picker-name-/projects')).toBeTruthy());
+    expect(picker.queryByText('notes.md')).toBeNull();
+
+    // A folder is listed only when it is expanded — the same lazy listing the
+    // explorer does, on the same query.
+    expect(picker.queryByTestId('picker-name-/projects/beta')).toBeNull();
+    fireEvent.click(picker.getByLabelText('Expand projects'));
+    await waitFor(() => expect(picker.getByTestId('picker-name-/projects/beta')).toBeTruthy());
+    expect(picker.getByTestId('picker-name-/projects/alpha')).toBeTruthy();
+
+    // The listing is the explorer's own query, scoped to the user's folders and
+    // never to the workspace: the picker is choosing folders the workspace does
+    // not hold yet.
+    expect(userFilesCalls(reactory)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/', workspace: undefined }),
+        expect.objectContaining({ path: '/projects', workspace: undefined }),
+      ]),
+    );
+
+    // None of the explorer's other features is offered inside the picker: no
+    // pin, no preview, no create / rename / delete, no git item, no workspace
+    // switching, no hidden-files toggle.
+    expect(picker.queryByText(/New file|New folder|Delete|Remove from workspace|Pull|Push/)).toBeNull();
+    expect(screen.queryByTestId('remove-folder-action')).toBeNull();
+    expect(screen.queryByTestId('rename-folder-action')).toBeNull();
+    expect(picker.queryByLabelText(/Show hidden files|Hide hidden files/)).toBeNull();
+    expect(picker.queryByLabelText('Refresh')).toBeNull();
+  });
+
+  it('ticks several folders, keeps the ticks across collapse/expand, and adds one per folder (AC 3)', async () => {
+    const server = new FakeWorkspaceServer()
+      .addFolder('/projects')
+      .addFolder('/projects/alpha')
+      .addFolder('/projects/beta')
+      .addFolder('/projects/gamma')
+      .addWorkspace(WS, { folders: ['/projects/alpha'] });
+    const reactory = makeReactory(server);
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha']));
+
+    const picker = await openPicker();
+    await waitFor(() => expect(picker.getByTestId('picker-name-/projects')).toBeTruthy());
+    fireEvent.click(picker.getByLabelText('Expand projects'));
+    await waitFor(() => expect(picker.getByLabelText('beta')).toBeTruthy());
+
+    // Two folders ticked in one pass, and the dialog says which.
+    fireEvent.click(picker.getByLabelText('beta'));
+    fireEvent.click(picker.getByLabelText('gamma'));
+    await waitFor(() =>
+      expect(screen.getByTestId('picker-selection-summary').textContent).toBe('2 folders selected'),
+    );
+    // The dialog summarises what is about to be added, path by path.
+    expect(screen.getByTestId('picker-selection-list').textContent).toContain('/projects/beta');
+    expect(screen.getByTestId('picker-selection-list').textContent).toContain('/projects/gamma');
+
+    // The selection survives collapsing and expanding again.
+    fireEvent.click(picker.getByLabelText('Collapse projects'));
+    await waitFor(() => expect(picker.queryByLabelText('beta')).toBeNull());
+    fireEvent.click(picker.getByLabelText('Expand projects'));
+    await waitFor(() =>
+      expect((picker.getByLabelText('beta') as HTMLInputElement).checked).toBe(true),
+    );
+    expect((picker.getByLabelText('gamma') as HTMLInputElement).checked).toBe(true);
+
+    fireEvent.click(screen.getByLabelText('Add selected'));
+
+    // One call per folder — the server takes a single folder per call.
+    await waitFor(() =>
+      expect(mutationsOf(reactory, 'ReactoryAddWorkspaceFolder')).toHaveLength(2),
+    );
+    expect(mutationsOf(reactory, 'ReactoryAddWorkspaceFolder')).toEqual([
+      { workspace: WS, folder: { path: '/projects/beta', name: null } },
+      { workspace: WS, folder: { path: '/projects/gamma', name: null } },
+    ]);
+
+    // The tree is refreshed once, in the order the workspace file lists them,
+    // and the picker closes on a clean batch.
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha', 'beta', 'gamma']));
+    await waitFor(() => expect(screen.queryByTestId('folder-picker-tree')).toBeNull());
+  });
+
+  it('reports a folder the workspace already lists and still adds the rest (AC 3, 7)', async () => {
+    const server = new FakeWorkspaceServer()
+      .addFolder('/projects')
+      .addFolder('/projects/alpha')
+      .addFolder('/projects/beta')
+      .addWorkspace(WS, { folders: ['/projects/alpha'] });
+    const reactory = makeReactory(server);
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha']));
+
+    const picker = await openPicker();
+    await waitFor(() => expect(picker.getByTestId('picker-name-/projects')).toBeTruthy());
+    fireEvent.click(picker.getByLabelText('Expand projects'));
+    await waitFor(() => expect(picker.getByLabelText('alpha')).toBeTruthy());
+
+    fireEvent.click(picker.getByLabelText('alpha'));
+    fireEvent.click(picker.getByLabelText('beta'));
+    fireEvent.click(screen.getByLabelText('Add selected'));
+
+    await waitFor(() =>
+      expect(mutationsOf(reactory, 'ReactoryAddWorkspaceFolder')).toHaveLength(2),
+    );
+
+    // The refused folder is named, with the mapped FOLDER_EXISTS sentence, and
+    // it does not stop the folder after it.
+    await waitFor(() =>
+      expect(screen.getByTestId('picker-errors').textContent).toContain(
+        'alpha: That folder is already part of this workspace.',
+      ),
+    );
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha', 'beta']));
+
+    // The picker stays open on a refusal; what went in is out of the selection,
+    // what was refused is still ticked so a second press retries only that one.
+    expect(screen.getByTestId('folder-picker-tree')).toBeTruthy();
+    expect((picker.getByLabelText('alpha') as HTMLInputElement).checked).toBe(true);
+    expect((picker.getByLabelText('beta') as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('shows the mapped FEATURE_DISABLED sentence when the tenant flag is off (AC 7)', async () => {
+    const server = new FakeWorkspaceServer()
+      .addFolder('/projects')
+      .addFolder('/projects/beta')
+      .addWorkspace(WS, { folders: [] });
+    server.mutationFailures.ReactoryAddWorkspaceFolder = {
+      code: 'FEATURE_DISABLED',
+      message: 'The workspace and git feature is not enabled for this tenant',
+    };
+    const reactory = makeReactory(server);
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+    await waitFor(() => expect(screen.getByTestId('workspace-tree')).toBeTruthy());
+
+    const picker = await openPicker();
+    await waitFor(() => expect(picker.getByTestId('picker-name-/projects')).toBeTruthy());
+    fireEvent.click(picker.getByLabelText('Expand projects'));
+    await waitFor(() => expect(picker.getByLabelText('beta')).toBeTruthy());
+    fireEvent.click(picker.getByLabelText('beta'));
+    fireEvent.click(screen.getByLabelText('Add selected'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('picker-errors').textContent).toContain(FEATURE_DISABLED_MESSAGE),
+    );
+    // Nothing was written: the folder is not in the tree.
+    expect(renderedNames()).toEqual([]);
+  });
+});
+
+describe('workspace folder label rename', () => {
+  const workspaceReads = (reactory: { graphqlQuery: jest.Mock }) =>
+    reactory.graphqlQuery.mock.calls.filter(
+      ([document]: any[]) => operationName(document) === 'ReactoryWorkspace',
+    ).length;
+
+  const openRenameDialog = async (label: string) => {
+    fireEvent.contextMenu(screen.getByText(label));
+    fireEvent.click(screen.getByTestId('rename-folder-action'));
+    return (await screen.findByLabelText('Label')) as HTMLInputElement;
+  };
+
+  it('offers the label rename on a workspace folder row, prefilled, and shows the new label from the returned workspace (AC 4, 6)', async () => {
+    const server = new FakeWorkspaceServer()
+      .addFolder('/projects/alpha')
+      .addFolder('/projects/beta')
+      .addWorkspace(WS, {
+        folders: ['/projects/alpha', '/projects/beta'],
+        names: { '/projects/alpha': 'Alpha App' },
+      });
+    const reactory = makeReactory(server);
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+    await waitFor(() => expect(renderedNames()).toEqual(['Alpha App', 'beta']));
+
+    const readsBefore = workspaceReads(reactory);
+
+    fireEvent.contextMenu(screen.getByText('Alpha App'));
+    const action = screen.getByTestId('rename-folder-action');
+    expect(action.textContent).toContain('Rename label…');
+    // The copy says what is and is not renamed, before the dialog is even open.
+    expect(action.textContent).toMatch(/workspace file only/i);
+    expect(action.textContent).toMatch(/folder on disk is not renamed/i);
+    fireEvent.click(action);
+
+    // Prefilled with the label the workspace file gives the folder.
+    const field = (await screen.findByLabelText('Label')) as HTMLInputElement;
+    expect(field.value).toBe('Alpha App');
+    expect(
+      screen.getByText(/This changes the label in the workspace file only/i).textContent,
+    ).toMatch(/the folder on disk is not renamed/i);
+
+    fireEvent.change(field, { target: { value: '  Alpha Service  ' } });
+    fireEvent.click(screen.getByLabelText('Rename folder label'));
+
+    await waitFor(() =>
+      expect(mutationsOf(reactory, 'ReactoryRenameWorkspaceFolder')).toHaveLength(1),
+    );
+    expect(mutationsOf(reactory, 'ReactoryRenameWorkspaceFolder')[0]).toEqual({
+      workspace: WS,
+      folderPath: '/projects/alpha',
+      name: 'Alpha Service',
+    });
+
+    // The tree shows the label the mutation answered …
+    await waitFor(() => expect(renderedNames()).toEqual(['Alpha Service', 'beta']));
+    // … and the order the workspace file lists the folders is untouched.
+    expect(server.workspaces[WS].folders).toEqual(['/projects/alpha', '/projects/beta']);
+    // The answer was used: the workspace model was not read again.
+    expect(workspaceReads(reactory)).toBe(readsBefore);
+    // No item CRUD was involved — nothing on disk is renamed (D5).
+    expect(mutationsOf(reactory, 'ReactoryWorkspaceRenameItem')).toHaveLength(0);
+  });
+
+  it('clears the alias when the label is emptied and falls back to the folder name (AC 5)', async () => {
+    const server = new FakeWorkspaceServer()
+      .addFolder('/projects/alpha')
+      .addFolder('/projects/beta')
+      .addWorkspace(WS, {
+        folders: ['/projects/alpha', '/projects/beta'],
+        names: { '/projects/beta': 'Beta Service' },
+      });
+    const reactory = makeReactory(server);
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha', 'Beta Service']));
+
+    const field = await openRenameDialog('Beta Service');
+    fireEvent.change(field, { target: { value: '   ' } });
+    fireEvent.click(screen.getByLabelText('Rename folder label'));
+
+    await waitFor(() =>
+      expect(mutationsOf(reactory, 'ReactoryRenameWorkspaceFolder')).toHaveLength(1),
+    );
+    // A blank label is sent as null — that is how the alias is cleared.
+    expect(mutationsOf(reactory, 'ReactoryRenameWorkspaceFolder')[0]).toEqual({
+      workspace: WS,
+      folderPath: '/projects/beta',
+      name: null,
+    });
+
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha', 'beta']));
+  });
+
+  it('maps FEATURE_DISABLED and FOLDER_MISSING on the rename path and keeps the folder as it was (AC 7)', async () => {
+    const server = new FakeWorkspaceServer()
+      .addFolder('/projects/alpha')
+      .addWorkspace(WS, { folders: ['/projects/alpha'] });
+    server.mutationFailures.ReactoryRenameWorkspaceFolder = {
+      code: 'FEATURE_DISABLED',
+      message: 'The workspace and git feature is not enabled for this tenant',
+    };
+    const reactory = makeReactory(server);
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha']));
+
+    const field = await openRenameDialog('alpha');
+    fireEvent.change(field, { target: { value: 'Alpha Service' } });
+    fireEvent.click(screen.getByLabelText('Rename folder label'));
+
+    expect(await screen.findByText(FEATURE_DISABLED_MESSAGE)).toBeTruthy();
+    expect(renderedNames()).toEqual(['alpha']);
+
+    // A folder that is no longer part of the workspace answers FOLDER_MISSING,
+    // and that has a sentence of its own too.
+    server.mutationFailures.ReactoryRenameWorkspaceFolder = {
+      code: 'FOLDER_MISSING',
+      message: 'That folder is not part of this workspace.',
+    };
+    fireEvent.click(screen.getByLabelText('Rename folder label'));
+
+    expect(await screen.findByText(FOLDER_MISSING_MESSAGE)).toBeTruthy();
+    expect(renderedNames()).toEqual(['alpha']);
+  });
+
+  it('offers no label rename while the tenant flag is off (WP-11)', async () => {
+    mockWorkspaceGitFlag = false;
+    const server = new FakeWorkspaceServer()
+      .addFolder('/projects/alpha')
+      .addWorkspace(WS, { folders: ['/projects/alpha'] });
+    const reactory = makeReactory(server);
+
+    renderSidebar(reactory, { activeWorkspace: WS, activeWorkspaceName: 'demo' });
+    await waitFor(() => expect(renderedNames()).toEqual(['alpha']));
+
+    fireEvent.contextMenu(screen.getByText('alpha'));
+    expect(screen.queryByTestId('rename-folder-action')).toBeNull();
+    expect(screen.queryByText('Rename label…')).toBeNull();
+  });
+});
+
+/**
  * WP-11 — the client half of the feature flag the documentation advertises.
  *
  * `core.WorkspaceGit@1.0.0` off means the server refuses every workspace write
@@ -719,10 +1066,24 @@ describe('workspaceErrorMessage', () => {
     // Lower case / padded codes are the same code.
     expect(workspaceErrorMessage('  feature_disabled ', 'raw')).toBe(FEATURE_DISABLED_MESSAGE);
 
+    // The codes the picker and the label rename add copy for, so a batch says
+    // the same thing whichever folder was refused.
+    expect(workspaceErrorMessage('FOLDER_EXISTS', 'raw')).toBe(FOLDER_EXISTS_MESSAGE);
+    expect(workspaceErrorMessage('FOLDER_MISSING', 'raw')).toBe(FOLDER_MISSING_MESSAGE);
+    expect(workspaceErrorMessage('INVALID_PATH', 'raw')).toBe(INVALID_PATH_MESSAGE);
+    expect(WORKSPACE_ERROR_CODES).toEqual(
+      expect.arrayContaining([
+        'FEATURE_DISABLED',
+        'FOLDER_EXISTS',
+        'FOLDER_MISSING',
+        'INVALID_PATH',
+      ]),
+    );
+
     // A code with no copy of its own keeps the server's own sentence (F1).
-    expect(
-      workspaceErrorMessage('FOLDER_EXISTS', 'That folder is already part of this workspace.'),
-    ).toBe('That folder is already part of this workspace.');
+    expect(workspaceErrorMessage('WORKSPACE_NOT_FOUND', 'No workspace at /ws/x')).toBe(
+      'No workspace at /ws/x',
+    );
     expect(workspaceErrorMessage(null, 'fallback')).toBe('fallback');
   });
 });
