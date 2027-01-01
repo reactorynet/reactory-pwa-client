@@ -30,8 +30,11 @@ export interface DetectFileTypeResult {
  * File operation scope.
  * - `server`: rooted at the server's APP_DATA_ROOT. Requires ADMIN/DEVELOPER.
  * - `user`: rooted at the caller's home folder. Requires only authentication.
+ * - `workspace`: confined to the folders the `.code-workspace` file named in
+ *   `workspace` lists. This is what lets a workspace folder *outside* the
+ *   caller's home folder be previewed and edited (WP-02, finding F3).
  */
-export type FileScope = 'server' | 'user';
+export type FileScope = 'server' | 'user' | 'workspace';
 
 export interface FileSavePayload {
   path: string;
@@ -79,6 +82,11 @@ export interface FileProps {
   path: string;
   /** Defaults to `server`. Use `user` to edit files in the caller's home folder. */
   scope?: FileScope;
+  /**
+   * Path of the `.code-workspace` file whose folders the path is confined to.
+   * Required when `scope` is `workspace`; ignored otherwise.
+   */
+  workspace?: string;
   format?: FileFormat;
   mimetype?: string;
   mimeType?: string;

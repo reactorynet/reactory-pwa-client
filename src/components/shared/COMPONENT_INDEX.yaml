@@ -361,6 +361,20 @@ categories:
       description: "User profile display and management component"
       type: "component"
       
+    - name: "UserSecretWallet"
+      path: "./UserSecretWallet/"
+      description: "The signed-in user's secret wallet: lists their credentials (label, kind, host, last used, revoked) and adds, rotates and revokes them. Never displays a secret value. Registered as core.UserSecretWallet@1.0.0 (USER, ADMIN); shared by the git configuration screen and the chat side panel."
+      type: "component"
+      registration: "core.UserSecretWallet@1.0.0"
+      exports: ["UserSecretWallet", "SecretEditorDialog", "SecretRow"]
+      
+    - name: "GitConfiguration"
+      path: "./GitConfiguration/"
+      description: "The git configuration screen for the open workspace: the git remotes of each folder, the host derived from each remote's webUrl, and the wallet credential bound to that host. Sets a token through the wallet editor (SecretEditorDialog), picks an existing wallet entry, or revokes one. Never displays a remote URL or a secret value and stores nothing of its own. Registered as core.GitConfiguration@1.0.0 (USER, ADMIN)."
+      type: "component"
+      registration: "core.GitConfiguration@1.0.0"
+      exports: ["GitConfiguration", "GitRemoteRow", "GitConfigDialog"]
+
     - name: "NotificationWidget"
       path: "./NotificationWidget/"
       description: "User notification display widget"

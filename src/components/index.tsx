@@ -121,6 +121,8 @@ import JsonSchemaEditor from './shared/JsonSchemaEditor';
 import FormEditor from './shared/FormEditor';
 import { UserHomeFolder } from './shared/UserHomeFolder';
 import { ServerFileExplorerComponentDefinition } from './shared/ServerFileExplorer';
+import { UserSecretWalletComponentDefinition } from './shared/UserSecretWallet';
+import { GitConfigurationComponentDefinition } from './shared/GitConfiguration';
 import {
   BarChartComponentDefinition,
   LineChartComponentDefinition,
@@ -1239,6 +1241,14 @@ export const componentRegistery: ReactoryClientComponentRegistration[] = [
   // server modules compiled into client plugins can resolve it through
   // reactory.getComponents() instead of re-implementing the browser.
   ServerFileExplorerComponentDefinition,
+  // core.UserSecretWallet@1.0.0 - the signed-in user's secret wallet (list /
+  // add / rotate / revoke, metadata only). Registered so an app route, the chat
+  // side panel and the git configuration screen (WP-08) can mount it by FQN.
+  UserSecretWalletComponentDefinition,
+  // core.GitConfiguration@1.0.0 - the git remotes of the open workspace with the
+  // wallet credential bound to each host (WP-08). Registered so the chat, an app
+  // route or another shared component can mount it by FQN.
+  GitConfigurationComponentDefinition,
   {
     nameSpace: 'reactory',
     name: 'FormEditorEnhanced',

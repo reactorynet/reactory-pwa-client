@@ -47,17 +47,20 @@ export interface WriteFileInput {
   baseRevision?: string;
   force?: boolean;
   scope?: FileScope;
+  /** Path of the `.code-workspace` file, required when `scope` is `workspace`. */
+  workspace?: string;
 }
 
 export const readFile = async (
   reactory: Reactory.Client.ReactorySDK,
   path: string,
   scope: FileScope = 'server',
+  workspace?: string,
 ): Promise<FileContentResult> => {
   const { data } = await reactory.graphqlQuery<
     { ReactoryReadFile: FileContentResult | FileErrorResult },
-    { path: string; scope: FileScope }
-  >(ReactoryReadFile, { path, scope });
+    { path: string; scope: FileScope; workspace?: string }
+  >(ReactoryReadFile, { path, scope, workspace });
   return unwrap(data.ReactoryReadFile);
 };
 
@@ -79,11 +82,12 @@ export const openFileSession = async (
   reactory: Reactory.Client.ReactorySDK,
   path: string,
   scope: FileScope = 'server',
+  workspace?: string,
 ): Promise<FileSessionResult> => {
   const { data } = await reactory.graphqlMutation<
     { ReactoryOpenFileSession: FileSessionResult | FileErrorResult },
-    { path: string; scope: FileScope }
-  >(ReactoryOpenFileSession, { path, scope });
+    { path: string; scope: FileScope; workspace?: string }
+  >(ReactoryOpenFileSession, { path, scope, workspace });
   if (!data) throw new FileOperationError({
     __typename: 'ReactoryFileError', code: 'NO_RESPONSE', message: 'No data from server',
   });
