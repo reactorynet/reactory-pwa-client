@@ -51,18 +51,85 @@ const folder = (name: string, dir: string) => ({
   path: dir === '/' ? `/${name}` : `${dir}/${name}`,
 });
 
-const makeReactory = (listings: Record<string, Listing>) =>
+const operationName = (document: any): string =>
+  document?.definitions?.find?.((entry: any) => entry?.kind === 'OperationDefinition')?.name
+    ?.value ?? '';
+
+type GitState = Record<string, { branch?: string; dirty?: boolean; ahead?: number; behind?: number }>;
+
+/**
+ * The explorer's three reads: the listing, the workspace payload (so a folder
+ * can carry its git state, WP-10) and the nested-repository read for anything
+ * the payload does not cover (Q1).
+ */
+const makeReactory = (listings: Record<string, Listing>, gitState: GitState = {}) =>
   Object.assign(createMockReactorySDK(), {
     getComponents: () => ({ Material }),
-    graphqlQuery: jest.fn(async (_query: unknown, variables: { path: string }) => ({
-      data: {
-        ReactoryUserFiles: {
-          path: variables.path,
-          folders: listings[variables.path]?.folders ?? [],
-          files: listings[variables.path]?.files ?? [],
+    graphqlQuery: jest.fn(async (query: any, variables: any) => {
+      const operation = operationName(query);
+
+      if (operation === 'ReactoryWorkspace') {
+        const folders = (listings['/']?.folders ?? []).map((entry) => {
+          const git = gitState[entry.path];
+          return {
+            __typename: 'ReactoryWorkspaceFolder',
+            name: entry.name,
+            path: entry.path,
+            relativePath: entry.name,
+            exists: true,
+            git: git
+              ? {
+                  __typename: 'ReactoryWorkspaceGitInfo',
+                  repositoryRoot: entry.path,
+                  isGitRepo: true,
+                  branch: git.branch ?? 'main',
+                  detached: false,
+                  ahead: git.ahead ?? 0,
+                  behind: git.behind ?? 0,
+                  head: 'abc1234',
+                  dirty: git.dirty ?? false,
+                  changedCount: git.dirty ? 1 : 0,
+                  remotes: [],
+                }
+              : null,
+          };
+        });
+        return {
+          data: {
+            ReactoryWorkspace: {
+              __typename: 'ReactoryWorkspace',
+              id: variables.workspace,
+              name: 'project',
+              path: variables.workspace,
+              folders,
+              git: null,
+            },
+          },
+        };
+      }
+
+      if (operation === 'ReactoryWorkspaceGitInfo') {
+        return {
+          data: {
+            ReactoryWorkspaceGitInfo: {
+              __typename: 'ReactoryWorkspaceError',
+              code: 'NOT_A_GIT_REPO',
+              message: 'not a repository',
+            },
+          },
+        };
+      }
+
+      return {
+        data: {
+          ReactoryUserFiles: {
+            path: variables.path,
+            folders: listings[variables.path]?.folders ?? [],
+            files: listings[variables.path]?.files ?? [],
+          },
         },
-      },
-    })),
+      };
+    }),
   }) as unknown as Reactory.Client.ReactorySDK;
 
 const renderedNames = () =>
@@ -193,6 +260,37 @@ describe('FileExplorerSidebar — entry ordering', () => {
     await waitFor(() =>
       expect(onPinFile).toHaveBeenCalledWith(expect.any(String), '/notes.md', undefined)
     );
+  });
+
+  // WP-10: a git badge is an addition beside the name, not a change to the
+  // order — a repository folder's row still sits where the workspace file put
+  // it, and a folder that is not a repository shows no badge at all.
+  it('keeps workspace-file order while badging only the repository folders', async () => {
+    const reactory = makeReactory(
+      {
+        '/': {
+          folders: [folder('server', '/ws'), folder('docs', '/ws'), folder('client', '/ws')],
+          files: [],
+        },
+      },
+      {
+        '/ws/server': { branch: 'main', dirty: true },
+        '/ws/client': { branch: 'release/1.2', ahead: 2 },
+      },
+    );
+
+    renderSidebar(reactory, '/ws/project.code-workspace');
+
+    await waitFor(() => expect(renderedNames()).toEqual(['server', 'docs', 'client']));
+
+    const badges = await screen.findAllByTestId('folder-git-badge');
+    expect(badges.map((badge) => badge.getAttribute('data-git-state'))).toEqual([
+      'dirty',
+      'ahead-behind',
+    ]);
+    expect(badges[1].getAttribute('aria-label')).toContain('release/1.2');
+    // The plain folder between them carries nothing.
+    expect(screen.getAllByTestId('folder-git-badge')).toHaveLength(2);
   });
 
   it('still toggles hidden files by re-listing with includeHidden', async () => {

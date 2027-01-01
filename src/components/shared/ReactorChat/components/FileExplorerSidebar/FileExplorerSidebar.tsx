@@ -10,8 +10,16 @@ import WorkspaceTree from './parts/WorkspaceTree';
 import CreateWorkspaceDialog from './parts/CreateWorkspaceDialog';
 import AddFolderDialog from './parts/AddFolderDialog';
 import ItemActions, { ItemActionRequest } from './parts/ItemActions';
+import BranchDialog from './parts/BranchDialog';
+import GitOperationFeedback from './parts/GitOperationFeedback';
+import type { FolderGitAction } from './parts/FolderContextMenu';
+import { useFolderGitInfo } from './hooks/useFolderGitInfo';
+import { useWorkspaceGitActions } from './hooks/useWorkspaceGitActions';
 import { removeWorkspaceFolder } from './graphql/workspaceMutations';
-import { Workspace } from './hooks/useWorkspace';
+import { Workspace, WorkspaceGitInfo } from './hooks/useWorkspace';
+import type { TreeFolder } from './hooks/useWorkspaceTree';
+import GitConfigDialog from '../../../GitConfiguration/GitConfigDialog';
+import { hostFromWebUrl } from '../../../GitConfiguration/remotes';
 
 /**
  * The ReactorChat file explorer's layout: the resizable sidebar, the preview
@@ -177,6 +185,15 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
   const [addFolderSeed, setAddFolderSeed] = React.useState<string | undefined>(undefined);
   const [itemAction, setItemAction] = React.useState<ItemActionRequest | null>(null);
   const [actionError, setActionError] = React.useState<string | null>(null);
+  // WP-10: the branch dialog of one repository, the git token configuration
+  // (WP-08), and the wallet key chosen per host in that dialog.
+  const [branchDialog, setBranchDialog] = React.useState<{
+    folder: string;
+    name: string;
+    intent: 'create' | 'delete';
+  } | null>(null);
+  const [gitConfigOpen, setGitConfigOpen] = React.useState(false);
+  const [credentialRefs, setCredentialRefs] = React.useState<Record<string, string>>({});
 
   React.useEffect(() => {
     if (propsActiveWorkspace !== undefined) {
@@ -207,6 +224,71 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
     workspace: activeWorkspace,
     showHidden,
   });
+
+  /**
+   * The git state of the workspace folders, as the payload reports it. It is
+   * re-derived when the payload is re-read, which is the only refresh path —
+   * there are no websockets.
+   */
+  const fromWorkspaceGit = React.useMemo(() => {
+    const map: Record<string, WorkspaceGitInfo | null> = {};
+    for (const folder of workspaceState.folders) {
+      map[folder.path] = folder.git ?? null;
+    }
+    return map;
+  }, [workspaceState.folders]);
+
+  /**
+   * Every row's badge source: the payload, a nested repository resolved on
+   * expand (Q1), or what a mutation just answered.
+   */
+  const { gitFor, setGit: setFolderGit, reset: resetFolderGit } = useFolderGitInfo({
+    reactory,
+    workspace: activeWorkspace,
+    tree: treeState.tree,
+    expanded: treeState.expanded,
+    fromWorkspace: fromWorkspaceGit,
+  });
+
+  /** The git mutations: one per row at a time, mapped refusals, a notice. */
+  const {
+    busyLabel: gitBusyLabel,
+    notice: gitNotice,
+    dismissNotice: dismissGitNotice,
+    announce: announceGitNotice,
+    failedPath: gitFailedPath,
+    pull: gitPullAction,
+    push: gitPushAction,
+  } = useWorkspaceGitActions({
+    reactory,
+    workspace: activeWorkspace,
+    il8n,
+    onApplied: React.useCallback(
+      (folder: string, git: WorkspaceGitInfo | null) => {
+        // The answer is the repository as the operation left it, so the badge
+        // follows at once; the workspace is re-read behind it.
+        setFolderGit(folder, git);
+        if (workspaceState.workspace) workspaceState.reload();
+      },
+      [setFolderGit, workspaceState],
+    ),
+  });
+
+  /**
+   * The wallet key to send with a git mutation: the one the user bound to the
+   * repository's host in the git configuration dialog. A credential is never
+   * typed here, and without a host there is nothing to send — the server then
+   * resolves the caller's own wallet entry itself.
+   */
+  const credentialFor = React.useCallback(
+    (folderPath: string): string | null => {
+      const git = gitFor(folderPath);
+      const webUrl = git?.remotes?.[0]?.webUrl ?? null;
+      const host = webUrl ? hostFromWebUrl(webUrl) : null;
+      return host ? credentialRefs[host] ?? null : null;
+    },
+    [credentialRefs, gitFor],
+  );
 
   // Resizable preview drawer width state
   const [previewWidth, setPreviewWidth] = React.useState<number>(() => {
@@ -371,7 +453,10 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
   const handleRefresh = React.useCallback(() => {
     treeState.reload();
     workspaceState.reload({ refresh: true });
-  }, [treeState, workspaceState]);
+    // The refresh button is the only force: forget the nested readings too, so
+    // the next expand asks the server again.
+    resetFolderGit();
+  }, [resetFolderGit, treeState, workspaceState]);
 
   /** After any workspace write: re-read the model and the affected listing. */
   const handleWorkspaceMutated = React.useCallback(
@@ -424,6 +509,37 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
       treeState.reload();
     },
     [handleWorkspaceMutated, treeState],
+  );
+
+  /**
+   * A git action from a repository folder's row menu (WP-10). Pull and push run
+   * here — the row shows their progress and refuses a second action on it — and
+   * the branch actions open the branch dialog on that repository.
+   */
+  const handleGitAction = React.useCallback(
+    (action: FolderGitAction, folder: TreeFolder) => {
+      if (!activeWorkspace) return;
+      switch (action) {
+        case 'pull':
+          void gitPullAction(folder.path, { credentialRef: credentialFor(folder.path) });
+          break;
+        case 'push':
+          void gitPushAction(folder.path, { credentialRef: credentialFor(folder.path) });
+          break;
+        case 'newBranch':
+          setBranchDialog({ folder: folder.path, name: folder.name, intent: 'create' });
+          break;
+        case 'deleteBranch':
+          setBranchDialog({ folder: folder.path, name: folder.name, intent: 'delete' });
+          break;
+        case 'configureToken':
+          setGitConfigOpen(true);
+          break;
+        default:
+          break;
+      }
+    },
+    [activeWorkspace, credentialFor, gitPullAction, gitPushAction],
   );
 
   const fileCount = React.useMemo(() => {
@@ -503,6 +619,10 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
         onItemAction={activeWorkspace ? setItemAction : undefined}
         onAddFolder={activeWorkspace ? handleOpenAddFolder : undefined}
         onRemoveFolder={activeWorkspace ? handleRemoveFolder : undefined}
+        gitFor={activeWorkspace ? gitFor : undefined}
+        gitBusyLabel={activeWorkspace ? gitBusyLabel : undefined}
+        gitFailed={activeWorkspace ? (path: string) => gitFailedPath === path : undefined}
+        onGitAction={activeWorkspace ? handleGitAction : undefined}
       />
 
       {/* Hint */}
@@ -554,6 +674,53 @@ const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
           onDone={handleItemActionDone}
         />
       )}
+      {branchDialog && activeWorkspace && (
+        <BranchDialog
+          reactory={reactory}
+          il8n={il8n}
+          Material={Material}
+          workspace={activeWorkspace}
+          folder={branchDialog.folder}
+          folderName={branchDialog.name}
+          intent={branchDialog.intent}
+          onClose={() => setBranchDialog(null)}
+          onApplied={(folder, git) => {
+            setFolderGit(folder, git);
+            if (workspaceState.workspace) workspaceState.reload();
+          }}
+          onNotice={announceGitNotice}
+          onConfigureToken={() => {
+            setBranchDialog(null);
+            setGitConfigOpen(true);
+          }}
+        />
+      )}
+      {gitConfigOpen && activeWorkspace && (
+        <GitConfigDialog
+          open
+          workspacePath={activeWorkspace}
+          reactory={reactory}
+          il8n={il8n}
+          credentialRefs={credentialRefs}
+          onCredentialChange={(host, credentialRef) =>
+            setCredentialRefs((previous) => {
+              const next = { ...previous };
+              if (credentialRef) next[host] = credentialRef;
+              else delete next[host];
+              return next;
+            })
+          }
+          onClose={() => setGitConfigOpen(false)}
+        />
+      )}
+      {/* The snackbar an operation ends in, plus the token path on AUTH_FAILED. */}
+      <GitOperationFeedback
+        notice={gitNotice}
+        il8n={il8n}
+        Material={Material}
+        onClose={dismissGitNotice}
+        onConfigureToken={() => setGitConfigOpen(true)}
+      />
     </>
   );
 
