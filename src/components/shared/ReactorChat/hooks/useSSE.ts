@@ -33,6 +33,16 @@ export enum StreamingEventType {
    * result through `ReactorCompleteClientToolCalls`.
    */
   AWAITING_CLIENT_TOOL = 'awaiting_client_tool',
+  /**
+   * An out-of-band notification about something that happened to work this
+   * session started — today, a workflow programme work package that reached
+   * `succeeded`, pushed by the reconciler long after the turn ended.
+   *
+   * Distinct from every turn-scoped event above: it carries no tokens, owes no
+   * completion and must leave the conversation state alone. It is rendered as a
+   * system notice, not as a message row.
+   */
+  NOTIFICATION = 'notification',
 }
 
 /**
@@ -206,6 +216,37 @@ export interface AwaitingClientToolStreamingEvent extends StreamingEventBase {
 }
 
 /**
+ * Out-of-band notification about work the session started.
+ *
+ * Emitted by the workflow programme reconciler when a work package reaches
+ * `succeeded`. Shape mirrors the server's `ProgrammeNotificationStreamingEvent`
+ * (`reactory-reactor/services/reactor/types/streaming.types.ts`). It is not part
+ * of a streaming turn: no tokens follow, no `complete` is owed, and the
+ * conversation state is untouched — the chat renders an informational notice.
+ */
+export interface ProgrammeNotificationStreamingEvent extends StreamingEventBase {
+  type: StreamingEventType.NOTIFICATION;
+  data: {
+    /** The programme the package belongs to. */
+    programmeId: string;
+    programmeName: string;
+    /** The package that completed (`id` + `title`). */
+    packageId: string;
+    packageTitle?: string;
+    /** The package state the notification is about (`succeeded`). */
+    state: string;
+    /** Pull request url, when the package had one. */
+    prUrl?: string;
+    /** Merge commit the success is based on, when there was one. */
+    mergedSha?: string;
+    /** The programme's own state at the moment of the notification. */
+    programmeState: string;
+    /** ISO timestamp of the notification. */
+    at: string;
+  };
+}
+
+/**
  * The server could not replay the requested id: the client asked to resume from
  * a `Last-Event-ID` that has already been evicted from the server's bounded
  * replay buffer. The stream is alive, but the gap is unobservable, so the client
@@ -255,6 +296,12 @@ export interface UseSSEOptions {
    * report them back; it must not treat the turn as finished.
    */
   onAwaitingClientTool?: (event: AwaitingClientToolStreamingEvent) => void;
+  /**
+   * Called for an out-of-band notification about work this session started (a
+   * workflow programme package that completed). Carries no turn state: the
+   * handler must not treat it as content or as a completion.
+   */
+  onNotification?: (event: ProgrammeNotificationStreamingEvent) => void;
   /** Called when the SSE connection drops and a reconnect attempt begins */
   onReconnecting?: (attempt: number, maxAttempts: number, delayMs: number) => void;
   /** Called when a dropped SSE connection is successfully re-established */
@@ -586,6 +633,7 @@ const useSSE = ({
   onCompaction,
   onShell,
   onAwaitingClientTool,
+  onNotification,
   onReconnecting,
   onReconnected,
   onReconnectFailed,
@@ -640,6 +688,7 @@ const useSSE = ({
   const onCompactionRef = React.useRef(onCompaction);
   const onShellRef = React.useRef(onShell);
   const onAwaitingClientToolRef = React.useRef(onAwaitingClientTool);
+  const onNotificationRef = React.useRef(onNotification);
   const onReconnectingRef = React.useRef(onReconnecting);
   const onReconnectedRef = React.useRef(onReconnected);
   const onReconnectFailedRef = React.useRef(onReconnectFailed);
@@ -655,6 +704,7 @@ const useSSE = ({
   onCompactionRef.current = onCompaction;
   onShellRef.current = onShell;
   onAwaitingClientToolRef.current = onAwaitingClientTool;
+  onNotificationRef.current = onNotification;
   const onStreamActivityRef = React.useRef(onStreamActivity);
   onReconnectingRef.current = onReconnecting;
   onReconnectedRef.current = onReconnected;
@@ -1000,6 +1050,23 @@ const useSSE = ({
           }
           break;
         }
+        case 'notification': {
+          // Out-of-band: the reconciler pushed something that happened to work
+          // this session started (a programme package that reached `succeeded`).
+          // It is neither content nor a completion — streaming state, the drip
+          // queue and the pending-completion bookkeeping are all left alone, so a
+          // chat that receives one of these mid-turn is not disturbed by it.
+          const notificationEvt = data as ProgrammeNotificationStreamingEvent;
+          sessionLogger?.info('SSE notification event received', {
+            programmeId: notificationEvt.data?.programmeId,
+            packageId: notificationEvt.data?.packageId,
+            state: notificationEvt.data?.state,
+          }, 'useSSE');
+          if (onNotificationRef.current) {
+            onNotificationRef.current(notificationEvt);
+          }
+          break;
+        }
         case 'heartbeat':
         case 'keepalive': {
           // Transport keepalive: proves the stream is alive without claiming the
@@ -1221,6 +1288,11 @@ const useSSE = ({
     es.addEventListener('awaiting_client_tool', (event) => dispatch(event as MessageEvent));
     es.addEventListener('retry', (event) => dispatch(event as MessageEvent));
     es.addEventListener('interrupted', (event) => dispatch(event as MessageEvent));
+    // The reconciler's package-completion notice arrives as a NAMED frame
+    // (`event: notification`) on this same channel, out of band from the turn.
+    // Without the listener the `case` below is dead code — the mistake that hid
+    // `awaiting_client_tool` for so long.
+    es.addEventListener('notification', (event) => dispatch(event as MessageEvent));
     // Keepalives are handled directly rather than through `handleMessage`: they
     // may carry a bare token (`ping`, `:keepalive` is invisible to EventSource)
     // and must never be parsed as a streaming event.

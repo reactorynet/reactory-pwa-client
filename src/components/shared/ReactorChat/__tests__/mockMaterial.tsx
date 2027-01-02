@@ -13,7 +13,7 @@ const PassthroughText: React.FC<any> = ({ children, variant, sx, ...rest }) => (
   <span data-variant={variant}>{children}</span>
 );
 
-const PassthroughButton: React.FC<any> = ({ children, onClick, ...rest }) => (
+const PassthroughButton: React.FC<any> = ({ children, onClick, startIcon, ...rest }) => (
   <button onClick={onClick} {...rest}>{children}</button>
 );
 
@@ -67,8 +67,13 @@ const PassthroughListItem: React.FC<any> = ({ children, secondaryAction, onClick
   </div>
 );
 
+const PassthroughLink: React.FC<any> = ({ children, href, ...rest }) => (
+  <a href={href} {...rest}>{children}</a>
+);
+
 export const mockMaterial = {
   MaterialCore: {
+    Link: PassthroughLink,
     Box: Passthrough,
     Typography: PassthroughText,
     Button: PassthroughButton,

@@ -8,7 +8,12 @@ import useMacros from "./useMacros"
 import { exec } from "child_process"
 import ToolPrompt, { ToolApprovalDecision } from './ToolPrompt';
 import useGraph, { ReactorInitSessionInput, ReactorSendMessageInput } from './graphql/useGraph';
-import useSSE, { AwaitingClientToolStreamingEvent, CompactionStreamingEvent, CompletionStreamingEvent, InterruptedStreamingEvent, ReasoningStreamingEvent, RetryStreamingEvent, StreamingEventType, TokenStreamingEvent, ToolCallStreamingEvent, ToolIterationLimitStreamingEvent } from './useSSE';
+import useSSE, { AwaitingClientToolStreamingEvent, CompactionStreamingEvent, CompletionStreamingEvent, InterruptedStreamingEvent, ProgrammeNotificationStreamingEvent, ReasoningStreamingEvent, RetryStreamingEvent, StreamingEventType, TokenStreamingEvent, ToolCallStreamingEvent, ToolIterationLimitStreamingEvent } from './useSSE';
+import {
+  ProgrammeNotificationNotice,
+  appendProgrammeNotification,
+  toProgrammeNotificationNotice,
+} from '../programmeNotifications';
 import {
   executeClientToolCalls,
   isClientRoutedMacro,
@@ -247,6 +252,13 @@ interface ChatFactoryHookResult {
   // client tool calls waiting for window focus
   waitingClientToolCalls: WaitingClientToolCall[]
   hasWaitingClientToolCalls: boolean
+  /**
+   * Work package completions the workflow programme reconciler pushed onto
+   * this session. Rendered as system notices, never as conversation rows —
+   * reading one does not call the model and adds nothing to the transcript.
+   * In memory only: the durable record is the server-side Task.
+   */
+  programmeNotifications: ProgrammeNotificationNotice[]
   /** Execute/report anything still owed and reconcile with the server. Never focus-gated. */
   drainWaitingClientToolCalls: () => Promise<void>
   retryConnection: () => void
@@ -737,6 +749,66 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     });
   }, []);
   const isDrainingClientToolsRef = React.useRef<boolean>(false);
+
+  /**
+   * Work package completions the reconciler pushed onto THIS session
+   * (`notification` streaming event), rendered by the chat as system notices.
+   *
+   * In memory on purpose. The durable record of a completed package is the Task
+   * the server raises in the owner's task list, so a notice that does not
+   * survive a reload is not data loss — persisting it would put rows in the
+   * transcript that are not part of the conversation.
+   */
+  const [programmeNotifications, setProgrammeNotifications] = React.useState<ProgrammeNotificationNotice[]>([]);
+  const programmeNotificationsRef = React.useRef<ProgrammeNotificationNotice[]>([]);
+  programmeNotificationsRef.current = programmeNotifications;
+
+  /**
+   * The dedupe gate, keyed PER SESSION (`session|eventId`).
+   *
+   * `StreamingTransportManager` buffers events per session and replays them on
+   * reconnect, so the same completion can arrive twice; a session may run
+   * several programmes, and the same programme completing again after a re-arm
+   * is a genuinely new notice with its own `at`, so the key is not the programme
+   * id alone.
+   */
+  const seenProgrammeNotificationKeysRef = React.useRef<Set<string>>(new Set());
+
+  /**
+   * A work package the programme reconciler advanced to `succeeded`.
+   *
+   * A notice, NOT a turn: it adds no message row, no tokens and no model call —
+   * it is stored beside the transcript and rendered by ReactorChat. A replayed
+   * event (a reconnect) is dropped by the per-session dedupe key.
+   */
+  const onProgrammeNotificationReceived = (event: ProgrammeNotificationStreamingEvent) => {
+    const eventSessionId = event?.conversationId || event?.sessionId;
+    if (eventSessionId && !isForActiveSession(eventSessionId)) return;
+
+    const sessionId = eventSessionId || chatStateRef.current?.id || '';
+    const notice = toProgrammeNotificationNotice(event, sessionId);
+    if (!notice) return;
+
+    const previous = programmeNotificationsRef.current;
+    const next = appendProgrammeNotification(previous, seenProgrammeNotificationKeysRef.current, notice);
+    if (next === previous) {
+      sessionLogger?.info('Duplicate programme notification ignored', {
+        programmeId: notice.programmeId,
+        packageId: notice.packageId,
+        chatSessionId: sessionId,
+      }, 'useChatFactory');
+      return;
+    }
+
+    programmeNotificationsRef.current = next;
+    setProgrammeNotifications(next);
+    sessionLogger?.info('Programme package completed', {
+      programmeId: notice.programmeId,
+      packageId: notice.packageId,
+      state: notice.state,
+      chatSessionId: sessionId,
+    }, 'useChatFactory');
+  };
 
   /**
    * Calls received from `tool_call` events that the server is waiting on and
@@ -2414,6 +2486,7 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
       onReasoning: onReasoningReceived,
       onToolCall: onToolCallReceived,
       onAwaitingClientTool: onAwaitingClientToolReceived,
+      onNotification: onProgrammeNotificationReceived,
       onMessage: onSSEMessageReceived,
       onError: (e) => {
         if (e?.type === StreamingEventType.ERROR) reportTurnFailure(e);
@@ -6504,6 +6577,9 @@ const useChatFactory: ChatFactoryHook = (props: ChatFactorHookOptions) => {
     waitingClientToolCalls,
     hasWaitingClientToolCalls: waitingClientToolCalls.length > 0,
     drainWaitingClientToolCalls,
+    // Work package completions pushed onto this session by the programme
+    // reconciler. A UI notice only — no message row, no model call.
+    programmeNotifications,
   }
 };
 
