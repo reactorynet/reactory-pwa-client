@@ -89,7 +89,13 @@ export interface GitFixture {
   head?: string;
   changedCount?: number;
   /** Web addresses of this repository's remotes (`ReactoryGitRemote.webUrl`). */
-  remotes?: { name: string; webUrl?: string | null }[];
+  remotes?: { name: string; webUrl?: string | null; protocol?: string | null }[];
+  /**
+   * The deployment's answer on ssh (`ReactoryWorkspaceGitInfo.sshAllowed`): true
+   * on a desktop install, false on a hosted server. Left out = the server did
+   * not say, which the explorer must treat as usable.
+   */
+  sshAllowed?: boolean;
 }
 
 export interface WorkspaceFixture {
@@ -143,6 +149,12 @@ export class FakeWorkspaceServer {
    * per operation.
    */
   mutationFailures: Record<string, { code: string; message: string }> = {};
+  /**
+   * A transport failure: the request throws instead of answering, the way an
+   * unreachable server, a gateway timeout or an aborted fetch does. Keyed by
+   * operation name; the value is the error's message.
+   */
+  throwsOn: Record<string, string> = {};
   mutations: { operation: string; variables: any }[] = [];
   queries: { operation: string; variables: any }[] = [];
   /** Nested repositories (Q1): git state keyed by path, as WP-04 answers it. */
@@ -195,10 +207,12 @@ export class FakeWorkspaceServer {
       head: git.head ?? 'abc1234',
       dirty: git.dirty ?? false,
       changedCount: git.changedCount ?? (git.dirty ? 1 : 0),
+      sshAllowed: git.sshAllowed ?? null,
       remotes: (git.remotes ?? []).map((remote) => ({
         __typename: 'ReactoryGitRemote',
         name: remote.name,
         webUrl: remote.webUrl ?? null,
+        protocol: remote.protocol ?? null,
       })),
     };
   }
@@ -634,12 +648,18 @@ export class FakeWorkspaceServer {
 export const makeReactory = (server: FakeWorkspaceServer) =>
   Object.assign(createMockReactorySDK(), {
     getComponents: () => ({ Material }),
-    graphqlQuery: jest.fn(async (document: any, variables: any) => ({
-      data: server.query(operationName(document), variables),
-    })),
-    graphqlMutation: jest.fn(async (document: any, variables: any) => ({
-      data: server.mutate(operationName(document), variables),
-    })),
+    graphqlQuery: jest.fn(async (document: any, variables: any) => {
+      const operation = operationName(document);
+      const thrown = server.throwsOn[operation];
+      if (thrown) throw new Error(thrown);
+      return { data: server.query(operation, variables) };
+    }),
+    graphqlMutation: jest.fn(async (document: any, variables: any) => {
+      const operation = operationName(document);
+      const thrown = server.throwsOn[operation];
+      if (thrown) throw new Error(thrown);
+      return { data: server.mutate(operation, variables) };
+    }),
   }) as unknown as Reactory.Client.ReactorySDK & {
     graphqlQuery: jest.Mock;
     graphqlMutation: jest.Mock;

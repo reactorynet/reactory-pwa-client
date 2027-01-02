@@ -45,6 +45,19 @@ export const GIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   AUTH_FAILED: 'The remote did not accept these credentials. Configure a git token for the host in the wallet.',
   REMOTE_UNREACHABLE: 'The remote could not be reached.',
   GIT_UNAVAILABLE: 'git is not available on this host, or it could not read the repository.',
+  // The client's own transport codes — neither is a git answer, and neither may
+  // read as one. `REQUEST_FAILED` is a request that never arrived (server down,
+  // gateway timeout, an aborted fetch) and `NO_RESPONSE` a call the server
+  // answered with nothing. Reporting either as `GIT_UNAVAILABLE` would blame a
+  // missing git binary for a network failure, or for a server that said nothing
+  // at all on a call it did answer.
+  REQUEST_FAILED: 'The server could not be reached — the git operation was not performed.',
+  NO_RESPONSE: 'The server did not answer the git request.',
+  // A remote this deployment cannot use: it needs ssh, and a hosted server opens
+  // no ssh connection. Not `AUTH_FAILED` — no credential was refused — so the
+  // sentence must not send the user to the wallet for a token that cannot help.
+  REMOTE_TRANSPORT_UNSUPPORTED:
+    "This repository's remote uses ssh. This server only supports https remotes with a token in the wallet — change the remote to https and configure a token.",
   // WP-07 branch-operation codes, so they read as explanations too.
   BRANCH_CHECKED_OUT: 'That branch is checked out. Switch to another branch before deleting it.',
   BRANCH_NOT_MERGED:
