@@ -14,6 +14,16 @@ export interface WorkspaceGitRemote {
   name: string;
   webUrl?: string | null;
   url?: string | null;
+  /**
+   * The transport the configured address names: `https`, `http`, `ssh`, `git`,
+   * `file` (a path on this host) or `other`. Read from the address by the
+   * server, so an ssh remote is `ssh` whatever this deployment allows — the
+   * deployment's answer is `WorkspaceGitInfo.sshAllowed`.
+   *
+   * Null while the server does not send it: a client that predates the field,
+   * or a server that does not have it yet.
+   */
+  protocol?: string | null;
 }
 
 export interface WorkspaceGitInfo {
@@ -28,6 +38,15 @@ export interface WorkspaceGitInfo {
   dirty?: boolean | null;
   changedCount?: number | null;
   remotes?: WorkspaceGitRemote[] | null;
+  /**
+   * Whether this deployment may use an ssh remote — true on a desktop install
+   * (`IS_DESKTOP_INSTALL=true`), where ssh is the user's own credential, false
+   * on a hosted server, which allows https token remotes only.
+   *
+   * The explorer disables Pull / Push for an ssh remote **only** on a `false`:
+   * absent (an older server) leaves the action offered, exactly as it was.
+   */
+  sshAllowed?: boolean | null;
 }
 
 export interface WorkspaceFolder {

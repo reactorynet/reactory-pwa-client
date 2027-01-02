@@ -36,6 +36,17 @@ export {
 } from './parts/GitOperationFeedback';
 export type { GitNotice, GitErrorMessage } from './parts/GitOperationFeedback';
 
+// WP-14 — the remote's transport, read beside the deployment's ssh answer.
+export {
+  gitRemoteTransport,
+  gitRemoteLabel,
+  gitRemoteProtocol,
+  gitSshAllowed,
+  primaryRemote,
+  SSH_PROTOCOL,
+} from './parts/remoteTransport';
+export type { GitRemoteTransport } from './parts/remoteTransport';
+
 // WP-11 — the tenant feature flag that guards the workspace and git writes.
 export { useWorkspaceGitEnabled } from './hooks/useWorkspaceGitEnabled';
 export type { WorkspaceGitGate } from './hooks/useWorkspaceGitEnabled';

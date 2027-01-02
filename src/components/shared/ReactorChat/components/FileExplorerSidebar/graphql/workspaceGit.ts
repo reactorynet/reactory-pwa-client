@@ -23,6 +23,12 @@ import { isWorkspaceError } from '../hooks/useWorkspace';
  * (including a transport failure) becomes a `WorkspaceError` with the server's
  * machine-readable `code`, so a caller renders a mapped message instead of
  * throwing into the tree.
+ *
+ * A **transport failure is not a git failure.** When the request itself throws
+ * — the server is down, the gateway timed out, the fetch aborted — git was
+ * never asked, so the outcome is `REQUEST_FAILED` and not `GIT_UNAVAILABLE`.
+ * `GIT_UNAVAILABLE` is kept for the server's own answer: a host with no git
+ * binary, or a repository git cannot read.
  */
 
 /** The fields of `ReactoryWorkspaceGitInfo` the badge and the dialogs read. */
@@ -36,6 +42,7 @@ export const GIT_STATE_SELECTION = `
   head
   dirty
   changedCount
+  sshAllowed
 `;
 
 /** The fields of `ReactoryGitBranch` a branch row reads. */
@@ -284,7 +291,9 @@ async function runGitMutation(
       error: null,
     };
   } catch (err: any) {
-    return gitFailure('GIT_UNAVAILABLE', err?.message ?? String(err));
+    // The request never reached the server (or the server never answered):
+    // git was not asked, so this is not `GIT_UNAVAILABLE`.
+    return gitFailure('REQUEST_FAILED', err?.message ?? String(err));
   }
 }
 
@@ -353,7 +362,8 @@ export async function gitBranches(
     return {
       ok: false,
       branches: null,
-      error: { code: 'GIT_UNAVAILABLE', message: err?.message ?? String(err) },
+      // A thrown request is a transport failure, not a missing git binary.
+      error: { code: 'REQUEST_FAILED', message: err?.message ?? String(err) },
     };
   }
 }
