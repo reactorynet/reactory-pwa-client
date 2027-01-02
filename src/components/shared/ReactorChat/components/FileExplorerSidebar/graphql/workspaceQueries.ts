@@ -21,10 +21,12 @@ export const GIT_INFO_SELECTION = `
   head
   dirty
   changedCount
+  sshAllowed
   remotes {
     name
     webUrl
     url
+    protocol
   }
 `;
 
