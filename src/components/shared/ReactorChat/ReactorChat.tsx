@@ -41,6 +41,12 @@ import ToolIterationLimitBanner from './components/ToolIterationLimitBanner';
 import NetworkStatusIndicator from './components/NetworkStatusIndicator';
 import ChatStatusIndicator from './components/ChatStatusIndicator';
 import PendingToolCallsBanner from './components/PendingToolCallsBanner';
+import ProgrammeNotificationNotice from './components/ProgrammeNotificationNotice';
+import {
+  NOTIFICATION_MESSAGES as PROGRAMME_NOTIFICATION_MESSAGES,
+  openProgrammePanel,
+  type ProgrammeNotificationNotice as ProgrammeNotificationNoticeModel,
+} from './programmeNotifications';
 import DebugPanel from './components/DebugPanel';
 import SidePanel from './components/SidePanel';
 import { useLocation } from 'react-router-dom';
@@ -388,6 +394,7 @@ export default (props) => {
     waitingClientToolCalls = [],
     hasWaitingClientToolCalls = false,
     drainWaitingClientToolCalls = (async () => {}) as () => Promise<void>,
+    programmeNotifications = [] as ProgrammeNotificationNoticeModel[],
   } = {
     ...chatFactory,
     currentStreamingMessage: '',
@@ -1960,6 +1967,35 @@ export default (props) => {
     });
   }, [sidePanelActions, il8n]);
 
+  // ── Programme explorer (side panel) ──────────────────────────────────────
+  /**
+   * Open the workflow programme explorer on a programme, from a completion
+   * notice. Mounted by FQN the way the shell console and the neural graph are,
+   * so no route has to exist for it: one panel per programme, activated (and
+   * re-activated rather than duplicated) on repeat clicks.
+   */
+  const handleOpenProgramme = useCallback((programmeId: string) => {
+    openProgrammePanel(
+      sidePanelActions,
+      programmeId,
+      il8n?.t(PROGRAMME_NOTIFICATION_MESSAGES.explorerTitle.key, {
+        defaultValue: PROGRAMME_NOTIFICATION_MESSAGES.explorerTitle.defaultValue,
+      }) ?? PROGRAMME_NOTIFICATION_MESSAGES.explorerTitle.defaultValue,
+    );
+  }, [sidePanelActions, il8n]);
+
+  /**
+   * The completion notices that belong on screen: those pushed for THIS
+   * session. A notice from another session is never shown here — the chat does
+   * not claim to be told about work it did not start.
+   */
+  const programmeNotices = React.useMemo(
+    () => (programmeNotifications || []).filter(
+      (notice) => !notice.sessionId || !chatState?.id || notice.sessionId === chatState.id,
+    ),
+    [programmeNotifications, chatState?.id],
+  );
+
   // SpeedDial actions for persona and chat tools
   const personaSpeedDialActions = useMemo(() => [   
     {
@@ -2301,6 +2337,38 @@ export default (props) => {
                 <Box role="alert" sx={{ p: 2 }}>
                   <Typography>{navigation.error}</Typography>
                   <Button onClick={navigation.retry}>Retry loading conversation</Button>
+                </Box>
+              )}
+              {/* Work package completion notices. The programme reconciler
+                  pushes these onto the session that launched the programme; they
+                  are system notices, not conversation rows — they belong to no
+                  message turn, call no model and change no transcript entry.
+                  Not persisted: the durable record is the Task the server raises
+                  in the owner's task list. */}
+              {programmeNotices.length > 0 && (
+                <Box
+                  role="region"
+                  aria-label={il8n?.t(PROGRAMME_NOTIFICATION_MESSAGES.region.key, {
+                    defaultValue: PROGRAMME_NOTIFICATION_MESSAGES.region.defaultValue,
+                  }) ?? PROGRAMME_NOTIFICATION_MESSAGES.region.defaultValue}
+                  sx={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 0.75,
+                    px: 2,
+                    py: 1,
+                    flexShrink: 0,
+                  }}
+                >
+                  {programmeNotices.map((notice) => (
+                    <ProgrammeNotificationNotice
+                      key={notice.id}
+                      notice={notice}
+                      onOpenProgramme={handleOpenProgramme}
+                      Material={Material}
+                      il8n={il8n}
+                    />
+                  ))}
                 </Box>
               )}
               {(chatLoading || navigation.resolving) ? (
